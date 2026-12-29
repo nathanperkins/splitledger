@@ -4849,7 +4849,10 @@ export interface operations {
     "create-expense": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional idempotency key (1-128 chars: letters, digits, ., _, :, -) to prevent duplicate expenses on retry */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 /** @description Group identifier */
                 groupId: string;

@@ -9607,6 +9607,15 @@
               "description": "Group identifier",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional idempotency key (1-128 chars: letters, digits, ., _, :, -) to prevent duplicate expenses on retry",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "description": "Optional idempotency key (1-128 chars: letters, digits, ., _, :, -) to prevent duplicate expenses on retry",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

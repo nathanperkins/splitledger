@@ -39,6 +39,15 @@ import {
   saveOfflineSnapshot,
 } from './lib/offlineCache';
 import {
+  clearOtherUsersOfflineQueues,
+  clearUserOfflineQueue,
+  countOfflineQueue,
+  flushOfflineQueue,
+  loadOfflineQueue,
+  removeQueuedExpense,
+  type QueuedExpenseItem,
+} from './lib/offlineQueue';
+import {
   clearAllSharedFiles,
   clearPendingShareId,
   deleteSharedFiles,
@@ -109,6 +118,10 @@ import {
   MaintenanceSplash,
 } from './components/MaintenanceMode';
 import { getTopOpenDialog, ModalDialog } from './components/ModalDialog';
+import {
+  OfflineSignOutConfirmDialog,
+  PendingSyncSection,
+} from './components/PendingSyncSection';
 import { RecurringDetailView } from './components/RecurringDetailView';
 import { RecurringView } from './components/RecurringView';
 import { SettlementDetailView } from './components/SettlementDetailView';
@@ -401,6 +414,20 @@ export function App() {
   const [isBrowserOnline, setIsBrowserOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   );
+  const isBrowserOnlineRef = useRef(isBrowserOnline);
+  isBrowserOnlineRef.current = isBrowserOnline;
+  const [offlineQueue, setOfflineQueue] = useState<QueuedExpenseItem[]>([]);
+  const [offlineQueueSyncing, setOfflineQueueSyncing] = useState(false);
+  const offlineAuthPausedRef = useRef(false);
+  const pendingFlushOptsRef = useRef<{
+    groupId?: string;
+    onlyIds?: string[];
+    retryFailed?: boolean;
+  } | null>(null);
+  const [editingQueuedItem, setEditingQueuedItem] = useState<QueuedExpenseItem | null>(null);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signOutUnsyncedCount, setSignOutUnsyncedCount] = useState(0);
+  const [signOutBusy, setSignOutBusy] = useState(false);
   const [bootstrapTick, setBootstrapTick] = useState(0);
   const [mcpConfig, setMcpConfig] = useState<{ enabled: boolean; url: string }>({
     enabled: false,
@@ -1526,9 +1553,12 @@ export function App() {
   }, [bootstrapTick, bumpRefresh]);
 
   // Clear cached offline snapshot, drafts, and live event stream immediately on any 401 response.
+  // Queued offline expenses remain stored under the same user's id until they re-auth
+  // (or are cleared automatically if a different user signs in).
   useEffect(() => {
     return onUnauthorized(() => {
       setAuthLost(true);
+      offlineAuthPausedRef.current = true;
       closeActiveEventSource();
       lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
       setPendingLiveUpdate(false);
@@ -1536,6 +1566,7 @@ export function App() {
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
       setOfflineSnapshotSavedAt(null);
+      setEditingQueuedItem(null);
       setAddExpenseOpen(false);
     });
   }, [closeActiveEventSource]);
@@ -1635,6 +1666,125 @@ export function App() {
   currentUserIdRef.current = currentUserId;
   const groupsReadyForUserRef = useRef(groupsReadyForUser);
   groupsReadyForUserRef.current = groupsReadyForUser;
+
+  const offlineQueueFlushingRef = useRef(false);
+
+  const runOfflineQueueFlush = useCallback(
+    async (opts?: { groupId?: string; onlyIds?: string[]; retryFailed?: boolean }) => {
+      const uid = currentUserIdRef.current;
+      if (!uid || offlineAuthPausedRef.current || !isBrowserOnlineRef.current) {
+        return;
+      }
+      if (offlineQueueFlushingRef.current) {
+        const prev = pendingFlushOptsRef.current;
+        pendingFlushOptsRef.current = prev
+          ? {
+              retryFailed: Boolean(prev.retryFailed || opts?.retryFailed),
+            }
+          : { ...(opts ?? {}) };
+        return;
+      }
+      offlineQueueFlushingRef.current = true;
+      setOfflineQueueSyncing(true);
+      try {
+        let nextOpts: { groupId?: string; onlyIds?: string[]; retryFailed?: boolean } | undefined =
+          opts;
+        for (;;) {
+          const activeUid = currentUserIdRef.current;
+          if (!activeUid || offlineAuthPausedRef.current || !isBrowserOnlineRef.current) {
+            break;
+          }
+          const result = await flushOfflineQueue({
+            userId: activeUid,
+            createExpense: (groupId, body, idempotencyKey) =>
+              api.createExpense(groupId, body, idempotencyKey),
+            groupId: nextOpts?.groupId,
+            onlyIds: nextOpts?.onlyIds,
+            retryFailed: nextOpts?.retryFailed,
+            isOnline: () =>
+              typeof navigator === 'undefined'
+                ? isBrowserOnlineRef.current
+                : navigator.onLine !== false,
+            onUpdate: (items) => {
+              if (currentUserIdRef.current === activeUid) {
+                setOfflineQueue(items);
+              }
+            },
+            onItemSynced: () => {
+              if (currentUserIdRef.current === activeUid) {
+                bumpRefresh();
+              }
+            },
+            onUnauthorized: () => {
+              offlineAuthPausedRef.current = true;
+            },
+          });
+          if (currentUserIdRef.current === activeUid && !result.skipped) {
+            setOfflineQueue(result.items);
+          }
+          const queued = pendingFlushOptsRef.current;
+          pendingFlushOptsRef.current = null;
+          if (!queued || result.pausedReason) {
+            break;
+          }
+          nextOpts = queued;
+        }
+      } finally {
+        offlineQueueFlushingRef.current = false;
+        pendingFlushOptsRef.current = null;
+        if (currentUserIdRef.current === uid) {
+          setOfflineQueueSyncing(false);
+        }
+      }
+    },
+    [bumpRefresh],
+  );
+
+  // Load current user's offline queue and clear any other user's queue immediately on sign-in.
+  useEffect(() => {
+    if (!currentUserId) {
+      setOfflineQueue([]);
+      setEditingQueuedItem(null);
+      return;
+    }
+    offlineAuthPausedRef.current = false;
+    clearOtherUsersOfflineQueues(currentUserId);
+    setOfflineQueue(loadOfflineQueue(currentUserId));
+  }, [currentUserId]);
+
+  // Auto-flush queued offline expenses on initial online signed-in load, online event,
+  // visibilitychange (foreground), and window focus (no Service Worker Background Sync).
+  useEffect(() => {
+    if (!currentUserId || maintenanceBlocksCurrentUser || offlineSnapshotSavedAt || !isBrowserOnline) {
+      return;
+    }
+    const triggerFlush = () => {
+      if (offlineAuthPausedRef.current) {
+        return;
+      }
+      if (loadOfflineQueue(currentUserId).some((it) => it.status === 'pending')) {
+        void runOfflineQueueFlush();
+      }
+    };
+    triggerFlush();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerFlush();
+      }
+    };
+    const handleFocus = () => {
+      triggerFlush();
+    };
+    window.addEventListener('online', triggerFlush);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('online', triggerFlush);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [currentUserId, maintenanceBlocksCurrentUser, offlineSnapshotSavedAt, isBrowserOnline, runOfflineQueueFlush]);
 
   // Sync browser Back/Forward (popstate) into app state without ever calling pushState.
   useEffect(() => {
@@ -3166,11 +3316,14 @@ export function App() {
     }
   };
 
-  const handleLogout = async () => {
+  const performLogout = async (options?: { discardQueue?: boolean }) => {
+    const uid = currentUserIdRef.current;
     setAuthError('');
+    setSignOutBusy(true);
     try {
       await api.logout();
     } catch (err) {
+      setSignOutBusy(false);
       setAuthError(err instanceof Error ? err.message : 'Failed to sign out.');
       return;
     }
@@ -3179,6 +3332,14 @@ export function App() {
     lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
     setPendingLiveUpdate(false);
     setInlineEditActive(false);
+    setSignOutBusy(false);
+    setSignOutConfirmOpen(false);
+    if (options?.discardQueue && uid) {
+      clearUserOfflineQueue(uid);
+    }
+    offlineAuthPausedRef.current = false;
+    setOfflineQueue([]);
+    setEditingQueuedItem(null);
     switchSeqRef.current += 1;
     setMenuOpen(false);
     setProfileOpen(false);
@@ -3218,6 +3379,47 @@ export function App() {
             devAuthEnabled: prev.devAuthEnabled,
           },
     );
+  };
+
+  const handleLogout = async () => {
+    const uid = currentUserIdRef.current;
+    if (uid) {
+      const freshCount = countOfflineQueue(uid);
+      if (freshCount > 0) {
+        setAuthError('');
+        setSignOutUnsyncedCount(freshCount);
+        setSignOutConfirmOpen(true);
+        return;
+      }
+    }
+    await performLogout();
+  };
+
+  const handleEditQueuedItem = (item: QueuedExpenseItem) => {
+    setDuplicateExpense(null);
+    setEditingQueuedItem(item);
+    setAddExpenseSession((s) => s + 1);
+    setAddExpenseOpen(true);
+  };
+
+  const handleRetryQueuedItem = (item: QueuedExpenseItem) => {
+    void runOfflineQueueFlush({ onlyIds: [item.id], retryFailed: true });
+  };
+
+  const handleRetryAllQueued = (groupId: string) => {
+    void runOfflineQueueFlush({ groupId, retryFailed: true });
+  };
+
+  const handleDiscardQueuedItem = (item: QueuedExpenseItem) => {
+    const uid = currentUserIdRef.current;
+    if (!uid) {
+      return;
+    }
+    setOfflineQueue(removeQueuedExpense(uid, item.id));
+    if (editingQueuedItem?.id === item.id) {
+      setEditingQueuedItem(null);
+      setAddExpenseOpen(false);
+    }
   };
 
   const handleToggleFeedReaction = async (
@@ -3804,19 +4006,40 @@ export function App() {
   }
 
   const user = auth.user;
+  const activeGroupQueuedItems = syncedGroup
+    ? offlineQueue.filter((item) => item.groupId === syncedGroup.id)
+    : [];
+  const signOutConfirmDialog = (
+    <OfflineSignOutConfirmDialog
+      open={signOutConfirmOpen}
+      unsyncedCount={signOutUnsyncedCount}
+      busy={signOutBusy}
+      error={authError}
+      onCancel={() => {
+        if (!signOutBusy) {
+          setSignOutConfirmOpen(false);
+        }
+      }}
+      onKeepAndSignOut={() => void performLogout({ discardQueue: false })}
+      onDiscardAndSignOut={() => void performLogout({ discardQueue: true })}
+    />
+  );
 
   if (maintenance?.enabled && !user.is_admin) {
     return (
-      <MaintenanceSplash
-        maintenance={maintenance}
-        isSignedIn
-        userName={user.name}
-        checking={maintenanceChecking}
-        checkFeedback={maintenanceFeedback}
-        authError={authError}
-        onCheckAgain={() => void handleCheckMaintenance()}
-        onLogout={() => void handleLogout()}
-      />
+      <>
+        <MaintenanceSplash
+          maintenance={maintenance}
+          isSignedIn
+          userName={user.name}
+          checking={maintenanceChecking}
+          checkFeedback={maintenanceFeedback}
+          authError={authError}
+          onCheckAgain={() => void handleCheckMaintenance()}
+          onLogout={() => void handleLogout()}
+        />
+        {signOutConfirmDialog}
+      </>
     );
   }
 
@@ -3907,6 +4130,7 @@ export function App() {
           }}
         />
         {adminMaintenanceDialog}
+        {signOutConfirmDialog}
       </>
     );
   }
@@ -3953,8 +4177,8 @@ export function App() {
               </>
             ) : (
               <>
-                <strong>You appear to be offline.</strong> Changes to new expenses auto-save as
-                local drafts.
+                <strong>You appear to be offline.</strong> New expenses will be queued on this
+                device and synced automatically when you reconnect.
               </>
             )}
           </span>
@@ -4140,8 +4364,10 @@ export function App() {
                 ledger={syncedLedger}
                 currentUserId={user.id}
                 readOnlyOffline={Boolean(offlineSnapshotSavedAt) || !isBrowserOnline}
+                pendingSyncCount={activeGroupQueuedItems.length}
                 onAddExpense={() => {
                   setDuplicateExpense(null);
+                  setEditingQueuedItem(null);
                   setAddExpenseSession((s) => s + 1);
                   setAddExpenseOpen(true);
                 }}
@@ -4250,6 +4476,17 @@ export function App() {
 
             {tab === 'ledger' ? (
               <div id="panel-ledger" role="tabpanel" aria-labelledby="tab-ledger">
+                {syncedGroup && activeGroupQueuedItems.length > 0 && (
+                  <PendingSyncSection
+                    items={activeGroupQueuedItems}
+                    online={isBrowserOnline && !offlineSnapshotSavedAt}
+                    syncing={offlineQueueSyncing}
+                    onEdit={handleEditQueuedItem}
+                    onRetryItem={handleRetryQueuedItem}
+                    onRetryAll={() => handleRetryAllQueued(syncedGroup.id)}
+                    onDiscard={handleDiscardQueuedItem}
+                  />
+                )}
                 {syncedGroup && syncedLedger ? (
                   <LedgerFeed
                     groupId={syncedGroup.id}
@@ -4532,6 +4769,7 @@ export function App() {
             onClose={() => {
               setAddExpenseOpen(false);
               setDuplicateExpense(null);
+              setEditingQueuedItem(null);
             }}
             group={syncedGroup}
             currentUserId={user.id}
@@ -4544,6 +4782,7 @@ export function App() {
                 : []
             }
             duplicateExpense={duplicateExpense}
+            editingQueuedItem={editingQueuedItem}
             sessionKey={addExpenseSession}
             readOnlyOffline={Boolean(offlineSnapshotSavedAt) || !isBrowserOnline}
             onCreated={(created) => {
@@ -4551,6 +4790,7 @@ export function App() {
               const prevExpenseId = selectedExpenseId;
               setAddExpenseOpen(false);
               setDuplicateExpense(null);
+              setEditingQueuedItem(null);
               bumpMutationRefresh();
               if (wasDuplicate && activeGroupIdRef.current) {
                 const gid = activeGroupIdRef.current;
@@ -4571,6 +4811,18 @@ export function App() {
                     backRuleId: readHistoryBackRuleId(window.history.state),
                   },
                 );
+              }
+            }}
+            onQueued={(item, mode) => {
+              setAddExpenseOpen(false);
+              setDuplicateExpense(null);
+              setEditingQueuedItem(null);
+              const uid = currentUserIdRef.current;
+              if (uid) {
+                setOfflineQueue(loadOfflineQueue(uid));
+              }
+              if (mode === 'updated' && isBrowserOnlineRef.current && !offlineSnapshotSavedAtRef.current && !offlineAuthPausedRef.current) {
+                void runOfflineQueueFlush({ onlyIds: [item.id], retryFailed: true });
               }
             }}
           />
@@ -4821,6 +5073,7 @@ export function App() {
         );
         return portalTarget ? createPortal(pill, portalTarget) : pill;
       })()}
+      {signOutConfirmDialog}
     </div>
   );
 }

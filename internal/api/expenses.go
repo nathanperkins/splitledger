@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -62,9 +63,15 @@ type expenseDetailOutput struct {
 	Body ExpenseDetailDTO
 }
 
+type createExpenseOutput struct {
+	Status int
+	Body   ExpenseDetailDTO
+}
+
 type createExpenseInput struct {
-	GroupID string `path:"groupId" doc:"Group identifier"`
-	Body    struct {
+	GroupID        string `path:"groupId" doc:"Group identifier"`
+	IdempotencyKey string `header:"Idempotency-Key" doc:"Optional idempotency key (1-128 chars: letters, digits, ., _, :, -) to prevent duplicate expenses on retry"`
+	Body           struct {
 		Payee              string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
 		Description        string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
 		ExpenseDate        string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
@@ -407,23 +414,147 @@ type createExpenseHook func(ctx context.Context, q *sqlc.Queries, caller *sqlc.U
 
 type expenseWindowGuard func(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, existing sqlc.Expense, spRows []sqlc.ExpenseSplit) error
 
-func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput) (*expenseDetailOutput, error) {
-	return s.createExpenseWithFX(ctx, in, nil, nil)
+const (
+	idempotencyScopeCreateExpense = "create_expense"
+	maxIdempotencyKeyLen          = 128
+	idempotencyKeyTTL             = 30 * 24 * time.Hour
+	idempotencyCleanupInterval    = time.Hour
+)
+
+func (s *server) maybeCleanupIdempotencyKeys(now time.Time) {
+	if s.deps.Queries == nil {
+		return
+	}
+	s.idempotencyCleanupMu.Lock()
+	if s.idempotencyCleanupRunning || (!s.lastIdempotencyCleanup.IsZero() && now.Sub(s.lastIdempotencyCleanup) < idempotencyCleanupInterval) {
+		s.idempotencyCleanupMu.Unlock()
+		return
+	}
+	s.idempotencyCleanupRunning = true
+	s.idempotencyCleanupMu.Unlock()
+
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cutoff := now.Add(-idempotencyKeyTTL).UTC().Format(db.FixedWidthRFC3339Layout)
+	_, err := s.deps.Queries.PruneIdempotencyKeys(cleanupCtx, cutoff)
+
+	s.idempotencyCleanupMu.Lock()
+	s.idempotencyCleanupRunning = false
+	if err == nil {
+		s.lastIdempotencyCleanup = now
+	}
+	s.idempotencyCleanupMu.Unlock()
+
+	if err != nil {
+		log.Printf("idempotency key opportunistic cleanup failed: %v", err)
+	}
+}
+
+func validateIdempotencyKey(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxIdempotencyKeyLen {
+		return "", fmt.Errorf("Idempotency-Key must be 1-%d characters", maxIdempotencyKeyLen)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if isAlphaNum || c == '.' || c == '_' || c == ':' || c == '-' {
+			continue
+		}
+		return "", fmt.Errorf("Idempotency-Key contains invalid character; use only letters, digits, '.', '_', ':', or '-'")
+	}
+	return trimmed, nil
+}
+
+func (s *server) lookupIdempotentExpenseTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID, groupID, key string,
+) (ExpenseDetailDTO, bool, error) {
+	row, err := q.GetIdempotencyKey(ctx, sqlc.GetIdempotencyKeyParams{
+		UserID:  userID,
+		GroupID: groupID,
+		Scope:   idempotencyScopeCreateExpense,
+		Key:     key,
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ExpenseDetailDTO{}, false, nil
+		}
+		return ExpenseDetailDTO{}, false, err
+	}
+	detail, err := s.loadExpenseDetailTx(ctx, q, groupID, row.ResourceID, userID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ExpenseDetailDTO{}, false, huma.Error409Conflict("idempotency key references a missing expense")
+		}
+		return ExpenseDetailDTO{}, false, err
+	}
+	return detail, true, nil
+}
+
+func (s *server) handleCreateExpense(ctx context.Context, in *createExpenseInput) (*createExpenseOutput, error) {
+	out, replayed, err := s.createExpenseCore(ctx, in, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	status := http.StatusCreated
+	if replayed {
+		status = http.StatusOK
+	}
+	return &createExpenseOutput{Status: status, Body: out.Body}, nil
 }
 
 func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput, preResolvedFX *resolvedFX, beforeInsert createExpenseHook) (*expenseDetailOutput, error) {
-	_, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
+	out, _, err := s.createExpenseCore(ctx, in, preResolvedFX, beforeInsert)
+	return out, err
+}
+
+func (s *server) createExpenseCore(ctx context.Context, in *createExpenseInput, preResolvedFX *resolvedFX, beforeInsert createExpenseHook) (*expenseDetailOutput, bool, error) {
+	preCaller, preGroup, err := s.requireGroupMember(ctx, in.GroupID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+
+	idempotencyKey, err := validateIdempotencyKey(in.IdempotencyKey)
+	if err != nil {
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
+	}
+
+	// Short-circuit replays before validation/FX lookup so retries succeed even if FX provider is unavailable.
+	if idempotencyKey != "" {
+		var (
+			replayedDetail ExpenseDetailDTO
+			found          bool
+		)
+		readErr := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+			var lookupErr error
+			replayedDetail, found, lookupErr = s.lookupIdempotentExpenseTx(ctx, q, preCaller.ID, preGroup.ID, idempotencyKey)
+			return lookupErr
+		})
+		if readErr != nil {
+			var statusErr huma.StatusError
+			if errors.As(readErr, &statusErr) {
+				return nil, false, readErr
+			}
+			log.Printf("idempotency lookup failed: %v", readErr)
+			return nil, false, huma.Error500InternalServerError("failed to check idempotency key")
+		}
+		if found {
+			return &expenseDetailOutput{Body: replayedDetail}, true, nil
+		}
 	}
 
 	payee, desc, err := validatePayeeAndDescription(in.Body.Payee, in.Body.Description)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 	expDate, err := validateISODate(in.Body.ExpenseDate)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 	groupCurrency := strings.TrimSpace(preGroup.Currency)
 	if groupCurrency == "" {
@@ -431,25 +562,25 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 	}
 	inputCurrency, err := validateCurrencyPtr(in.Body.Currency, groupCurrency)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 	normTags, err := validateTags(in.Body.Tags)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 	metadata, err := validateMetadata(in.Body.Metadata)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 
 	paidBy := strings.TrimSpace(in.Body.PaidByUserID)
 	receiptURIs, err := resolveExpenseReceiptURIs(in.Body.ReceiptURI, in.Body.ReceiptURIs, in.Body.ReceiptURIs != nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, u := range receiptURIs {
 		if _, err := storage.ParseLocalURI(u); err != nil {
-			return nil, huma.Error422UnprocessableEntity(err.Error())
+			return nil, false, huma.Error422UnprocessableEntity(err.Error())
 		}
 	}
 	var receiptURI sql.NullString
@@ -464,15 +595,15 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 	} else {
 		fxRes, err = s.resolveFXInput(ctx, inputCurrency, groupCurrency, expDate, in.Body.AmountMinor, in.Body.FXRate, in.Body.FXRateDate)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if fxRes.isForeign && strings.TrimSpace(in.Body.SplitMode) == string(ledger.SplitItemized) {
-		return nil, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + groupCurrency)
+		return nil, false, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + groupCurrency)
 	}
 	exactMinor, err := resolveExactSplitsForFX(in.Body.ExactMinor, fxRes)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, false, huma.Error422UnprocessableEntity(err.Error())
 	}
 	canonicalAmount := fxRes.canonicalAmountMinor
 
@@ -484,11 +615,23 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		actorID   string
 		groupName string
 		pushBody  string
+		replayed  bool
 	)
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
+		}
+		if idempotencyKey != "" {
+			existingDetail, found, lookupErr := s.lookupIdempotentExpenseTx(ctx, q, caller.ID, group.ID, idempotencyKey)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if found {
+				detail = existingDetail
+				replayed = true
+				return nil
+			}
 		}
 		txGroupCurr := strings.TrimSpace(group.Currency)
 		if txGroupCurr == "" {
@@ -801,6 +944,19 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 			}
 		}
 
+		if idempotencyKey != "" {
+			if err := q.InsertIdempotencyKey(ctx, sqlc.InsertIdempotencyKeyParams{
+				UserID:     caller.ID,
+				GroupID:    group.ID,
+				Scope:      idempotencyScopeCreateExpense,
+				Key:        idempotencyKey,
+				ResourceID: expID,
+				CreatedAt:  now,
+			}); err != nil {
+				return err
+			}
+		}
+
 		detail, err = s.loadExpenseDetailTx(ctx, q, group.ID, expID, caller.ID)
 		if err != nil {
 			return err
@@ -809,14 +965,18 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 	})
 	if err != nil {
 		if errors.Is(err, errMCPPossibleDuplicate) {
-			return nil, err
+			return nil, false, err
 		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
-			return nil, err
+			return nil, false, err
 		}
 		log.Printf("create expense failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to create expense")
+		return nil, false, huma.Error500InternalServerError("failed to create expense")
+	}
+
+	if replayed {
+		return &expenseDetailOutput{Body: detail}, true, nil
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -827,8 +987,11 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		Tag:   "expense-" + detail.ID,
 	})
 	s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, detail.ExpenseDate)
+	if idempotencyKey != "" {
+		s.maybeCleanupIdempotencyKeys(time.Now().UTC())
+	}
 
-	return &expenseDetailOutput{Body: detail}, nil
+	return &expenseDetailOutput{Body: detail}, false, nil
 }
 
 func (s *server) handleGetExpense(ctx context.Context, in *expensePathInput) (*expenseDetailOutput, error) {
