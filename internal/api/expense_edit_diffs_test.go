@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -95,8 +94,12 @@ func TestExpenseEditNoOpAndFieldAuditStates(t *testing.T) {
 	env.flushPush(t)
 	env.sender.reset()
 
-	// Ensure nanosecond RFC3339 timestamps would differ if updated_at were written.
-	time.Sleep(10 * time.Millisecond)
+	// Backdate updated_at so any unintended write produces a visibly newer timestamp without sleeping.
+	const backdatedTS = "2020-01-01T00:00:00.000000000Z"
+	if _, err := env.sqlDB.ExecContext(ctx, `UPDATE expenses SET updated_at = ? WHERE id = ?`, backdatedTS, created.ID); err != nil {
+		t.Fatalf("backdate updated_at: %v", err)
+	}
+	created.UpdatedAt = backdatedTS
 
 	// 1. No-op PATCH with identical values (including reordered/different-case tags and explicit currency).
 	noopResp, noopBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{
@@ -278,7 +281,12 @@ func TestExpenseEditNoOpItemized(t *testing.T) {
 		t.Fatalf("expected 1 item, got %d", len(created.Items))
 	}
 
-	time.Sleep(10 * time.Millisecond)
+	// Backdate updated_at so any unintended write produces a visibly newer timestamp without sleeping.
+	const backdatedTS = "2020-01-01T00:00:00.000000000Z"
+	if _, err := env.sqlDB.ExecContext(context.Background(), `UPDATE expenses SET updated_at = ? WHERE id = ?`, backdatedTS, created.ID); err != nil {
+		t.Fatalf("backdate updated_at: %v", err)
+	}
+	created.UpdatedAt = backdatedTS
 
 	// Re-send exact same item with reversed assigned_user_ids order -> no-op.
 	patchResp, patchBody := env.do(t, http.MethodPatch, "/api/groups/"+env.group.ID+"/expenses/"+created.ID, map[string]any{

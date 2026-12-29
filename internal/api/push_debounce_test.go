@@ -720,14 +720,22 @@ func TestDebouncedPushWorkerFlushesOverdueOnStartupAndStopsCleanly(t *testing.T)
 		t.Fatalf("enqueue overdue: %v", err)
 	}
 
+	flushedCh := make(chan struct{})
+	var closeOnce sync.Once
+	f.sender.onSend = func(_ context.Context, _ push.Subscription, _ push.Message) error {
+		if len(f.sender.events()) >= 2 {
+			closeOnce.Do(func() { close(flushedCh) })
+		}
+		return nil
+	}
+
 	workerCtx, cancel := context.WithCancel(context.Background())
 	wait := StartPushDebounceWorker(workerCtx, f.sqlDB, f.pushSvc, 50*time.Millisecond)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(f.sender.events()) >= 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-flushedCh:
+	case <-timer.C:
 	}
 	cancel()
 	wait()

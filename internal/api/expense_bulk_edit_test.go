@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
@@ -638,7 +637,26 @@ func TestBulkUpdateExpensesMultiFieldSettledNoOpAndHistory(t *testing.T) {
 	}
 
 	// Re-applying identical bulk edit is a pure no-op: updated_count=0, skipped_count=2, updated_at unchanged, 0 new logs.
-	time.Sleep(10 * time.Millisecond)
+	// Backdate updated_at so any unintended write produces a visibly newer timestamp without sleeping.
+	const backdatedTS = "2020-01-01T00:00:00.000000000Z"
+	for _, exp := range []*ExpenseDetailDTO{&gotSettled, &gotOpen} {
+		row, err := q.GetExpenseInGroup(context.Background(), sqlc.GetExpenseInGroupParams{ID: exp.ID, GroupID: gA})
+		if err != nil {
+			t.Fatalf("get expense row %s: %v", exp.ID, err)
+		}
+		if _, err := q.BulkUpdateExpenseMetadata(context.Background(), sqlc.BulkUpdateExpenseMetadataParams{
+			Category:        row.Category,
+			TagsJson:        row.TagsJson,
+			MetadataJson:    row.MetadataJson,
+			RecurringRuleID: row.RecurringRuleID,
+			UpdatedAt:       backdatedTS,
+			ID:              row.ID,
+			GroupID:         row.GroupID,
+		}); err != nil {
+			t.Fatalf("backdate updated_at for %s: %v", exp.ID, err)
+		}
+		exp.UpdatedAt = backdatedTS
+	}
 	logsBeforeNoOp := len(getActivity())
 	rNoOp, bNoOp := doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, bulkPath, map[string]any{
 		"expense_ids":       []string{expSettled.ID, expOpen.ID},
