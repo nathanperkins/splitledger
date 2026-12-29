@@ -80,7 +80,6 @@
       "limit": 1182,
       "reason": "Added required GroupMemberDTO fields in makeMember for tsconfig.test.json typechecking"
     },
-    "web/src/lib/splitDraft.ts": 1005,
-    "web/src/styles/app.css": 10004
+    "web/src/lib/splitDraft.ts": 1005
   }
 }
