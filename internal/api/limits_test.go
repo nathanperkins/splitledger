@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
@@ -235,25 +234,11 @@ func setupQuotaTestServer(t *testing.T, quota QuotaConfig, fxSrvURL string, recE
 	t.Helper()
 	ctx := context.Background()
 	sqlDB := OpenTestDB(t)
-	rootDir := t.TempDir()
-	store, err := storage.NewLocalStorage(rootDir)
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
+	store, rootDir := newInternalTestStorage(t)
+	sessions := newInternalTestSessions(t, false)
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
-	user, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_quota", Email: "quota@example.com", Name: "Quota User", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
+	user := seedInternalTestUser(t, ctx, queries, "u_quota", "quota@example.com", "Quota User", "")
 	grp, err := queries.CreateGroup(ctx, sqlc.CreateGroupParams{
 		ID: "g_quota", Name: "Quota Group", DefaultSplitMode: "equal", DefaultSplitConfigJson: "{}", CategoryIconsJson: "{}", CreatedAt: now,
 	})
@@ -265,11 +250,7 @@ func setupQuotaTestServer(t *testing.T, quota QuotaConfig, fxSrvURL string, recE
 	}); err != nil {
 		t.Fatalf("add member: %v", err)
 	}
-	tok, err := sessions.Sign(user.ID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	cookie := sessions.BuildCookie(tok)
+	cookie := signInternalSessionCookie(t, sessions, user.ID)
 
 	var fxSvc *fx.Service
 	if fxSrvURL != "" {
@@ -543,12 +524,7 @@ func TestFXEndpointUncachedRateLimitAllowsCacheHits(t *testing.T) {
 func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := OpenTestDB(t)
-	rootDir := t.TempDir()
-	store, err := storage.NewLocalStorage(rootDir)
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	defer func() { _ = store.Close() }()
+	store, rootDir := newInternalTestStorage(t)
 
 	queries := sqlc.New(sqlDB)
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)

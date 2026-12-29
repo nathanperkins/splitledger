@@ -37,31 +37,28 @@ type mcpTestHarness struct {
 
 func newMCPTestHarness(t *testing.T, allowedEmails []string, adminEmails []string, historyDays int) *mcpTestHarness {
 	t.Helper()
+	return newMCPTestHarnessWithConfigure(t, allowedEmails, adminEmails, historyDays, nil)
+}
+
+func newMCPTestHarnessWithConfigure(
+	t *testing.T,
+	allowedEmails []string,
+	adminEmails []string,
+	historyDays int,
+	configure func(sqlDB *sql.DB, queries *sqlc.Queries, deps *Deps),
+) *mcpTestHarness {
+	t.Helper()
 	ctx := context.Background()
 	sqlDB := openTestDB(t)
 
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
 
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_alex", Email: "alex@example.com", Name: "Alex", VenmoHandle: "alex-demo", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_sam", Email: "sam@example.com", Name: "Sam", VenmoHandle: "sam-demo", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, queries, "u_alex", "alex@example.com", "Alex", "alex-demo")
+	sam := seedInternalTestUser(t, ctx, queries, "u_sam", "sam@example.com", "Sam", "sam-demo")
 
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-
-	r, _ := NewRouter(Deps{
+	sessions := newInternalTestSessions(t, false)
+	deps := Deps{
 		DB:             sqlDB,
 		Queries:        queries,
 		Sessions:       sessions,
@@ -71,10 +68,15 @@ func newMCPTestHarness(t *testing.T, allowedEmails []string, adminEmails []strin
 		MCPEnabled:     true,
 		PublicURL:      testMCPPublicURL,
 		MCPHistoryDays: historyDays,
-	})
+	}
+	if configure != nil {
+		configure(sqlDB, queries, &deps)
+	}
+
+	r, _ := NewRouter(deps)
 
 	clientID := "cli_test_mcp"
-	_, err = queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
+	_, err := queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
 		ID:                      clientID,
 		ClientName:              "Gemini Test",
 		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
@@ -136,11 +138,7 @@ func seedOAuthGrant(t *testing.T, queries *sqlc.Queries, clientID, userID, scope
 
 func (h *mcpTestHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := h.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	return h.sessions.BuildCookie(tok)
+	return signInternalSessionCookie(t, h.sessions, userID)
 }
 
 type jsonRPCResp struct {
@@ -230,14 +228,7 @@ func (h *mcpTestHarness) callTool(t *testing.T, token, name string, args map[str
 
 func (h *mcpTestHarness) apiPost(t *testing.T, userID, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
-	raw, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
-	req.Host = "ledger.example.com"
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(h.sessionCookie(t, userID))
-	rec := httptest.NewRecorder()
-	h.router.ServeHTTP(rec, req)
-	return rec
+	return doInternalJSON(t, h.router, "ledger.example.com", http.MethodPost, path, body, h.sessionCookie(t, userID), nil)
 }
 
 func mustCreateGroup(t *testing.T, h *mcpTestHarness, creatorID, name, currency string, memberIDs []string) string {
@@ -957,12 +948,7 @@ func TestMCPReadToolsAndVisibilityWindow(t *testing.T) {
 	}
 
 	// 11. Ambiguous member resolution lists both matching members.
-	_, err = h.queries.CreateUser(context.Background(), sqlc.CreateUserParams{
-		ID: "u_sam2", Email: "sam2@example.com", Name: "Sam", VenmoHandle: "sam-other", CreatedAt: db.NowRFC3339(),
-	})
-	if err != nil {
-		t.Fatalf("create second sam: %v", err)
-	}
+	seedInternalTestUser(t, context.Background(), h.queries, "u_sam2", "sam2@example.com", "Sam", "sam-other")
 	ambigGroupID := mustCreateGroup(t, h, h.alex.ID, "Ambiguous Group", "USD", []string{h.sam.ID, "u_sam2"})
 	res, body = h.callTool(t, h.alexToken, "get_venmo_settle_link", map[string]any{
 		"group_id":  ambigGroupID,
@@ -1371,25 +1357,13 @@ func TestMCPIconURLAndOAuthLogoURI(t *testing.T) {
 	}
 
 	const customIconURL = "https://lh3.googleusercontent.com/d/test-file-id"
-	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 40)
-	router, _ := NewRouter(Deps{
-		DB:             h.srvDB,
-		Queries:        h.queries,
-		Sessions:       h.sessions,
-		AllowedEmails:  []string{"alex@example.com", "sam@example.com"},
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: 40,
-		MCPIconURL:     customIconURL,
+	h := newMCPTestHarnessWithConfigure(t, []string{"alex@example.com", "sam@example.com"}, nil, 40, func(_ *sql.DB, _ *sqlc.Queries, deps *Deps) {
+		deps.MCPIconURL = customIconURL
 	})
 
 	// Both well-known metadata endpoints advertise logo_uri pointing to MCP_ICON_URL.
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Host = "ledger.example.com"
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := doInternalJSON(t, h.router, "ledger.example.com", http.MethodGet, path, nil, nil, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: got %d body=%s", path, rec.Code, rec.Body.String())
 		}
@@ -1403,22 +1377,16 @@ func TestMCPIconURLAndOAuthLogoURI(t *testing.T) {
 	}
 
 	// MCP initialize puts customIconURL at serverInfo.icons[0] ahead of local PNG/SVG fallbacks.
-	initReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{
-		"jsonrpc":"2.0",
-		"id":1,
-		"method":"initialize",
-		"params":{
-			"protocolVersion":"2025-11-25",
-			"capabilities":{},
-			"clientInfo":{"name":"test-client","version":"1.0"}
-		}
-	}`))
-	initReq.Host = "ledger.example.com"
-	initReq.Header.Set("Content-Type", "application/json")
-	initReq.Header.Set("Accept", "application/json, text/event-stream")
-	initReq.Header.Set("Authorization", "Bearer "+h.alexToken)
-	initRec := httptest.NewRecorder()
-	router.ServeHTTP(initRec, initReq)
+	initRec := h.postMCP(t, h.alexToken, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-11-25",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "test-client", "version": "1.0"},
+		},
+	}, nil)
 	if initRec.Code != http.StatusOK {
 		t.Fatalf("initialize: got %d body=%s", initRec.Code, initRec.Body.String())
 	}
