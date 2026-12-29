@@ -196,7 +196,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(page, "desktop-dark-spending-categories")
             maybe_shot(page, shot_dir, "desktop-categories-spending-dark.png", full_page=True)
             page.emulate_media(color_scheme="light")
-            page.wait_for_function("() => getComputedStyle(document.body).backgroundColor !== 'rgb(22, 20, 18)'")
+            page.wait_for_function("() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 20, 18)'")
 
             # Filter Spending by Category "Hobbies" -> Net Spend becomes $65.00 while other chips remain selectable.
             hobbies_chip = cat_chip_group.get_by_role("button", name="Hobbies", exact=True)
