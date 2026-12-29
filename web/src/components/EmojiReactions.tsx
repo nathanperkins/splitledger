@@ -8,6 +8,7 @@ interface EmojiReactionsProps {
   onToggle: (emoji: string, currentlyReacted: boolean) => void;
   compact?: boolean;
   allowAdd?: boolean;
+  disabled?: boolean;
 }
 
 export function EmojiReactions({
@@ -15,12 +16,16 @@ export function EmojiReactions({
   onToggle,
   compact = false,
   allowAdd = false,
+  disabled = false,
 }: EmojiReactionsProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
 
   const handleSelectEmoji = (emoji: string) => {
+    if (disabled) {
+      return;
+    }
     const trimmed = emoji.trim();
     if (!trimmed) {
       return;
@@ -45,7 +50,12 @@ export function EmojiReactions({
           type="button"
           className="reaction-pill"
           aria-pressed={r.reacted_by_me}
-          title={`${r.emoji} by ${r.user_names.join(', ')}`}
+          disabled={disabled}
+          title={
+            disabled
+              ? 'Requires an internet connection'
+              : `${r.emoji} by ${r.user_names.join(', ')}`
+          }
           onClick={(e) => {
             e.stopPropagation();
             onToggle(r.emoji, r.reacted_by_me);
@@ -64,6 +74,8 @@ export function EmojiReactions({
             aria-expanded={pickerOpen}
             aria-controls={pickerOpen ? popoverId : undefined}
             aria-label="Add emoji reaction"
+            disabled={disabled}
+            title={disabled ? 'Requires an internet connection' : undefined}
             onClick={(e) => {
               e.stopPropagation();
               setPickerOpen((v) => !v);

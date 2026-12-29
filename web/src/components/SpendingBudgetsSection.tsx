@@ -8,6 +8,7 @@ export interface SpendingBudgetsSectionProps {
   groupCategoryIcons?: Record<string, string>;
   onEdit: () => void;
   onSelectCategory?: (category: string) => void;
+  offline?: boolean;
 }
 
 const STATUS_LABELS: Record<BudgetStatusRowDTO['status'], string> = {
@@ -132,6 +133,7 @@ export function SpendingBudgetsSection({
   groupCategoryIcons,
   onEdit,
   onSelectCategory,
+  offline = false,
 }: SpendingBudgetsSectionProps) {
   if (!status.has_budgets) {
     return null;
@@ -156,6 +158,8 @@ export function SpendingBudgetsSection({
           type="button"
           className="btn btn-sm"
           aria-haspopup="dialog"
+          disabled={offline}
+          title={offline ? 'Requires an internet connection' : undefined}
           onClick={onEdit}
         >
           Edit

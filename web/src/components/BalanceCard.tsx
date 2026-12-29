@@ -108,7 +108,7 @@ export function BalanceCard({
             {readOnlyOffline && (
               <>
                 {' '}
-                <span className="badge badge-warn">Offline · Read-only</span>
+                <span className="badge badge-warn">Offline · Cached</span>
               </>
             )}
           </div>

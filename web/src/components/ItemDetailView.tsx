@@ -87,6 +87,7 @@ interface ItemDetailViewProps {
   onMutated: () => void;
   refreshTick?: number;
   onEditingChange?: (editing: boolean) => void;
+  offline?: boolean;
 }
 
 function buildEditPayload(
@@ -356,6 +357,7 @@ export function ItemDetailView({
   onMutated,
   refreshTick = 0,
   onEditingChange,
+  offline = false,
 }: ItemDetailViewProps) {
   const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -739,6 +741,10 @@ export function ItemDetailView({
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setActionError("You're offline — reconnect to save changes.");
+      return;
+    }
     const keyAtStart = contextKey;
     setEditMissingName(false);
     const compiled = buildEditPayload(
@@ -833,6 +839,10 @@ export function ItemDetailView({
 
   const handlePostComment = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setActionError("You're offline — reconnect to post a comment.");
+      return;
+    }
     const body = commentText.trim();
     if (!body) {
       return;
@@ -1335,7 +1345,8 @@ export function ItemDetailView({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        disabled={mutatingRecurringLink}
+                        disabled={offline || mutatingRecurringLink}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => {
                           setSelectedRuleId(linkedRuleId);
                           setRecurringPickerOpen(true);
@@ -1348,7 +1359,8 @@ export function ItemDetailView({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        disabled={mutatingRecurringLink}
+                        disabled={offline || mutatingRecurringLink}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => {
                           setUnlinkRuleError('');
                           setConfirmUnlinkRuleOpen(true);
@@ -1361,6 +1373,8 @@ export function ItemDetailView({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
+                        disabled={offline}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => setConvertToRefundOpen(true)}
                       >
                         <span aria-hidden="true">↩</span> Convert to refund
@@ -1373,6 +1387,8 @@ export function ItemDetailView({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
+                          disabled={offline}
+                          title={offline ? 'Requires an internet connection' : undefined}
                           onClick={() => {
                             setSelectedRuleId(recurringRules[0]?.id ?? '');
                             setRecurringPickerOpen(true);
@@ -1384,6 +1400,8 @@ export function ItemDetailView({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
+                        disabled={offline}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => setCreateRecurringOpen(true)}
                       >
                         <span aria-hidden="true">🔁</span> Make recurring
@@ -1392,6 +1410,8 @@ export function ItemDetailView({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
+                          disabled={offline}
+                          title={offline ? 'Requires an internet connection' : undefined}
                           onClick={() => setConvertToRefundOpen(true)}
                         >
                           <span aria-hidden="true">↩</span> Convert to refund
@@ -1406,6 +1426,7 @@ export function ItemDetailView({
                       <select
                         id="item-recurring-select"
                         className="input input-compact"
+                        disabled={offline}
                         value={selectedRuleId || recurringRules[0]?.id || ''}
                         onChange={(e) => setSelectedRuleId(e.target.value)}
                       >
@@ -1419,7 +1440,8 @@ export function ItemDetailView({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        disabled={mutatingRecurringLink}
+                        disabled={offline || mutatingRecurringLink}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => void handleLinkRule()}
                       >
                         {mutatingRecurringLink ? 'Linking…' : 'Link'}
@@ -1465,6 +1487,8 @@ export function ItemDetailView({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    disabled={offline}
+                    title={offline ? 'Requires an internet connection' : undefined}
                     onClick={() => setAddRefundOpen(true)}
                   >
                     Add Refund
@@ -1483,6 +1507,8 @@ export function ItemDetailView({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    disabled={offline}
+                    title={offline ? 'Requires an internet connection' : undefined}
                     onClick={startEdit}
                   >
                     Edit
@@ -1491,7 +1517,8 @@ export function ItemDetailView({
                 <button
                   type="button"
                   className={`btn btn-sm ${isDeleted ? 'btn-primary' : 'btn-danger'}`}
-                  disabled={mutatingDelete}
+                  disabled={offline || mutatingDelete}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => {
                     if (isDeleted) {
                       void handleDeleteOrRestore();
@@ -1511,6 +1538,12 @@ export function ItemDetailView({
             )}
           </div>
         </header>
+
+        {offline && (
+          <div className="alert alert-warn" role="status" aria-live="polite">
+            Offline — reconnect to edit, comment, or modify this expense.
+          </div>
+        )}
 
         {isDeleted && convertedRefundId && (
           <div className="alert" role="status">
@@ -1995,7 +2028,8 @@ export function ItemDetailView({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={saving}
+                disabled={offline || saving}
+                title={offline ? 'Requires an internet connection' : undefined}
               >
                 {saving ? 'Saving…' : 'Save Changes'}
               </button>
@@ -2320,7 +2354,8 @@ export function ItemDetailView({
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          disabled={mutatingRefundIds.has(ref.id)}
+                          disabled={offline || mutatingRefundIds.has(ref.id)}
+                          title={offline ? 'Requires an internet connection' : undefined}
                           onClick={() => handleConfirmRefund(ref.id)}
                         >
                           {mutatingRefundIds.has(ref.id)
@@ -2332,7 +2367,8 @@ export function ItemDetailView({
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
-                          disabled={mutatingRefundIds.has(ref.id)}
+                          disabled={offline || mutatingRefundIds.has(ref.id)}
+                          title={offline ? 'Requires an internet connection' : undefined}
                           onClick={() => {
                             setDeleteRefundError('');
                             setPendingDeleteRefund(ref);
@@ -2356,6 +2392,7 @@ export function ItemDetailView({
           <EmojiReactions
             reactions={detail.reactions}
             allowAdd
+            disabled={offline}
             onToggle={(emoji, reacted) =>
               handleToggleReaction('expense', detail.id, emoji, reacted)
             }
@@ -2380,11 +2417,17 @@ export function ItemDetailView({
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={postingComment || !commentText.trim()}
+            disabled={offline || postingComment || !commentText.trim()}
+            title={offline ? 'Requires an internet connection' : undefined}
           >
             {postingComment ? 'Posting…' : 'Post'}
           </button>
         </form>
+        {offline && (
+          <p className="hint" role="status" style={{ margin: '-0.5rem 0 0' }}>
+            Offline — reconnect to post your comment.
+          </p>
+        )}
 
         <section className="stack-sm" aria-labelledby="item-history-heading">
           <h3 id="item-history-heading" className="history-heading">
@@ -2488,6 +2531,7 @@ export function ItemDetailView({
                       <EmojiReactions
                         reactions={matchingComment.reactions}
                         allowAdd
+                        disabled={offline}
                         onToggle={(emoji, reacted) =>
                           handleToggleReaction(
                             'comment',
@@ -2673,6 +2717,8 @@ export function ItemDetailView({
         confirmVariant="danger"
         busy={mutatingDelete}
         busyLabel="Deleting…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
         error={deleteExpenseError}
         onConfirm={handleDeleteOrRestore}
         onCancel={() => {
@@ -2703,6 +2749,8 @@ export function ItemDetailView({
         confirmVariant="danger"
         busy={pendingDeleteRefund ? mutatingRefundIds.has(pendingDeleteRefund.id) : false}
         busyLabel="Deleting…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
         error={deleteRefundError}
         onConfirm={() => {
           if (pendingDeleteRefund) {
@@ -2728,6 +2776,8 @@ export function ItemDetailView({
         confirmVariant="danger"
         busy={mutatingRecurringLink}
         busyLabel="Unlinking…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
         error={unlinkRuleError}
         onConfirm={handleUnlinkRule}
         onCancel={() => {

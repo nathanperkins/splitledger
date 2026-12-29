@@ -788,6 +788,25 @@ export class ApiError extends Error {
   }
 }
 
+async function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (err) {
+    if (
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError') ||
+      init?.signal?.aborted
+    ) {
+      throw err;
+    }
+    throw new TypeError(
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? "You're offline — reconnect to continue."
+        : 'Network error — check your connection and try again.',
+    );
+  }
+}
+
 async function request<T>(
   path: string,
   options: {
@@ -807,7 +826,7 @@ async function request<T>(
     body = JSON.stringify(options.body);
   }
 
-  const res = await fetch(path, {
+  const res = await safeFetch(path, {
     method: options.method ?? 'GET',
     headers,
     body,
@@ -845,7 +864,7 @@ export const api = {
   uploadAvatar: async (file: File, signal?: AbortSignal): Promise<UserDTO> => {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch('/api/auth/me/avatar', {
+    const res = await safeFetch('/api/auth/me/avatar', {
       method: 'POST',
       body: formData,
       credentials: 'same-origin',
@@ -1797,7 +1816,7 @@ export const api = {
     for (const f of list) {
       formData.append('file', f);
     }
-    const res = await fetch(
+    const res = await safeFetch(
       `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
       {
         method: 'POST',
@@ -1918,7 +1937,7 @@ export const api = {
   ): Promise<ImportDraftDTO> => {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(
+    const res = await safeFetch(
       `/api/groups/${encodeURIComponent(groupId)}/imports/parse`,
       {
         method: 'POST',
@@ -1942,7 +1961,7 @@ export const api = {
   ): Promise<SplitwiseInspectResponse> => {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(
+    const res = await safeFetch(
       `/api/groups/${encodeURIComponent(groupId)}/imports/splitwise/inspect`,
       {
         method: 'POST',
@@ -1987,7 +2006,7 @@ export const api = {
     }
     formData.append('include_settlements', params.includeSettlements ? 'true' : 'false');
     formData.append('include_opening_balance', params.includeOpeningBalance ? 'true' : 'false');
-    const res = await fetch(
+    const res = await safeFetch(
       `/api/groups/${encodeURIComponent(groupId)}/imports/splitwise/parse`,
       {
         method: 'POST',
@@ -2243,7 +2262,7 @@ async function fetchAndDownload(
   url: string,
   fallbackName: string,
 ): Promise<{ filename: string }> {
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',

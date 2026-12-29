@@ -88,6 +88,7 @@ interface LedgerFeedProps {
   onConfirmRefund: (refundId: string) => void;
   confirmingRefundIds: ReadonlySet<string>;
   onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
+  offline?: boolean;
 }
 
 function RecurringSuggestionCard({
@@ -247,6 +248,7 @@ export function LedgerFeed({
   onConfirmRefund,
   confirmingRefundIds,
   onOpenRecurring,
+  offline = false,
 }: LedgerFeedProps) {
   const effectiveGroupId = groupId ?? ledger.group_id;
   const isChronological = ledgerView === 'chronological';
@@ -350,7 +352,7 @@ export function LedgerFeed({
       setSelectedIds(new Set());
       setBulkEditOpen(false);
       setCapWarning('');
-    } else {
+    } else if (!offline) {
       setSelectionMode(true);
       setSelectedIds(new Set());
       setCapWarning('');
@@ -901,6 +903,7 @@ export function LedgerFeed({
             <EmojiReactions
               reactions={exp.reactions}
               compact
+              disabled={offline}
               onToggle={(emoji, reacted) => onToggleReaction(exp.id, emoji, reacted)}
             />
           </div>
@@ -972,7 +975,8 @@ export function LedgerFeed({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={confirmingRefundIds.has(ref.id)}
+              disabled={offline || confirmingRefundIds.has(ref.id)}
+              title={offline ? 'Requires an internet connection' : undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 onConfirmRefund(ref.id);
@@ -1733,6 +1737,8 @@ export function LedgerFeed({
                 type="button"
                 className="ledger-view-toggle-btn"
                 aria-pressed={!isChronological}
+                disabled={offline}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => onChangeLedgerView('grouped')}
               >
                 By cycle
@@ -1741,6 +1747,8 @@ export function LedgerFeed({
                 type="button"
                 className="ledger-view-toggle-btn"
                 aria-pressed={isChronological}
+                disabled={offline}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => onChangeLedgerView('chronological')}
               >
                 Chronological
@@ -1794,6 +1802,8 @@ export function LedgerFeed({
                   type="button"
                   className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
                   aria-pressed={selectionMode}
+                  disabled={offline && !selectionMode}
+                  title={offline && !selectionMode ? 'Requires an internet connection' : undefined}
                   onClick={toggleSelectionMode}
                 >
                   {selectionMode ? 'Done' : 'Select'}
@@ -1858,7 +1868,8 @@ export function LedgerFeed({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={selectedIds.size === 0}
+              disabled={offline || selectedIds.size === 0}
+              title={offline ? 'Requires an internet connection' : undefined}
               onClick={() => setBulkEditOpen(true)}
             >
               Bulk edit
@@ -1968,7 +1979,8 @@ export function LedgerFeed({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={chronologicalLoadingMore || chronologicalLoading}
+                disabled={offline || chronologicalLoadingMore || chronologicalLoading}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={onLoadMoreChronological}
               >
                 {chronologicalLoadingMore
@@ -2059,6 +2071,8 @@ export function LedgerFeed({
                   type="button"
                   className="btn btn-sm"
                   aria-expanded={showSettled}
+                  disabled={offline && !showSettled}
+                  title={offline && !showSettled ? 'Requires an internet connection' : undefined}
                   onClick={onToggleSettled}
                 >
                   {settledLoading
@@ -2154,7 +2168,8 @@ export function LedgerFeed({
                       <button
                         type="button"
                         className="btn btn-sm"
-                        disabled={settledLoadingMore || settledLoading}
+                        disabled={offline || settledLoadingMore || settledLoading}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={onLoadMoreSettled}
                       >
                         {settledLoadingMore

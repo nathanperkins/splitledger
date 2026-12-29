@@ -11,6 +11,8 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   busy?: boolean;
   busyLabel?: string;
+  confirmDisabled?: boolean;
+  confirmDisabledTitle?: string;
   error?: string | null;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
@@ -26,6 +28,8 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   busy = false,
   busyLabel,
+  confirmDisabled = false,
+  confirmDisabledTitle,
   error = null,
   onConfirm,
   onCancel,
@@ -66,7 +70,8 @@ export function ConfirmDialog({
           <button
             type="button"
             className={`btn ${confirmVariant === 'primary' ? 'btn-primary' : 'btn-danger'}`}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
+            title={confirmDisabled ? confirmDisabledTitle : undefined}
             onClick={() => void onConfirm()}
           >
             {busy ? (busyLabel ?? 'Working…') : confirmLabel}

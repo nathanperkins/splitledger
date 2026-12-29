@@ -18,6 +18,7 @@ export interface SpendingBudgetsDialogProps {
   onClose: () => void;
   onSaved: (updated: GroupBudgetsStatusDTO) => void;
   onCleared: () => void;
+  offline?: boolean;
 }
 
 interface CategoryDraftRow {
@@ -51,6 +52,7 @@ export function SpendingBudgetsDialog({
   onClose,
   onSaved,
   onCleared,
+  offline = false,
 }: SpendingBudgetsDialogProps) {
   const overallInputId = useId();
   const [overallAmount, setOverallAmount] = useState('');
@@ -142,6 +144,10 @@ export function SpendingBudgetsDialog({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setError("You're offline — reconnect to save monthly budgets.");
+      return;
+    }
     if (busy) {
       return;
     }
@@ -221,7 +227,10 @@ export function SpendingBudgetsDialog({
   };
 
   const handleClearAll = async () => {
-    if (busy) {
+    if (busy || offline) {
+      if (offline) {
+        setError("You're offline — reconnect to clear monthly budgets.");
+      }
       return;
     }
     setBusy(true);
@@ -403,7 +412,8 @@ export function SpendingBudgetsDialog({
               type="button"
               className="btn btn-danger"
               onClick={handleClearAll}
-              disabled={busy}
+              disabled={offline || busy}
+              title={offline ? 'Requires an internet connection' : undefined}
             >
               Clear All
             </button>
@@ -422,7 +432,8 @@ export function SpendingBudgetsDialog({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={busy || !statusReady}
+              disabled={offline || busy || !statusReady}
+              title={offline ? 'Requires an internet connection' : undefined}
             >
               {busy ? 'Saving…' : 'Save Budgets'}
             </button>

@@ -60,6 +60,7 @@ interface ActivityViewProps {
   onViewLedger: () => void;
   onViewRecurring: () => void;
   onOpenRecurring?: (ruleId: string) => void;
+  offline?: boolean;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -1829,6 +1830,7 @@ export function ActivityView({
   onViewLedger,
   onViewRecurring,
   onOpenRecurring,
+  offline = false,
 }: ActivityViewProps) {
   const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const restoringIdsRef = useRef<Set<string>>(new Set());
@@ -2476,7 +2478,8 @@ export function ActivityView({
                           type="button"
                           className="btn btn-primary btn-sm"
                           aria-label={`Undo ${a.summary}`}
-                          disabled={isRestoring}
+                          disabled={offline || isRestoring}
+                          title={offline ? 'Requires an internet connection' : undefined}
                           onClick={() => void handleRestoreClick(a)}
                         >
                           {isRestoring ? 'Restoring…' : 'Undo'}

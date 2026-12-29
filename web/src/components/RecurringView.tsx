@@ -23,6 +23,7 @@ interface RecurringViewProps {
   onStopRecurring: (rule: RecurringRuleDTO) => void;
   onRecurringCreated: () => void;
   busyRecurringIds: ReadonlySet<string>;
+  offline?: boolean;
 }
 
 export function RecurringView({
@@ -36,6 +37,7 @@ export function RecurringView({
   onStopRecurring,
   onRecurringCreated,
   busyRecurringIds,
+  offline = false,
 }: RecurringViewProps) {
   const groupCurrency = normalizeCurrency(group.currency);
   const activeRecurring = recurringRules.filter((r) => r.active);
@@ -60,12 +62,20 @@ export function RecurringView({
           <button
             type="button"
             className="btn btn-primary btn-sm"
+            disabled={offline}
+            title={offline ? 'Requires an internet connection' : undefined}
             onClick={() => setCreateRecurringOpen(true)}
           >
             + New Recurring Bill
           </button>
         </div>
       </div>
+
+      {offline && (
+        <div className="alert alert-warn" role="status" aria-live="polite">
+          Offline — reconnect to modify recurring bills.
+        </div>
+      )}
 
       {recurringError && (
         <div className="alert alert-danger" role="alert">
@@ -138,6 +148,8 @@ export function RecurringView({
                     type="button"
                     className="btn btn-sm"
                     aria-label={`Edit ${ruleLabel}`}
+                    disabled={offline}
+                    title={offline ? 'Requires an internet connection' : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenRecurring(rule.id, { edit: true });
@@ -148,7 +160,8 @@ export function RecurringView({
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    disabled={busy}
+                    disabled={offline || busy}
+                    title={offline ? 'Requires an internet connection' : undefined}
                     onClick={(e) => {
                       e.stopPropagation();
                       onStopRecurring(rule);
