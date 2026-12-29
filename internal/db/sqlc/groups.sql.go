@@ -120,6 +120,23 @@ func (q *Queries) GetGroupByID(ctx context.Context, id string) (Group, error) {
 	return i, err
 }
 
+const getGroupMemberRole = `-- name: GetGroupMemberRole :one
+SELECT role FROM group_members
+WHERE group_id = ? AND user_id = ?
+`
+
+type GetGroupMemberRoleParams struct {
+	GroupID string `json:"group_id"`
+	UserID  string `json:"user_id"`
+}
+
+func (q *Queries) GetGroupMemberRole(ctx context.Context, arg GetGroupMemberRoleParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getGroupMemberRole, arg.GroupID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const isGroupMember = `-- name: IsGroupMember :one
 SELECT EXISTS(
     SELECT 1 FROM group_members

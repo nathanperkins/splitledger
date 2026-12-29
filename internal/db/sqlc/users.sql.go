@@ -205,6 +205,41 @@ func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
 	return i, err
 }
 
+const listNonStubUserEmails = `-- name: ListNonStubUserEmails :many
+SELECT id, email
+FROM users
+WHERE is_stub = 0
+ORDER BY id ASC
+`
+
+type ListNonStubUserEmailsRow struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+func (q *Queries) ListNonStubUserEmails(ctx context.Context) ([]ListNonStubUserEmailsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNonStubUserEmails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNonStubUserEmailsRow{}
+	for rows.Next() {
+		var i ListNonStubUserEmailsRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonStubUsers = `-- name: ListNonStubUsers :many
 SELECT id, email, name, avatar_url, venmo_handle, google_sub, created_at, avatar_emoji, avatar_color, avatar_uri, is_stub FROM users WHERE is_stub = 0 ORDER BY name ASC, email ASC
 `

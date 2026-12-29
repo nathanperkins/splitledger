@@ -337,3 +337,27 @@ WHERE settlement_id = ?;
 -- name: DeleteSettlementInGroup :exec
 DELETE FROM settlements
 WHERE id = ? AND group_id = ?;
+
+-- name: DeleteExpenseSnapshotsByExpense :exec
+DELETE FROM expense_user_snapshots
+WHERE expense_id = ?;
+
+-- name: ListGroupCheckpointNetSums :many
+SELECT user_checkpoint_id, user_id, CAST(SUM(net_minor) AS INTEGER) AS net_minor
+FROM (
+    SELECT es.user_checkpoint_id, es.user_id, es.user_net_minor AS net_minor
+    FROM expense_user_snapshots es
+    INNER JOIN user_checkpoints uc ON uc.id = es.user_checkpoint_id
+    WHERE uc.group_id = sqlc.arg(group_id)
+    UNION ALL
+    SELECT rs.user_checkpoint_id, rs.user_id, rs.user_net_minor AS net_minor
+    FROM refund_user_snapshots rs
+    INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
+    WHERE uc.group_id = sqlc.arg(group_id)
+)
+GROUP BY user_checkpoint_id, user_id;
+
+-- name: CountGroupAdjustments :one
+SELECT CAST(COUNT(*) AS INTEGER) AS adjustment_count
+FROM adjustments
+WHERE group_id = ?;

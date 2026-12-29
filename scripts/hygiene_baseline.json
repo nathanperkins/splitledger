@@ -6,14 +6,14 @@
       "limit": 43,
       "reason": "Added focused tx_errors.go helper to remove 45 duplicated huma.StatusError blocks"
     },
-    "internal_api_prod_lines": 50176,
-    "internal_api_raw_sql_calls": 160,
+    "internal_api_prod_lines": 49795,
+    "internal_api_raw_sql_calls": 126,
     "internal_api_status_err_blocks": 33,
     "web_components_flat_files": 0
   },
   "file_line_ceilings": {
     "internal/api/auth_groups_test.go": 1408,
-    "internal/api/convert_refund.go": 1812,
+    "internal/api/convert_refund.go": 1783,
     "internal/api/convert_refund_test.go": 1272,
     "internal/api/expenses.go": 2822,
     "internal/api/export.go": 1566,
@@ -36,7 +36,7 @@
     "internal/api/oauth_server.go": 1789,
     "internal/api/oauth_server_test.go": 1349,
     "internal/api/receipts_test.go": 1220,
-    "internal/api/reconciliation.go": 2145,
+    "internal/api/reconciliation.go": 1793,
     "internal/api/recurring.go": 2515,
     "internal/api/recurring_export_test.go": 1125,
     "internal/api/recurring_management_test.go": 1218,

@@ -428,13 +428,13 @@ func (s *server) requireGroupMemberTx(ctx context.Context, q *sqlc.Queries, grou
 	return user, group, nil
 }
 
-func (s *server) requireGroupOwnerTx(ctx context.Context, conn *sql.Conn, q *sqlc.Queries, groupID string) (*sqlc.User, sqlc.Group, error) {
+func (s *server) requireGroupOwnerTx(ctx context.Context, _ *sql.Conn, q *sqlc.Queries, groupID string) (*sqlc.User, sqlc.Group, error) {
 	user, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 	if err != nil {
 		return nil, sqlc.Group{}, err
 	}
-	var role string
-	if err := conn.QueryRowContext(ctx, `SELECT role FROM group_members WHERE group_id = ? AND user_id = ?`, groupID, user.ID).Scan(&role); err != nil {
+	role, err := q.GetGroupMemberRole(ctx, sqlc.GetGroupMemberRoleParams{GroupID: groupID, UserID: user.ID})
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, sqlc.Group{}, huma.Error403Forbidden("not a member of this group")
 		}

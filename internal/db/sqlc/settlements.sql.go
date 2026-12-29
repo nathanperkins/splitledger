@@ -28,6 +28,19 @@ func (q *Queries) ClearSettledCheckpointOnAdjustments(ctx context.Context, arg C
 	return err
 }
 
+const countGroupAdjustments = `-- name: CountGroupAdjustments :one
+SELECT CAST(COUNT(*) AS INTEGER) AS adjustment_count
+FROM adjustments
+WHERE group_id = ?
+`
+
+func (q *Queries) CountGroupAdjustments(ctx context.Context, groupID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countGroupAdjustments, groupID)
+	var adjustment_count int64
+	err := row.Scan(&adjustment_count)
+	return adjustment_count, err
+}
+
 const createActivityLog = `-- name: CreateActivityLog :one
 INSERT INTO activity_logs (
     id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name
@@ -329,6 +342,16 @@ WHERE user_checkpoint_id = ?
 
 func (q *Queries) DeleteExpenseSnapshotsByCheckpoint(ctx context.Context, userCheckpointID string) error {
 	_, err := q.db.ExecContext(ctx, deleteExpenseSnapshotsByCheckpoint, userCheckpointID)
+	return err
+}
+
+const deleteExpenseSnapshotsByExpense = `-- name: DeleteExpenseSnapshotsByExpense :exec
+DELETE FROM expense_user_snapshots
+WHERE expense_id = ?
+`
+
+func (q *Queries) DeleteExpenseSnapshotsByExpense(ctx context.Context, expenseID string) error {
+	_, err := q.db.ExecContext(ctx, deleteExpenseSnapshotsByExpense, expenseID)
 	return err
 }
 
@@ -1060,6 +1083,51 @@ func (q *Queries) ListGroupBulkEditActivityLogs(ctx context.Context, groupID str
 			&i.AfterJson,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupCheckpointNetSums = `-- name: ListGroupCheckpointNetSums :many
+SELECT user_checkpoint_id, user_id, CAST(SUM(net_minor) AS INTEGER) AS net_minor
+FROM (
+    SELECT es.user_checkpoint_id, es.user_id, es.user_net_minor AS net_minor
+    FROM expense_user_snapshots es
+    INNER JOIN user_checkpoints uc ON uc.id = es.user_checkpoint_id
+    WHERE uc.group_id = ?1
+    UNION ALL
+    SELECT rs.user_checkpoint_id, rs.user_id, rs.user_net_minor AS net_minor
+    FROM refund_user_snapshots rs
+    INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
+    WHERE uc.group_id = ?1
+)
+GROUP BY user_checkpoint_id, user_id
+`
+
+type ListGroupCheckpointNetSumsRow struct {
+	UserCheckpointID string `json:"user_checkpoint_id"`
+	UserID           string `json:"user_id"`
+	NetMinor         int64  `json:"net_minor"`
+}
+
+func (q *Queries) ListGroupCheckpointNetSums(ctx context.Context, groupID string) ([]ListGroupCheckpointNetSumsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupCheckpointNetSums, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupCheckpointNetSumsRow{}
+	for rows.Next() {
+		var i ListGroupCheckpointNetSumsRow
+		if err := rows.Scan(&i.UserCheckpointID, &i.UserID, &i.NetMinor); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

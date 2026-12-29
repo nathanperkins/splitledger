@@ -1183,6 +1183,36 @@ func (q *Queries) SoftDeleteExpense(ctx context.Context, arg SoftDeleteExpensePa
 	return i, err
 }
 
+const softDeleteExpenseWithMetadata = `-- name: SoftDeleteExpenseWithMetadata :execrows
+UPDATE expenses
+SET metadata_json = ?,
+    deleted_at = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+`
+
+type SoftDeleteExpenseWithMetadataParams struct {
+	MetadataJson string         `json:"metadata_json"`
+	DeletedAt    sql.NullString `json:"deleted_at"`
+	UpdatedAt    string         `json:"updated_at"`
+	ID           string         `json:"id"`
+	GroupID      string         `json:"group_id"`
+}
+
+func (q *Queries) SoftDeleteExpenseWithMetadata(ctx context.Context, arg SoftDeleteExpenseWithMetadataParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, softDeleteExpenseWithMetadata,
+		arg.MetadataJson,
+		arg.DeletedAt,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateExpense = `-- name: UpdateExpense :one
 UPDATE expenses
 SET payee = ?,
