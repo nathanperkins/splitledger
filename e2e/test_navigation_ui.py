@@ -453,5 +453,9 @@ def main() -> None:
         print("OK: Client-side URL navigation & History API E2E passed.")
 
 
+def test_navigation_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

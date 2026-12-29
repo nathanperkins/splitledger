@@ -392,5 +392,9 @@ def main() -> None:
         print("PASS: test_activity_log_ui.py")
 
 
+def test_activity_log_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

@@ -430,5 +430,9 @@ def main() -> None:
         print("OK: Issue #27 receipt opt-in & decoupled line items E2E passed (desktop light/dark + mobile).")
 
 
+def test_receipt_optin_items_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

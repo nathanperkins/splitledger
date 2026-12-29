@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import pathlib
 
 from playwright.sync_api import expect, sync_playwright
@@ -148,8 +149,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
     assert page_errors == [], f"Page errors: {page_errors}"
 
 
-def main() -> int:
-    shot_dir = parse_screenshots_arg()
+def main(argv: Sequence[str] | None = None) -> int:
+    shot_dir = parse_screenshots_arg(argv)
     with run_server(
         db_name="test.db",
         extra_env={"STATIC_DIR": str(ROOT / "web" / "dist")},
@@ -157,6 +158,10 @@ def main() -> int:
         run_tests(srv.base_url, shot_dir)
         print("PASS: test_monthly_budgets_ui.py")
         return 0
+
+
+def test_monthly_budgets_ui() -> None:
+    assert main([]) == 0
 
 
 if __name__ == "__main__":

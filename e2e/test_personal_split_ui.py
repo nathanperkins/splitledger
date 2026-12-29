@@ -152,5 +152,9 @@ def run() -> None:
         print("PASS: test_personal_split_ui.py")
 
 
+def test_personal_split_ui() -> None:
+    run()
+
+
 if __name__ == "__main__":
     run()

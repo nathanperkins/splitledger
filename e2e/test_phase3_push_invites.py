@@ -246,5 +246,9 @@ def main() -> None:
         print("OK: Phase 3 PWA service worker, notifications UI, and group invites E2E passed.")
 
 
+def test_phase3_push_invites() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

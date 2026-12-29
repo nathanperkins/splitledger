@@ -214,5 +214,9 @@ def main() -> None:
         print("OK: import draft metadata E2E test passed.")
 
 
+def test_import_draft_metadata_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

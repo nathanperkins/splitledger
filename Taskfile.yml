@@ -191,7 +191,7 @@ tasks:
       - python3 scripts/check_hygiene.py
 
   lint:
-    desc: Run all static checks (fmt:check, vet, typecheck, lint:web, check:specs, check:hygiene)
+    desc: Run all static checks (fmt:check, vet, typecheck, lint:web, check:specs, check:hygiene, optional lint:py)
     cmds:
       - task: fmt:check
       - task: vet
@@ -199,6 +199,10 @@ tasks:
       - task: lint:web
       - task: check:specs
       - task: check:hygiene
+      - |
+        if command -v ruff >/dev/null 2>&1; then
+          ruff check --isolated --select E4,E7,E9,F,B e2e scripts
+        fi
 
   test:web:
     desc: Run frontend unit tests
@@ -212,21 +216,22 @@ tasks:
       - task: test:web
 
   test:e2e:
-    desc: "Run Playwright E2E scripts (filter with TEST=e2e/file.py or `-- e2e/file.py`)"
+    desc: "Run Playwright E2E suite via pytest (filter with TEST=e2e/file.py or `-- e2e/file.py`)"
     deps: [build]
     cmds:
       - |
-        if [ -n "{{.TEST}}" ]; then
-          targets="{{.TEST}}"
-        elif [ -n "{{.CLI_ARGS}}" ]; then
-          targets="{{.CLI_ARGS}}"
-        else
-          targets=$(printf '%s\n' e2e/test_*.py | sort)
+        extra_args=""
+        if python3 -c "import xdist" >/dev/null 2>&1; then
+          extra_args="-n auto"
         fi
-        for f in $targets; do
-          echo "==> Running $f"
-          python3 "$f"
-        done
+        if [ -n "{{.TEST}}" ]; then
+          extra_args="$extra_args {{.TEST}}"
+        fi
+        if [ -n "{{.CLI_ARGS}}" ]; then
+          extra_args="$extra_args {{.CLI_ARGS}}"
+        fi
+        # shellcheck disable=SC2086
+        python3 -m pytest -c e2e/pyproject.toml $extra_args
 
   check:
     desc: Run full lint suite and all unit/BDD tests

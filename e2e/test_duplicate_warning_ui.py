@@ -241,5 +241,9 @@ def main() -> None:
         print("OK: Universal duplicate warning Playwright E2E passed (desktop + mobile + dark).")
 
 
+def test_duplicate_warning_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

@@ -373,5 +373,9 @@ def main() -> None:
         print(f"PASS: e2e/test_recurring_management_ui.py (screenshots: {shot_dir})")
 
 
+def test_recurring_management_ui() -> None:
+    main()
+
+
 if __name__ == "__main__":
     main()

@@ -1,0 +1,27 @@
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+norecursedirs = [
+  "*.egg",
+  ".*",
+  "_darcs",
+  "api",
+  "bin",
+  "build",
+  "CVS",
+  "cmd",
+  "data",
+  "deploy",
+  "dist",
+  "docs",
+  "internal",
+  "node_modules",
+  "scripts",
+  "specs",
+  "uploads",
+  "venv",
+  "web",
+  "{arch}",
+]
+addopts = "-q"

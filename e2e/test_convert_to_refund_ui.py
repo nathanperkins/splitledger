@@ -427,5 +427,9 @@ def run() -> None:
         print("PASS: e2e/test_convert_to_refund_ui.py")
 
 
+def test_convert_to_refund_ui() -> None:
+    run()
+
+
 if __name__ == "__main__":
     run()
