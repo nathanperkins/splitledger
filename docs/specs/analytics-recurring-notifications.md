@@ -1,20 +1,33 @@
-# Net Spending, Recurring Bills, Export & Web Push
+# Net Spending, Monthly Budgets, Recurring Bills, Export & Web Push
 
-## 1. Monthly Net Spending, Category Breakdown & Tag Breakdown
+## 1. Net Spending Analytics & Monthly Category Budgets
 
-Each group provides a monthly summary view on the **Spending** tab focused on monthly analytics, category and tag rollups, multi-month trends, interactive filtering, matching-expense drilldown, and CSV/JSON export:
-- **Gross Spend:** Sum of non-deleted expenses dated in the selected `YYYY-MM`.
-- **Confirmed Refunds:** Sum of non-deleted `confirmed` refunds dated in the selected `YYYY-MM`.
+Each group provides a **Spending** tab (`/groups/:groupId/spending`) supporting **Periods** (`month`, `quarter`, `year`, `all_time`) and **Tags** (`GET /api/groups/{groupId}/spending/tags`) views across `scope=group` (with optional `involved_only=true`) or `scope=my_share`, backed by exact integer minor-unit aggregation (`internal/api/spending_aggregation.go`) and CSV/JSON export:
+- **Gross Spend:** Sum of non-deleted expenses in the selected period and scope.
+- **Confirmed Refunds:** Sum of non-deleted `confirmed` refunds in the selected period and scope.
 - **Net Spend:** `Gross Spend - Confirmed Refunds`.
 - **Pending Returns:** Sum of `pending` refunds (shown separately; excluded from Net Spend until confirmed).
 
-### Category & Tag Rollups, Trends & Interactive Filtering
+### Period Analytics, Slices, Insights & Visuals
+- **Period Granularities & Scopes (`GET /api/groups/{groupId}/spending`):** Supports `period=month` (`YYYY-MM`), `quarter` (`YYYY-Q1`..`YYYY-Q4`), `year` (`YYYY`), and `all_time`, with `scope=group` (default) or `scope=my_share` (caller's owed share minus caller's refund credits).
+- **Analytics Slices & Insights:**
+  - `shared_vs_personal`: Exact split between shared expenses and `split_mode = "personal"` entries.
+  - `fixed_vs_variable`: Exact split between recurring-rule-linked (`fixed`) and one-off (`variable`) spend.
+  - `top_merchants`: Top 8 merchants ranked by net spend descending (`SpendingSlicesCards`, with click-to-filter/highlight).
+  - `insights`: Zero-LLM insights (`SpendingInsightsStrip`) highlighting top `category_movers` vs. prior bounded period and current-month `pace`.
+  - `daily_net`: Active daily net spend points rendered as a **Calendar Heatmap** (`SpendingCalendarHeatmap`) for `period=month`.
+  - `wrapped`: Summary highlights (`biggest_expense`, `most_visited_merchant`, `highest_spend_month`, `total_refunds_recovered_minor`, `by_member`) for `quarter`, `year`, `all_time`, and selected tags (`SpendingWrappedCard`).
+  - `trends` & `SpendingCompositionChart`: Adaptive chronological trend buckets with per-category net breakdowns (plus `GET /api/groups/{groupId}/spending/trends` for 1–12 month windows).
+- **All-Time Tag Directory (`GET /api/groups/{groupId}/spending/tags`):** Lists all-time totals, counts, and date spans for every tag (plus untagged), and drills down into `shared_vs_personal`, `by_category`, `by_member`, `wrapped`, and matching `items[]` when a tag or `untagged=true` is selected.
 - **Category Breakdown (`by_category`):** Every expense has a primary `category` **and** optional per-item `category` overrides on stored line items (`expense_items.category`). Exact slice rollups (`AllocateExpenseCategories` / `AllocateRefundCategories`) allocate `tax_minor`, `tip_minor`, and uncategorized proportional items/discounts via signed largest-remainder rounding (while positive categorized proportional items stay in their explicit category). Linked `items`-mode refunds credit each refunded item's effective category directly, and other refund modes allocate proportionally across the parent's category slices. Because slice allocations conserve minor units strictly, `by_category` still sums cleanly to Net Spend without overlap.
 - **Tag Breakdown (`by_tag`) & `"No tag"` bucket:** Spending breaks down by freeform `tags[]` (net of confirmed refunds inherited from the parent expense's tags). Untagged expenses (and their linked refunds) roll up into a `"No tag"` entry (`untagged: true`, with `has_untagged` controlling chip visibility). Multi-tagged expenses appear under each tag's rollup while **headline Net Spend counts the expense exactly once**.
-- **Interactive Filtering & Scope (`?category=`, `?tag=`, `?untagged=true`, `?involved_only=true`):** `GET /api/groups/{groupId}/spending` accepts optional `?category=` (case-insensitive exact match), `?tag=`, `?untagged=true` (mutually exclusive with `?tag=`, returning `422` if both are supplied), and `?involved_only=true` (*All group spending* vs. *Involving me*, where the caller is payer or non-zero split participant). `available_categories` and `available_tags` stay computed across the full unfiltered month so filter chips remain stable.
-- **Matching Expenses drilldown (`?include_items=true`):** Returns contributing `items[]` (expenses and refunds, including `category_breakdown` and `filtered_category_minor` for mixed-category items) rendered in a **Matching Expenses** card whenever a category/tag/untagged filter is active.
-- **Multi-month Spending Trends (`GET /api/groups/{groupId}/spending/trends`):** Returns a chronological 1–12 month window (`?months=`, default `3`; UI offers `3M`/`6M`/`12M`) with `points[]`, `average_net_spend_minor`, `delta_vs_prior_minor`, and `delta_vs_prior_pct`, honoring `?category=`, `?tag=`, `?untagged=`, and `?involved_only=`. Clicking any bar jumps to that month.
-- **UI card order:** Header (month picker + exports) → Summary KPI cards (Gross, Confirmed Refunds, Net, Pending Returns) → **Spending Trends** → **Filter Breakdown** (Scope, Category, Tags / No tag) → **Matching Expenses** (when filtered) → **Category Breakdown** → **Tag Breakdown**.
+- **Interactive Filtering (`?category=`, `?tag=`, `?untagged=true`, `?involved_only=true`):** `GET /api/groups/{groupId}/spending` accepts optional `?category=` (case-insensitive exact match), `?tag=`, `?untagged=true` (mutually exclusive with `?tag=`, returning `422` if both are supplied), and `?involved_only=true` (*All group spending* vs. *Involving me*, where the caller is payer or non-zero split participant). `available_categories` and `available_tags` stay computed across the full unfiltered period so filter chips remain stable.
+- **Matching Expenses drilldown (`?include_items=true`):** Returns contributing `items[]` (expenses and refunds, including `category_breakdown` and `filtered_category_minor` for mixed-category items) rendered in a **Matching Expenses** card whenever a filter is active.
+
+### Optional Monthly Category Budgets (`033_monthly_budgets.sql`, `internal/api/budgets.go`)
+- **Configuration (`GET/PUT/DELETE /api/groups/{groupId}/budgets`):** Groups may optionally configure an overall monthly budget (`scope_key = ''`) and up to **50** per-category monthly targets (`target_minor` `1..100000000000`, `alerts_enabled` toggle). `PUT` replaces targets atomically; `DELETE` clears all targets and alert history.
+- **Shared Net Spend & Pace Calculation:** Evaluates **shared net spend** (`ExcludePersonal: true`, excluding `personal`-only expenses) for the requested `YYYY-MM` month, returning `spent_minor`, `remaining_minor`, `used_pct`, pro-rata `pace_delta_minor` (`spent_minor - pro_rata_target`), and `status`: `ok` (`< 80%`), `warning` (`80–99%`), or `over` (`>= 100%`). Also exposed read-only to MCP via `get_group_budgets`.
+- **Current-Month Web Push Alerts (`budget_alert_events`):** When expenses or refunds touching the **current UTC month** cross `80%` or `100%` of an alert-enabled budget, `checkAndNotifyBudgetThresholds` dispatches deduplicated immediate Web Push alerts linking to `/groups/{groupId}/spending` (past-month backdated edits never fire retroactive alerts; jumping straight to `100%` records `80%` as well).
 
 ---
 
@@ -61,8 +74,11 @@ Each group provides a monthly summary view on the **Spending** tab focused on mo
   - Statement import committed (debounced summary)
   - Group settings or default split updated, stub member merged
   - Member joined via invite (immediate)
+  - Monthly budget `80%` / `100%` threshold crossed in the current UTC month (immediate, deduplicated via `budget_alert_events`, sent to all subscribed group members)
 
 ### Target Schema
+- `group_budgets(group_id, scope_key, category, target_minor, alerts_enabled, updated_by_user_id, updated_at)`
+- `budget_alert_events(group_id, month, scope_key, threshold_pct, sent_at)`
 - `recurring_rules(id, group_id, payee, description, icon, category, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at)`
 - `expenses(..., recurring_rule_id REFERENCES recurring_rules(id) ON DELETE SET NULL, ...)`
 - `push_subscriptions(id, user_id, endpoint UNIQUE, p256dh, auth, user_agent, created_at, updated_at)`
