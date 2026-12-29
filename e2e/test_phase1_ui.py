@@ -232,10 +232,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="← Back to Ledger").click()
 
             # Scenario 5: Click Sushi Dinner adjustment card -> intentional Edit -> Percent 60/40 + amount -> save -> revert
-            page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
+            page.get_by_role("button", name="Adjustment · Rintaro — Sushi Dinner").click()
             expect(page.get_by_role("heading", name="Complete Item History")).to_be_visible()
-            expect(page.get_by_text("Dec 10 · Alex added Rintaro — Sushi Dinner")).to_be_visible()
-            expect(page.get_by_text("Dec 15 · Settled in checkpoint C3")).to_be_visible()
+            expect(page.get_by_text("Alex added Rintaro — Sushi Dinner ($100.00)")).to_be_visible()
+            expect(page.get_by_text("Created on 2026-12-10 at $100.00")).to_be_visible()
+            expect(page.get_by_text("Settled in checkpoint C3 on 2026-12-15 at $100.00")).to_be_visible()
             assert page.locator('input[type="range"]').count() == 0
             page.get_by_role("button", name="Edit").click()
             revert_tooltip = (
@@ -261,7 +262,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.get_by_text("Adjusted +$20.00 above line")).to_be_visible()
 
             # Revert Sushi Dinner back to $100.00 baseline -> clears Adjustment card
-            page.get_by_role("button", name="Adjustment · 🍣 Rintaro — Sushi Dinner").click()
+            page.get_by_role("button", name="Adjustment · Rintaro — Sushi Dinner").click()
             page.get_by_role("button", name="Edit").click()
             revert_btn = page.get_by_role("button", name="Revert to settled ($100.00)")
             expect(revert_btn).to_have_attribute("title", revert_tooltip)
@@ -318,7 +319,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
             expect(discard_dlg).to_be_visible()
             discard_dlg.get_by_role("button", name="Discard changes").click()
-            expect(page.get_by_text("Adjustment · 🍣 Rintaro — Sushi Dinner")).to_have_count(0)
+            expect(page.get_by_role("button", name="Adjustment · Rintaro — Sushi Dinner")).to_have_count(0)
             expect(page.locator(".balance-amount")).to_have_text("$150.10 owed to you")
 
             # Add Expense unsaved-changes guard: clean close, Escape, backdrop, revert-to-clean.

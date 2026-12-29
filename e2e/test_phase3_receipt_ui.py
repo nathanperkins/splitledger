@@ -130,7 +130,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         bdialog = bpage.locator("dialog[open]")
         expect(bdialog).to_be_visible()
         bdialog.locator('input[type="file"][name="receipt"]').set_input_files(str(bad_svg))
-        expect(bdialog.get_by_role("alert")).to_contain_text("only JPEG, PNG, and WebP")
+        expect(bdialog.get_by_role("alert")).to_contain_text(
+            "only JPEG, PNG, WebP images and PDF files are allowed"
+        )
         bad_ctx.close()
 
         # --- Desktop flow (1280x860) ---
@@ -187,7 +189,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(split_group.get_by_role("button", name="Itemized")).to_have_attribute("aria-pressed", "true")
 
         # Test unassigned item validation error, then reassign Running Hat solely to Sam.
-        hat_group = dialog.get_by_role("group", name="Assign Running Hat")
+        hat_group = dialog.get_by_role("group", name="Allocation for Running Hat")
         hat_group.get_by_role("button", name="Alex", exact=True).click()
         hat_group.get_by_role("button", name="Sam", exact=True).click()
         expect(dialog.get_by_role("alert")).to_contain_text('Tap at least one person for "Running Hat".')
@@ -246,7 +248,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(page.locator("dialog[open]")).to_be_hidden()
         expect(thumb_btn).to_be_focused()
 
-        # Verify Delete (Cancel keeps intact) -> confirm Delete Expense -> Receipt image unavailable -> Restore (no confirm) -> image reloads.
+        # Verify Delete (Cancel keeps intact) -> confirm Delete Expense -> Receipt unavailable (expense is deleted). -> Restore (no confirm) -> image reloads.
         page.get_by_role("button", name="Delete", exact=True).click()
         confirm = page.get_by_role("dialog", name="Delete expense?")
         expect(confirm).to_be_visible()
@@ -257,7 +259,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         confirm = page.get_by_role("dialog", name="Delete expense?")
         confirm.get_by_role("button", name="Delete Expense").click()
         expect(confirm).to_be_hidden()
-        expect(page.get_by_text("Receipt image unavailable")).to_be_visible()
+        expect(page.get_by_text("Receipt unavailable (expense is deleted).")).to_be_visible()
         page.get_by_role("button", name="Restore", exact=True).click()
         restored_src = wait_for_img_loaded(page, "img.detail-receipt-thumb")
         assert restored_src == preview_src
