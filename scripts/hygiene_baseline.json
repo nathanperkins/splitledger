@@ -3,10 +3,13 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 43,
-      "reason": "Added focused tx_errors.go helper to remove 45 duplicated huma.StatusError blocks"
+      "limit": 46,
+      "reason": "Extracted focused ledger_loader.go, ledger_loader_items.go, and expense_detail_loader.go helpers to decompose loadLedgerTx (1056L) and loadExpenseDetailTx (806L)"
     },
-    "internal_api_prod_lines": 49408,
+    "internal_api_prod_lines": {
+      "limit": 49475,
+      "reason": "+67 lines for package headers, phase state structs, and helper signatures across 3 new loader files decomposing loadLedgerTx (1056L -> 113L) and loadExpenseDetailTx (806L -> 118L)"
+    },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 33,
     "web_components_flat_files": 0
@@ -20,7 +23,7 @@
     "internal/api/groups.go": 1296,
     "internal/api/imports.go": 3291,
     "internal/api/imports_test.go": 2048,
-    "internal/api/ledger_tx.go": 2723,
+    "internal/api/ledger_tx.go": 1914,
     "internal/api/mcp_extra_read_tools.go": 1634,
     "internal/api/mcp_extra_tools_test.go": 3722,
     "internal/api/mcp_extra_write_tools.go": 1620,
@@ -41,7 +44,7 @@
     "internal/api/recurring_export_test.go": 1125,
     "internal/api/recurring_management_test.go": 1218,
     "internal/api/refunds.go": 1942,
-    "internal/api/settlements.go": 3342,
+    "internal/api/settlements.go": 2283,
     "internal/api/settlements_test.go": 1734,
     "internal/api/spending_aggregation.go": 2438,
     "internal/api/splitwise.go": 902,
