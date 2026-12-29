@@ -100,9 +100,28 @@ SplitLedger ships as a single installable PWA rather than separate App Store / P
 
 ---
 
-## 6. Client-Side Routes & SPA Caching
+## 6. Client-Side Routes, Service Worker Caching, Live Refresh & Offline Support
 
-The Go server (`mountSPA`) serves `web/dist/index.html` for unmatched non-`/api/*` `GET`/`HEAD` paths that do not match a static asset, explicitly excluding `/mcp`, `/mcp/*`, `/oauth`, `/oauth/*`, and `/.well-known/oauth-*` (which always fail closed with `404` when disabled or unknown). To prevent stale PWA shells, `index.html` (direct and SPA fallback) and `sw.js` are served with `Cache-Control: no-cache`, and the push-only service worker deletes all Cache Storage keys on activate without caching HTML or API responses. React manages navigation via the History API (`pushState` / `replaceState` / `popstate`) with root-relative asset paths.
+The Go server (`mountSPA`) serves `web/dist/index.html` for unmatched non-`/api/*` `GET`/`HEAD` paths that do not match a static asset, explicitly excluding `/mcp`, `/mcp/*`, `/oauth`, `/oauth/*`, and `/.well-known/oauth-*` (which always fail closed with `404` when disabled or unknown). To prevent stale PWA shells, `index.html` (direct and SPA fallback) and `sw.js` are served with `Cache-Control: no-cache`.
+
+### Service Worker (`web/public/sw.js`)
+- **Static app-shell cache (`SHELL_CACHE = 'splitledger-shell-v1'`):** On `install`, precaches the core shell (`/`, `/manifest.webmanifest`, `/icon.svg`, `/icon-192.png`, `/icon-512.png`, `/icon-512-maskable.png`, `/apple-touch-icon.png`, `/badge-96.png`). On `activate`, deletes any stale Cache Storage keys `!== SHELL_CACHE`.
+- **Fetch strategy:**
+  - `mode === 'navigate'` and precached static shell URLs use **network-first** (updating `SHELL_CACHE` on `200 OK` basic responses and falling back to cached `/` or a `503` offline message when unreachable).
+  - Immutable Vite `/assets/*` bundles use **cache-first** (caching only `response.ok && response.type === 'basic'` non-`text/html` responses).
+  - `/api/*`, `/oauth/*`, `/mcp*`, `/share-receipt*`, `/.well-known/*`, and all non-`GET` requests bypass Cache Storage completely so API, auth, and MCP responses are never cached by the service worker.
+- **Push & Share Target:** Handles `push` events (displaying notifications and relaying `splitledger:push-refresh` `postMessage` notifications to open same-origin clients) and intercepts `POST /share-receipt` for Android PWA Web Share Target handoff via IndexedDB (`splitledger-share-intake`, 15-minute TTL).
+
+### Live Refresh (`GET /api/groups/{groupId}/events`)
+- **Server hub (`internal/api/live_refresh.go`):** `GroupEventHub` maintains monotonic per-group revision counters and a unique process boot `epoch`, fanning out coalesced updates after committed group mutations. `GET /api/groups/{groupId}/events` verifies group membership and streams `ready` (`{ group_id, revision, epoch }`), catch-up `update` events when `Last-Event-ID`/`?since=` or `?epoch=` differs, live `update` events, and `25s` `: ping` keepalives.
+- **Client coordination (`web/src/lib/liveRefresh.ts`):** Opens `EventSource` only while authenticated, online, tab-visible, not maintenance-blocked, and not viewing an offline snapshot; reconnects with exponential backoff (`1s`–`30s` with ±20% jitter), throttles focus/visibility/push-relay revalidation (`2.5s`), suppresses local-mutation echoes (`2s`), and defers UI refreshes while dialogs or inline edits are open.
+
+### Offline Read-Only Snapshot, Expense Queue & `Idempotency-Key`
+- **Read-only ledger snapshot (`web/src/lib/offlineCache.ts`):** Saves the active user, group, and open-cycle ledger (plus up to 100 settled items, with `email` fields stripped) in `localStorage` (`splitledger:offline_snapshot_v1`) so installed PWAs remain readable offline.
+- **Offline expense queue (`web/src/lib/offlineQueue.ts`):** Persists up to `50` pending expense creations per user in `localStorage` (`splitledger:offline_queue_v1:<userId>`, receipt photos excluded as online-only), auto-syncing FIFO upon reconnect.
+- **Server idempotency (`035_idempotency_keys.sql`, `internal/api/expenses.go`):** `POST /api/groups/{groupId}/expenses` accepts an `Idempotency-Key` header (`1–128` chars matching `[A-Za-z0-9._:-]`) scoped to `(user_id, group_id, scope='create_expense', key)` with a 30-day opportunistic pruning TTL, replaying the created `ExpenseDetailDTO` (`200 OK`) on retries instead of creating duplicates.
+
+React manages navigation via the History API (`pushState` / `replaceState` / `popstate`) with root-relative asset paths.
 
 | Route | View | History & Normalization Behavior |
 |---|---|---|
