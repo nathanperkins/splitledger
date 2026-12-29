@@ -145,8 +145,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(dialog.get_by_text("1 file selected.")).to_be_visible()
         expect(dialog.get_by_role("button", name="Start Scan")).to_be_visible()
         dialog.get_by_role("button", name="Close").click()
-        expect(dialog.get_by_role("button", name="Discard receipt")).to_be_visible()
-        dialog.get_by_role("button", name="Discard receipt").click()
+        confirm_dlg = page.locator("dialog[open]").last
+        expect(confirm_dlg.get_by_role("button", name="Discard receipt")).to_be_visible()
+        confirm_dlg.get_by_role("button", name="Discard receipt").click()
         expect(dialog).not_to_be_visible(timeout=10_000)
 
         page.get_by_role("button", name="Scan Receipt").click()

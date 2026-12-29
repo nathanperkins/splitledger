@@ -197,12 +197,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(hat_group.get_by_role("button", name="Alex", exact=True)).to_have_attribute("aria-pressed", "false")
         expect(hat_group.get_by_role("button", name="Sam", exact=True)).to_have_attribute("aria-pressed", "true")
 
-        # Test dirty-close guard (Escape shows inline confirmation; Keep editing keeps assignments).
+        # Test dirty-close guard (Escape opens top-layer ConfirmDialog; Keep editing keeps assignments).
         page.keyboard.press("Escape")
-        expect(dialog).to_be_visible()
-        expect(dialog.get_by_text("Discard this scanned receipt")).to_be_visible()
-        dialog.get_by_role("button", name="Keep editing").click()
-        expect(dialog.get_by_text("Discard this scanned receipt")).to_be_hidden()
+        confirm_dlg = page.locator("dialog[open]").last
+        expect(dialog.first).to_be_visible()
+        expect(confirm_dlg.get_by_text("Discard this scanned receipt")).to_be_visible()
+        confirm_dlg.get_by_role("button", name="Keep editing").click()
+        expect(page.get_by_text("Discard this scanned receipt")).to_be_hidden()
 
         # Verify exact BigInt proportional tax breakdown: Alex $5.50 ($5.00 + $0.50 tax), Sam $38.50 ($35.00 + $3.50 tax).
         breakdown = dialog.locator(".receipt-breakdown-box")

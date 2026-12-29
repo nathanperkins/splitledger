@@ -236,8 +236,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(fbdialog.locator('input[name="amount"]')).to_have_value("")
         expect(fbdialog.get_by_text("Stored Line Items (0)")).to_be_visible()
         fbdialog.get_by_role("button", name="Cancel").click()
-        expect(fbdialog.get_by_role("button", name="Discard receipt")).to_be_visible()
-        fbdialog.get_by_role("button", name="Discard receipt").click()
+        fb_confirm = fbpage.locator("dialog[open]").last
+        expect(fb_confirm.get_by_role("button", name="Discard receipt")).to_be_visible()
+        fb_confirm.get_by_role("button", name="Discard receipt").click()
         expect(fbdialog).to_be_hidden()
         fb_ctx.close()
 
