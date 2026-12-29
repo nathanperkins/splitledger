@@ -143,13 +143,19 @@ tasks:
     cmds:
       - python3 scripts/check_specs.py
 
+  check:hygiene:
+    desc: Enforce file-size and codebase hygiene ratchets against baseline
+    cmds:
+      - python3 scripts/check_hygiene.py
+
   lint:
-    desc: Run all static checks (fmt:check, vet, typecheck, check:specs)
+    desc: Run all static checks (fmt:check, vet, typecheck, check:specs, check:hygiene)
     cmds:
       - task: fmt:check
       - task: vet
       - task: typecheck
       - task: check:specs
+      - task: check:hygiene
 
   test:
     desc: Run Go unit, property, and Godog BDD tests with race detector
