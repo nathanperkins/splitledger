@@ -750,13 +750,13 @@ func TestDebouncedPushWorkerFlushesOverdueOnStartupAndStopsCleanly(t *testing.T)
 }
 
 func TestDebouncedPushBlankActorNameFallsBackToSomeone(t *testing.T) {
-	msg, urlForUser := buildPendingPushPayload(pendingPushNotification{
-		groupID:     "g_a",
-		actorUserID: "u_blank",
-		eventCount:  4,
-		actorName:   "   ",
-		groupName:   "",
-		title:       "Fallback Group",
+	msg, urlForUser := buildPendingPushPayload(sqlc.PendingPushNotification{
+		GroupID:     "g_a",
+		ActorUserID: "u_blank",
+		EventCount:  4,
+		ActorName:   "   ",
+		GroupName:   "",
+		Title:       "Fallback Group",
 	})
 	if urlForUser != nil {
 		t.Fatalf("expected nil urlForUser for summary payload")
@@ -828,12 +828,12 @@ func TestDebouncedPushFlushCancelRequeuesRemaining(t *testing.T) {
 
 func TestDebouncedPushLongActorNamePreservesUpdateCount(t *testing.T) {
 	longName := strings.Repeat("A", 300)
-	msg, _ := buildPendingPushPayload(pendingPushNotification{
-		groupID:     "g_a",
-		actorUserID: "u_long",
-		eventCount:  7,
-		actorName:   longName,
-		groupName:   "Household",
+	msg, _ := buildPendingPushPayload(sqlc.PendingPushNotification{
+		GroupID:     "g_a",
+		ActorUserID: "u_long",
+		EventCount:  7,
+		ActorName:   longName,
+		GroupName:   "Household",
 	})
 	if !strings.HasSuffix(msg.Body, " made 7 updates") {
 		t.Fatalf("summary body clipped update count: %q", msg.Body)

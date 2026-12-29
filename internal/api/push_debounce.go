@@ -31,21 +31,6 @@ const (
 	maxUserURLsJSONBytes  = 64 << 10
 )
 
-type pendingPushNotification struct {
-	groupID      string
-	actorUserID  string
-	firstAt      string
-	sendAfter    string
-	eventCount   int64
-	actorName    string
-	groupName    string
-	title        string
-	body         string
-	url          string
-	tag          string
-	userURLsJSON sql.NullString
-}
-
 func (s *server) enqueueGroupPush(ctx context.Context, groupID, actorUserID string, msg push.Message, urlForUser func(userID string) string) {
 	if s.deps.Push == nil || !s.deps.Push.Enabled() {
 		return
@@ -106,22 +91,19 @@ func enqueueGroupPushAt(
 		}
 	}()
 
-	actorName := lookupActorNameTx(ctx, conn, actorUserID)
-	groupName := lookupGroupNameTx(ctx, conn, groupID, msg.Title)
+	q := sqlc.New(conn)
+	actorName := lookupActorNameTx(ctx, q, actorUserID)
+	groupName := lookupGroupNameTx(ctx, q, groupID, msg.Title)
 
-	var firstAtStr string
-	var existingCount int64
-	err = conn.QueryRowContext(
-		ctx,
-		`SELECT first_at, event_count FROM pending_push_notifications WHERE group_id = ? AND actor_user_id = ?`,
-		groupID, actorUserID,
-	).Scan(&firstAtStr, &existingCount)
+	existing, err := q.GetPendingPushNotification(ctx, sqlc.GetPendingPushNotificationParams{
+		GroupID:     groupID,
+		ActorUserID: actorUserID,
+	})
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		var userURLsJSON sql.NullString
 		if urlForUser != nil {
-			q := sqlc.New(conn)
 			members, memErr := q.ListGroupMembers(ctx, groupID)
 			if memErr != nil {
 				return fmt.Errorf("list group members for push urls: %w", memErr)
@@ -149,15 +131,19 @@ func enqueueGroupPushAt(
 			delay = maxWait
 		}
 		sendAfter := nowUTC.Add(delay).Format(db.FixedWidthRFC3339Layout)
-		if _, err := conn.ExecContext(
-			ctx,
-			`INSERT INTO pending_push_notifications (
-				group_id, actor_user_id, first_at, send_after, event_count,
-				actor_name, group_name, title, body, url, tag, user_urls_json
-			) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
-			groupID, actorUserID, nowStr, sendAfter,
-			actorName, groupName, msg.Title, msg.Body, safeURL, msg.Tag, userURLsJSON,
-		); err != nil {
+		if err := q.CreatePendingPushNotification(ctx, sqlc.CreatePendingPushNotificationParams{
+			GroupID:      groupID,
+			ActorUserID:  actorUserID,
+			FirstAt:      nowStr,
+			SendAfter:    sendAfter,
+			ActorName:    actorName,
+			GroupName:    groupName,
+			Title:        msg.Title,
+			Body:         msg.Body,
+			Url:          safeURL,
+			Tag:          msg.Tag,
+			UserUrlsJson: userURLsJSON,
+		}); err != nil {
 			return fmt.Errorf("insert pending push notification: %w", err)
 		}
 
@@ -165,7 +151,7 @@ func enqueueGroupPushAt(
 		return fmt.Errorf("query pending push notification: %w", err)
 
 	default:
-		firstAt, parseErr := time.Parse(db.FixedWidthRFC3339Layout, firstAtStr)
+		firstAt, parseErr := time.Parse(db.FixedWidthRFC3339Layout, existing.FirstAt)
 		if parseErr != nil {
 			firstAt = nowUTC
 		}
@@ -174,13 +160,13 @@ func enqueueGroupPushAt(
 		if nextSendAfter.After(maxSendAfter) {
 			nextSendAfter = maxSendAfter
 		}
-		if _, err := conn.ExecContext(
-			ctx,
-			`UPDATE pending_push_notifications
-			 SET send_after = ?, event_count = event_count + 1, actor_name = ?, group_name = ?, user_urls_json = NULL
-			 WHERE group_id = ? AND actor_user_id = ?`,
-			nextSendAfter.Format(db.FixedWidthRFC3339Layout), actorName, groupName, groupID, actorUserID,
-		); err != nil {
+		if err := q.BumpPendingPushNotification(ctx, sqlc.BumpPendingPushNotificationParams{
+			SendAfter:   nextSendAfter.Format(db.FixedWidthRFC3339Layout),
+			ActorName:   actorName,
+			GroupName:   groupName,
+			GroupID:     groupID,
+			ActorUserID: actorUserID,
+		}); err != nil {
 			return fmt.Errorf("update pending push notification: %w", err)
 		}
 	}
@@ -192,20 +178,18 @@ func enqueueGroupPushAt(
 	return nil
 }
 
-func lookupActorNameTx(ctx context.Context, conn *sql.Conn, actorUserID string) string {
-	var name string
-	if err := conn.QueryRowContext(ctx, `SELECT name FROM users WHERE id = ?`, actorUserID).Scan(&name); err == nil {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
+func lookupActorNameTx(ctx context.Context, q *sqlc.Queries, actorUserID string) string {
+	if u, err := q.GetUserByID(ctx, actorUserID); err == nil {
+		if trimmed := strings.TrimSpace(u.Name); trimmed != "" {
 			return trimmed
 		}
 	}
 	return "Someone"
 }
 
-func lookupGroupNameTx(ctx context.Context, conn *sql.Conn, groupID, fallbackTitle string) string {
-	var name string
-	if err := conn.QueryRowContext(ctx, `SELECT name FROM groups WHERE id = ?`, groupID).Scan(&name); err == nil {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
+func lookupGroupNameTx(ctx context.Context, q *sqlc.Queries, groupID, fallbackTitle string) string {
+	if g, err := q.GetGroupByID(ctx, groupID); err == nil {
+		if trimmed := strings.TrimSpace(g.Name); trimmed != "" {
 			return trimmed
 		}
 	}
@@ -215,7 +199,7 @@ func lookupGroupNameTx(ctx context.Context, conn *sql.Conn, groupID, fallbackTit
 	return "SplitLedger"
 }
 
-func claimDuePendingPushNotifications(ctx context.Context, sqlDB *sql.DB, now time.Time, flushAll bool) ([]pendingPushNotification, error) {
+func claimDuePendingPushNotifications(ctx context.Context, sqlDB *sql.DB, now time.Time, flushAll bool) ([]sqlc.PendingPushNotification, error) {
 	claimCtx, cancel := context.WithTimeout(ctx, pushClaimTimeout)
 	defer cancel()
 
@@ -235,56 +219,25 @@ func claimDuePendingPushNotifications(ctx context.Context, sqlDB *sql.DB, now ti
 		}
 	}()
 
+	q := sqlc.New(conn)
 	nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
-	var rows *sql.Rows
+	var claimed []sqlc.PendingPushNotification
 	if flushAll {
-		rows, err = conn.QueryContext(
-			claimCtx,
-			`SELECT group_id, actor_user_id, first_at, send_after, event_count,
-			        actor_name, group_name, title, body, url, tag, user_urls_json
-			 FROM pending_push_notifications
-			 ORDER BY send_after ASC, group_id ASC, actor_user_id ASC`,
-		)
+		claimed, err = q.ListAllPendingPushNotifications(claimCtx)
 	} else {
-		rows, err = conn.QueryContext(
-			claimCtx,
-			`SELECT group_id, actor_user_id, first_at, send_after, event_count,
-			        actor_name, group_name, title, body, url, tag, user_urls_json
-			 FROM pending_push_notifications
-			 WHERE send_after <= ?
-			 ORDER BY send_after ASC, group_id ASC, actor_user_id ASC`,
-			nowStr,
-		)
+		claimed, err = q.ListDuePendingPushNotifications(claimCtx, nowStr)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query due pending push notifications: %w", err)
 	}
 
-	var claimed []pendingPushNotification
-	for rows.Next() {
-		var item pendingPushNotification
-		if scanErr := rows.Scan(
-			&item.groupID, &item.actorUserID, &item.firstAt, &item.sendAfter, &item.eventCount,
-			&item.actorName, &item.groupName, &item.title, &item.body, &item.url, &item.tag, &item.userURLsJSON,
-		); scanErr != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan pending push notification: %w", scanErr)
-		}
-		claimed = append(claimed, item)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate pending push notifications: %w", err)
-	}
-	_ = rows.Close()
-
 	if len(claimed) > 0 {
 		if flushAll {
-			if _, err := conn.ExecContext(claimCtx, `DELETE FROM pending_push_notifications`); err != nil {
+			if err := q.DeleteAllPendingPushNotifications(claimCtx); err != nil {
 				return nil, fmt.Errorf("delete claimed pending push notifications: %w", err)
 			}
 		} else {
-			if _, err := conn.ExecContext(claimCtx, `DELETE FROM pending_push_notifications WHERE send_after <= ?`, nowStr); err != nil {
+			if err := q.DeleteDuePendingPushNotifications(claimCtx, nowStr); err != nil {
 				return nil, fmt.Errorf("delete due pending push notifications: %w", err)
 			}
 		}
@@ -297,18 +250,18 @@ func claimDuePendingPushNotifications(ctx context.Context, sqlDB *sql.DB, now ti
 	return claimed, nil
 }
 
-func buildPendingPushPayload(item pendingPushNotification) (push.Message, func(userID string) string) {
-	if item.eventCount <= 1 {
+func buildPendingPushPayload(item sqlc.PendingPushNotification) (push.Message, func(userID string) string) {
+	if item.EventCount <= 1 {
 		msg := push.Message{
-			Title: item.title,
-			Body:  item.body,
-			URL:   push.ValidateRelativeURL(item.url),
-			Tag:   item.tag,
+			Title: item.Title,
+			Body:  item.Body,
+			URL:   push.ValidateRelativeURL(item.Url),
+			Tag:   item.Tag,
 		}
 		var urlForUser func(userID string) string
-		if item.userURLsJSON.Valid && strings.TrimSpace(item.userURLsJSON.String) != "" {
+		if item.UserUrlsJson.Valid && strings.TrimSpace(item.UserUrlsJson.String) != "" {
 			var perUser map[string]string
-			if err := json.Unmarshal([]byte(item.userURLsJSON.String), &perUser); err == nil && len(perUser) > 0 {
+			if err := json.Unmarshal([]byte(item.UserUrlsJson.String), &perUser); err == nil && len(perUser) > 0 {
 				fallbackURL := msg.URL
 				urlForUser = func(userID string) string {
 					if u, ok := perUser[userID]; ok && u != "" {
@@ -321,29 +274,29 @@ func buildPendingPushPayload(item pendingPushNotification) (push.Message, func(u
 		return msg, urlForUser
 	}
 
-	actorName := strings.TrimSpace(item.actorName)
+	actorName := strings.TrimSpace(item.ActorName)
 	if actorName == "" {
 		actorName = "Someone"
 	} else {
 		actorName = truncateRunes(actorName, maxPushActorNameRunes)
 	}
-	groupName := strings.TrimSpace(item.groupName)
+	groupName := strings.TrimSpace(item.GroupName)
 	if groupName == "" {
-		groupName = strings.TrimSpace(item.title)
+		groupName = strings.TrimSpace(item.Title)
 	}
 	if groupName == "" {
 		groupName = "SplitLedger"
 	}
 	msg := push.Message{
 		Title: groupName,
-		Body:  truncateRunes(fmt.Sprintf("%s made %d updates", actorName, item.eventCount), maxPushBodyRunes),
-		URL:   groupActivityURL(item.groupID),
-		Tag:   "group-activity-" + item.groupID + "-" + item.actorUserID,
+		Body:  truncateRunes(fmt.Sprintf("%s made %d updates", actorName, item.EventCount), maxPushBodyRunes),
+		URL:   groupActivityURL(item.GroupID),
+		Tag:   "group-activity-" + item.GroupID + "-" + item.ActorUserID,
 	}
 	return msg, nil
 }
 
-func requeuePendingPushNotifications(sqlDB *sql.DB, items []pendingPushNotification, now time.Time) {
+func requeuePendingPushNotifications(sqlDB *sql.DB, items []sqlc.PendingPushNotification, now time.Time) {
 	if sqlDB == nil || len(items) == 0 {
 		return
 	}
@@ -368,18 +321,24 @@ func requeuePendingPushNotifications(sqlDB *sql.DB, items []pendingPushNotificat
 		}
 	}()
 
+	q := sqlc.New(conn)
 	nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
 	for _, item := range items {
-		if _, err := conn.ExecContext(
-			requeueCtx,
-			`INSERT OR IGNORE INTO pending_push_notifications (
-				group_id, actor_user_id, first_at, send_after, event_count,
-				actor_name, group_name, title, body, url, tag, user_urls_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.groupID, item.actorUserID, item.firstAt, nowStr, item.eventCount,
-			item.actorName, item.groupName, item.title, item.body, item.url, item.tag, item.userURLsJSON,
-		); err != nil {
-			log.Printf("push: requeue insert failed for group=%s actor=%s: %v", item.groupID, item.actorUserID, err)
+		if err := q.RequeuePendingPushNotification(requeueCtx, sqlc.RequeuePendingPushNotificationParams{
+			GroupID:      item.GroupID,
+			ActorUserID:  item.ActorUserID,
+			FirstAt:      item.FirstAt,
+			SendAfter:    nowStr,
+			EventCount:   item.EventCount,
+			ActorName:    item.ActorName,
+			GroupName:    item.GroupName,
+			Title:        item.Title,
+			Body:         item.Body,
+			Url:          item.Url,
+			Tag:          item.Tag,
+			UserUrlsJson: item.UserUrlsJson,
+		}); err != nil {
+			log.Printf("push: requeue insert failed for group=%s actor=%s: %v", item.GroupID, item.ActorUserID, err)
 		}
 	}
 
@@ -414,7 +373,7 @@ func flushPendingPushNotificationsAt(ctx context.Context, sqlDB *sql.DB, pushSvc
 			return i
 		}
 		msg, urlForUser := buildPendingPushPayload(item)
-		pushSvc.NotifyGroupWithURLContext(ctx, item.groupID, item.actorUserID, msg, urlForUser)
+		pushSvc.NotifyGroupWithURLContext(ctx, item.GroupID, item.ActorUserID, msg, urlForUser)
 	}
 	return len(claimed)
 }

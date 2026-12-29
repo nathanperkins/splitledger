@@ -7,7 +7,33 @@ package sqlc
 
 import (
 	"context"
+	"database/sql"
 )
+
+const bumpPendingPushNotification = `-- name: BumpPendingPushNotification :exec
+UPDATE pending_push_notifications
+SET send_after = ?, event_count = event_count + 1, actor_name = ?, group_name = ?, user_urls_json = NULL
+WHERE group_id = ? AND actor_user_id = ?
+`
+
+type BumpPendingPushNotificationParams struct {
+	SendAfter   string `json:"send_after"`
+	ActorName   string `json:"actor_name"`
+	GroupName   string `json:"group_name"`
+	GroupID     string `json:"group_id"`
+	ActorUserID string `json:"actor_user_id"`
+}
+
+func (q *Queries) BumpPendingPushNotification(ctx context.Context, arg BumpPendingPushNotificationParams) error {
+	_, err := q.db.ExecContext(ctx, bumpPendingPushNotification,
+		arg.SendAfter,
+		arg.ActorName,
+		arg.GroupName,
+		arg.GroupID,
+		arg.ActorUserID,
+	)
+	return err
+}
 
 const countPushSubscriptionsForUser = `-- name: CountPushSubscriptionsForUser :one
 SELECT COUNT(*) AS count
@@ -20,6 +46,63 @@ func (q *Queries) CountPushSubscriptionsForUser(ctx context.Context, userID stri
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createPendingPushNotification = `-- name: CreatePendingPushNotification :exec
+INSERT INTO pending_push_notifications (
+    group_id, actor_user_id, first_at, send_after, event_count,
+    actor_name, group_name, title, body, url, tag, user_urls_json
+) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type CreatePendingPushNotificationParams struct {
+	GroupID      string         `json:"group_id"`
+	ActorUserID  string         `json:"actor_user_id"`
+	FirstAt      string         `json:"first_at"`
+	SendAfter    string         `json:"send_after"`
+	ActorName    string         `json:"actor_name"`
+	GroupName    string         `json:"group_name"`
+	Title        string         `json:"title"`
+	Body         string         `json:"body"`
+	Url          string         `json:"url"`
+	Tag          string         `json:"tag"`
+	UserUrlsJson sql.NullString `json:"user_urls_json"`
+}
+
+func (q *Queries) CreatePendingPushNotification(ctx context.Context, arg CreatePendingPushNotificationParams) error {
+	_, err := q.db.ExecContext(ctx, createPendingPushNotification,
+		arg.GroupID,
+		arg.ActorUserID,
+		arg.FirstAt,
+		arg.SendAfter,
+		arg.ActorName,
+		arg.GroupName,
+		arg.Title,
+		arg.Body,
+		arg.Url,
+		arg.Tag,
+		arg.UserUrlsJson,
+	)
+	return err
+}
+
+const deleteAllPendingPushNotifications = `-- name: DeleteAllPendingPushNotifications :exec
+DELETE FROM pending_push_notifications
+`
+
+func (q *Queries) DeleteAllPendingPushNotifications(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllPendingPushNotifications)
+	return err
+}
+
+const deleteDuePendingPushNotifications = `-- name: DeleteDuePendingPushNotifications :exec
+DELETE FROM pending_push_notifications
+WHERE send_after <= ?
+`
+
+func (q *Queries) DeleteDuePendingPushNotifications(ctx context.Context, sendAfter string) error {
+	_, err := q.db.ExecContext(ctx, deleteDuePendingPushNotifications, sendAfter)
+	return err
 }
 
 const deletePushSubscriptionByID = `-- name: DeletePushSubscriptionByID :exec
@@ -48,6 +131,29 @@ func (q *Queries) DeletePushSubscriptionForUser(ctx context.Context, arg DeleteP
 	return result.RowsAffected()
 }
 
+const getPendingPushNotification = `-- name: GetPendingPushNotification :one
+SELECT first_at, event_count
+FROM pending_push_notifications
+WHERE group_id = ? AND actor_user_id = ?
+`
+
+type GetPendingPushNotificationParams struct {
+	GroupID     string `json:"group_id"`
+	ActorUserID string `json:"actor_user_id"`
+}
+
+type GetPendingPushNotificationRow struct {
+	FirstAt    string `json:"first_at"`
+	EventCount int64  `json:"event_count"`
+}
+
+func (q *Queries) GetPendingPushNotification(ctx context.Context, arg GetPendingPushNotificationParams) (GetPendingPushNotificationRow, error) {
+	row := q.db.QueryRowContext(ctx, getPendingPushNotification, arg.GroupID, arg.ActorUserID)
+	var i GetPendingPushNotificationRow
+	err := row.Scan(&i.FirstAt, &i.EventCount)
+	return i, err
+}
+
 const getPushSubscriptionByEndpoint = `-- name: GetPushSubscriptionByEndpoint :one
 SELECT id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at FROM push_subscriptions WHERE endpoint = ?
 `
@@ -66,6 +172,93 @@ func (q *Queries) GetPushSubscriptionByEndpoint(ctx context.Context, endpoint st
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listAllPendingPushNotifications = `-- name: ListAllPendingPushNotifications :many
+SELECT group_id, actor_user_id, first_at, send_after, event_count,
+       actor_name, group_name, title, body, url, tag, user_urls_json
+FROM pending_push_notifications
+ORDER BY send_after ASC, group_id ASC, actor_user_id ASC
+`
+
+func (q *Queries) ListAllPendingPushNotifications(ctx context.Context) ([]PendingPushNotification, error) {
+	rows, err := q.db.QueryContext(ctx, listAllPendingPushNotifications)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PendingPushNotification{}
+	for rows.Next() {
+		var i PendingPushNotification
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.ActorUserID,
+			&i.FirstAt,
+			&i.SendAfter,
+			&i.EventCount,
+			&i.ActorName,
+			&i.GroupName,
+			&i.Title,
+			&i.Body,
+			&i.Url,
+			&i.Tag,
+			&i.UserUrlsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDuePendingPushNotifications = `-- name: ListDuePendingPushNotifications :many
+SELECT group_id, actor_user_id, first_at, send_after, event_count,
+       actor_name, group_name, title, body, url, tag, user_urls_json
+FROM pending_push_notifications
+WHERE send_after <= ?
+ORDER BY send_after ASC, group_id ASC, actor_user_id ASC
+`
+
+func (q *Queries) ListDuePendingPushNotifications(ctx context.Context, sendAfter string) ([]PendingPushNotification, error) {
+	rows, err := q.db.QueryContext(ctx, listDuePendingPushNotifications, sendAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PendingPushNotification{}
+	for rows.Next() {
+		var i PendingPushNotification
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.ActorUserID,
+			&i.FirstAt,
+			&i.SendAfter,
+			&i.EventCount,
+			&i.ActorName,
+			&i.GroupName,
+			&i.Title,
+			&i.Body,
+			&i.Url,
+			&i.Tag,
+			&i.UserUrlsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPushSubscriptionsForGroupMembers = `-- name: ListPushSubscriptionsForGroupMembers :many
@@ -145,6 +338,46 @@ func (q *Queries) ListPushSubscriptionsForUser(ctx context.Context, userID strin
 		return nil, err
 	}
 	return items, nil
+}
+
+const requeuePendingPushNotification = `-- name: RequeuePendingPushNotification :exec
+INSERT OR IGNORE INTO pending_push_notifications (
+    group_id, actor_user_id, first_at, send_after, event_count,
+    actor_name, group_name, title, body, url, tag, user_urls_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type RequeuePendingPushNotificationParams struct {
+	GroupID      string         `json:"group_id"`
+	ActorUserID  string         `json:"actor_user_id"`
+	FirstAt      string         `json:"first_at"`
+	SendAfter    string         `json:"send_after"`
+	EventCount   int64          `json:"event_count"`
+	ActorName    string         `json:"actor_name"`
+	GroupName    string         `json:"group_name"`
+	Title        string         `json:"title"`
+	Body         string         `json:"body"`
+	Url          string         `json:"url"`
+	Tag          string         `json:"tag"`
+	UserUrlsJson sql.NullString `json:"user_urls_json"`
+}
+
+func (q *Queries) RequeuePendingPushNotification(ctx context.Context, arg RequeuePendingPushNotificationParams) error {
+	_, err := q.db.ExecContext(ctx, requeuePendingPushNotification,
+		arg.GroupID,
+		arg.ActorUserID,
+		arg.FirstAt,
+		arg.SendAfter,
+		arg.EventCount,
+		arg.ActorName,
+		arg.GroupName,
+		arg.Title,
+		arg.Body,
+		arg.Url,
+		arg.Tag,
+		arg.UserUrlsJson,
+	)
+	return err
 }
 
 const upsertPushSubscription = `-- name: UpsertPushSubscription :one

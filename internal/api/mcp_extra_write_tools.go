@@ -370,7 +370,7 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		groupName    string
 		pushBody     string
 	)
-	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, gctx.group.ID)
 		if err != nil {
 			return err
@@ -491,30 +491,21 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 
 		nowTS := db.NowRFC3339()
 		splitsJSON := marshalJSONString(splitRes.CreditedByUser, "{}")
-		res, err := conn.ExecContext(ctx, `
-UPDATE refunds
-SET status = ?,
-    description = ?,
-    refund_date = ?,
-    note = ?,
-    amount_minor = ?,
-    splits_json = ?,
-    updated_at = ?
-WHERE id = ? AND group_id = ? AND deleted_at IS NULL`,
-			status, desc, refundDate, note, splitRes.AmountMinor, splitsJSON, nowTS, existing.ID, group.ID)
-		if err != nil {
-			return err
-		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return huma.Error409Conflict("cannot edit a deleted refund")
-		}
-
-		updated, err := q.GetRefundInGroup(ctx, sqlc.GetRefundInGroupParams{
-			ID:      existing.ID,
-			GroupID: group.ID,
+		updated, err := q.UpdateRefundAmountAndMeta(ctx, sqlc.UpdateRefundAmountAndMetaParams{
+			Status:      status,
+			Description: desc,
+			RefundDate:  refundDate,
+			Note:        note,
+			AmountMinor: splitRes.AmountMinor,
+			SplitsJson:  splitsJSON,
+			UpdatedAt:   nowTS,
+			ID:          existing.ID,
+			GroupID:     group.ID,
 		})
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("cannot edit a deleted refund")
+			}
 			return err
 		}
 
@@ -830,7 +821,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		resolvedID string
 		pushBody   string
 	)
-	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
@@ -937,48 +928,44 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		nowTS := db.NowRFC3339()
 
 		for _, cp := range stampedCPs {
-			adjRows, err := conn.QueryContext(ctx, `SELECT expense_id FROM adjustments WHERE baseline_checkpoint_id = ?`, cp.ID)
+			adjExpenseIDs, err := q.ListAdjustmentExpenseIDsByBaselineCheckpoint(ctx, cp.ID)
 			if err != nil {
 				return err
 			}
-			for adjRows.Next() {
-				var eid string
-				if scanErr := adjRows.Scan(&eid); scanErr != nil {
-					_ = adjRows.Close()
-					return scanErr
-				}
+			for _, eid := range adjExpenseIDs {
 				touchedExpIDs[eid] = struct{}{}
 			}
-			if err := adjRows.Err(); err != nil {
-				_ = adjRows.Close()
-				return err
-			}
-			_ = adjRows.Close()
 
-			if _, err := conn.ExecContext(ctx, `DELETE FROM adjustments WHERE baseline_checkpoint_id = ? AND settled_checkpoint_id IS NULL`, cp.ID); err != nil {
+			if err := q.DeleteOpenAdjustmentsByBaselineCheckpoint(ctx, cp.ID); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET settled_checkpoint_id = NULL, updated_at = ? WHERE settled_checkpoint_id = ?`, nowTS, cp.ID); err != nil {
+			if err := q.ClearSettledCheckpointOnAdjustments(ctx, sqlc.ClearSettledCheckpointOnAdjustmentsParams{
+				UpdatedAt:           nowTS,
+				SettledCheckpointID: sql.NullString{String: cp.ID, Valid: true},
+			}); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM expense_user_snapshots WHERE user_checkpoint_id = ?`, cp.ID); err != nil {
+			if err := q.DeleteExpenseSnapshotsByCheckpoint(ctx, cp.ID); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM refund_user_snapshots WHERE user_checkpoint_id = ?`, cp.ID); err != nil {
+			if err := q.DeleteRefundSnapshotsByCheckpoint(ctx, cp.ID); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM settlement_user_checkpoints WHERE user_checkpoint_id = ?`, cp.ID); err != nil {
+			if err := q.DeleteSettlementUserCheckpointsByCheckpoint(ctx, cp.ID); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM user_checkpoints WHERE id = ?`, cp.ID); err != nil {
+			if err := q.DeleteUserCheckpoint(ctx, cp.ID); err != nil {
 				return err
 			}
 		}
 
-		if _, err := conn.ExecContext(ctx, `DELETE FROM settlement_user_checkpoints WHERE settlement_id = ?`, targetSt.ID); err != nil {
+		if err := q.DeleteSettlementUserCheckpointsBySettlement(ctx, targetSt.ID); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM settlements WHERE id = ? AND group_id = ?`, targetSt.ID, group.ID); err != nil {
+		if err := q.DeleteSettlementInGroup(ctx, sqlc.DeleteSettlementInGroupParams{
+			ID:      targetSt.ID,
+			GroupID: group.ID,
+		}); err != nil {
 			return err
 		}
 

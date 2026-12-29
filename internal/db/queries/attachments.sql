@@ -52,3 +52,42 @@ INSERT INTO expense_attachments (
 -- name: DeleteExpenseAttachmentsByExpense :exec
 DELETE FROM expense_attachments
 WHERE expense_id = ?;
+
+-- name: ListAllExpenseReceiptURIs :many
+SELECT receipt_uri
+FROM expenses
+WHERE receipt_uri IS NOT NULL AND receipt_uri <> '';
+
+-- name: ListAllExpenseAttachmentURIs :many
+SELECT attachment_uri
+FROM expense_attachments
+WHERE attachment_uri <> '';
+
+-- name: ListAllUserAvatarURIs :many
+SELECT avatar_uri
+FROM users
+WHERE avatar_uri IS NOT NULL AND avatar_uri <> '';
+
+-- name: ListAttachmentCreatedAt :many
+SELECT uri, created_at
+FROM attachments;
+
+-- name: CountAttachmentReferences :one
+SELECT CAST(
+    (SELECT COUNT(*) FROM expenses WHERE receipt_uri = CAST(sqlc.arg(uri) AS TEXT)) +
+    (SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = CAST(sqlc.arg(uri) AS TEXT)) +
+    (SELECT COUNT(*) FROM users WHERE avatar_uri = CAST(sqlc.arg(uri) AS TEXT))
+    AS INTEGER
+) AS ref_count;
+
+-- name: DeleteUnreferencedAttachmentIfMatch :execrows
+DELETE FROM attachments
+WHERE attachments.uri = sqlc.arg(uri) AND attachments.created_at = sqlc.arg(created_at)
+  AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = sqlc.arg(uri))
+  AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = sqlc.arg(uri))
+  AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = sqlc.arg(uri));
+
+-- name: CountAttachmentsByURI :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM attachments
+WHERE uri = ?;

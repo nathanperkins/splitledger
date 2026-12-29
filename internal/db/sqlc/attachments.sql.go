@@ -10,6 +10,35 @@ import (
 	"database/sql"
 )
 
+const countAttachmentReferences = `-- name: CountAttachmentReferences :one
+SELECT CAST(
+    (SELECT COUNT(*) FROM expenses WHERE receipt_uri = CAST(?1 AS TEXT)) +
+    (SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = CAST(?1 AS TEXT)) +
+    (SELECT COUNT(*) FROM users WHERE avatar_uri = CAST(?1 AS TEXT))
+    AS INTEGER
+) AS ref_count
+`
+
+func (q *Queries) CountAttachmentReferences(ctx context.Context, uri string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAttachmentReferences, uri)
+	var ref_count int64
+	err := row.Scan(&ref_count)
+	return ref_count, err
+}
+
+const countAttachmentsByURI = `-- name: CountAttachmentsByURI :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM attachments
+WHERE uri = ?
+`
+
+func (q *Queries) CountAttachmentsByURI(ctx context.Context, uri string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAttachmentsByURI, uri)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAttachment = `-- name: CreateAttachment :one
 INSERT INTO attachments (
     id, group_id, uri, content_type, size_bytes, uploaded_by, created_at
@@ -70,6 +99,27 @@ WHERE expense_id = ?
 func (q *Queries) DeleteExpenseAttachmentsByExpense(ctx context.Context, expenseID string) error {
 	_, err := q.db.ExecContext(ctx, deleteExpenseAttachmentsByExpense, expenseID)
 	return err
+}
+
+const deleteUnreferencedAttachmentIfMatch = `-- name: DeleteUnreferencedAttachmentIfMatch :execrows
+DELETE FROM attachments
+WHERE attachments.uri = ?1 AND attachments.created_at = ?2
+  AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = ?1)
+  AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = ?1)
+  AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?1)
+`
+
+type DeleteUnreferencedAttachmentIfMatchParams struct {
+	Uri       string `json:"uri"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (q *Queries) DeleteUnreferencedAttachmentIfMatch(ctx context.Context, arg DeleteUnreferencedAttachmentIfMatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUnreferencedAttachmentIfMatch, arg.Uri, arg.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getAttachmentByURI = `-- name: GetAttachmentByURI :one
@@ -157,6 +207,126 @@ func (q *Queries) InsertExpenseAttachment(ctx context.Context, arg InsertExpense
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listAllExpenseAttachmentURIs = `-- name: ListAllExpenseAttachmentURIs :many
+SELECT attachment_uri
+FROM expense_attachments
+WHERE attachment_uri <> ''
+`
+
+func (q *Queries) ListAllExpenseAttachmentURIs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAllExpenseAttachmentURIs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var attachment_uri string
+		if err := rows.Scan(&attachment_uri); err != nil {
+			return nil, err
+		}
+		items = append(items, attachment_uri)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllExpenseReceiptURIs = `-- name: ListAllExpenseReceiptURIs :many
+SELECT receipt_uri
+FROM expenses
+WHERE receipt_uri IS NOT NULL AND receipt_uri <> ''
+`
+
+func (q *Queries) ListAllExpenseReceiptURIs(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, listAllExpenseReceiptURIs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var receipt_uri sql.NullString
+		if err := rows.Scan(&receipt_uri); err != nil {
+			return nil, err
+		}
+		items = append(items, receipt_uri)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllUserAvatarURIs = `-- name: ListAllUserAvatarURIs :many
+SELECT avatar_uri
+FROM users
+WHERE avatar_uri IS NOT NULL AND avatar_uri <> ''
+`
+
+func (q *Queries) ListAllUserAvatarURIs(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, listAllUserAvatarURIs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var avatar_uri sql.NullString
+		if err := rows.Scan(&avatar_uri); err != nil {
+			return nil, err
+		}
+		items = append(items, avatar_uri)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAttachmentCreatedAt = `-- name: ListAttachmentCreatedAt :many
+SELECT uri, created_at
+FROM attachments
+`
+
+type ListAttachmentCreatedAtRow struct {
+	Uri       string `json:"uri"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (q *Queries) ListAttachmentCreatedAt(ctx context.Context) ([]ListAttachmentCreatedAtRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAttachmentCreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAttachmentCreatedAtRow{}
+	for rows.Next() {
+		var i ListAttachmentCreatedAtRow
+		if err := rows.Scan(&i.Uri, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listExpenseAttachments = `-- name: ListExpenseAttachments :many

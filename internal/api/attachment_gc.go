@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
@@ -267,79 +268,52 @@ func RunAttachmentGC(ctx context.Context, sqlDB *sql.DB, store storage.Adapter, 
 }
 
 func loadProtectedStorageURIs(ctx context.Context, sqlDB *sql.DB) (map[string]struct{}, error) {
+	q := sqlc.New(sqlDB)
 	protected := make(map[string]struct{})
 
 	// Protect ALL expenses.receipt_uri values (both active and soft-deleted so restore always works).
-	expRows, err := sqlDB.QueryContext(ctx, `SELECT receipt_uri FROM expenses WHERE receipt_uri IS NOT NULL AND receipt_uri <> ''`)
+	expURIs, err := q.ListAllExpenseReceiptURIs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = expRows.Close() }()
-	for expRows.Next() {
-		var uri string
-		if err := expRows.Scan(&uri); err != nil {
-			return nil, err
+	for _, uri := range expURIs {
+		if uri.Valid {
+			protected[uri.String] = struct{}{}
 		}
-		protected[uri] = struct{}{}
-	}
-	if err := expRows.Err(); err != nil {
-		return nil, err
 	}
 
 	// Protect ALL expense_attachments.attachment_uri values (multi-page receipts on active & soft-deleted expenses).
-	eaRows, err := sqlDB.QueryContext(ctx, `SELECT attachment_uri FROM expense_attachments WHERE attachment_uri <> ''`)
+	eaURIs, err := q.ListAllExpenseAttachmentURIs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = eaRows.Close() }()
-	for eaRows.Next() {
-		var uri string
-		if err := eaRows.Scan(&uri); err != nil {
-			return nil, err
-		}
+	for _, uri := range eaURIs {
 		protected[uri] = struct{}{}
-	}
-	if err := eaRows.Err(); err != nil {
-		return nil, err
 	}
 
 	// Protect ALL users.avatar_uri values (avatars share LocalStorage with receipts).
-	userRows, err := sqlDB.QueryContext(ctx, `SELECT avatar_uri FROM users WHERE avatar_uri IS NOT NULL AND avatar_uri <> ''`)
+	userURIs, err := q.ListAllUserAvatarURIs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = userRows.Close() }()
-	for userRows.Next() {
-		var uri string
-		if err := userRows.Scan(&uri); err != nil {
-			return nil, err
+	for _, uri := range userURIs {
+		if uri.Valid {
+			protected[uri.String] = struct{}{}
 		}
-		protected[uri] = struct{}{}
-	}
-	if err := userRows.Err(); err != nil {
-		return nil, err
 	}
 
 	return protected, nil
 }
 
 func loadAttachmentCreatedAtMap(ctx context.Context, sqlDB *sql.DB) (map[string]string, error) {
-	rows, err := sqlDB.QueryContext(ctx, `SELECT uri, created_at FROM attachments`)
+	rows, err := sqlc.New(sqlDB).ListAttachmentCreatedAt(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
-	out := make(map[string]string)
-	for rows.Next() {
-		var uri, createdAt string
-		if err := rows.Scan(&uri, &createdAt); err != nil {
-			return nil, err
-		}
-		out[uri] = createdAt
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		out[row.Uri] = row.CreatedAt
 	}
 	return out, nil
 }
@@ -367,15 +341,9 @@ func claimAndDeleteUnreferencedAttachment(
 		}
 	}()
 
-	var refCount int
-	if err := conn.QueryRowContext(
-		ctx,
-		`SELECT
-			(SELECT COUNT(*) FROM expenses WHERE receipt_uri = ?) +
-			(SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = ?) +
-			(SELECT COUNT(*) FROM users WHERE avatar_uri = ?)`,
-		uri, uri, uri,
-	).Scan(&refCount); err != nil {
+	q := sqlc.New(conn)
+	refCount, err := q.CountAttachmentReferences(ctx, uri)
+	if err != nil {
 		return false, false, err
 	}
 	if refCount > 0 {
@@ -383,19 +351,10 @@ func claimAndDeleteUnreferencedAttachment(
 	}
 
 	if expectRow {
-		res, err := conn.ExecContext(
-			ctx,
-			`DELETE FROM attachments
-			 WHERE uri = ? AND created_at = ?
-			   AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = ?)
-			   AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = ?)
-			   AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?)`,
-			uri, expectedCreatedAt, uri, uri, uri,
-		)
-		if err != nil {
-			return false, false, err
-		}
-		affected, err := res.RowsAffected()
+		affected, err := q.DeleteUnreferencedAttachmentIfMatch(ctx, sqlc.DeleteUnreferencedAttachmentIfMatchParams{
+			Uri:       uri,
+			CreatedAt: expectedCreatedAt,
+		})
 		if err != nil {
 			return false, false, err
 		}
@@ -406,8 +365,8 @@ func claimAndDeleteUnreferencedAttachment(
 		deletedRow = true
 	} else {
 		// Disk-only orphan: verify no attachment row appeared concurrently before removing file.
-		var attCount int
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM attachments WHERE uri = ?`, uri).Scan(&attCount); err != nil {
+		attCount, err := q.CountAttachmentsByURI(ctx, uri)
+		if err != nil {
 			return false, false, err
 		}
 		if attCount > 0 {

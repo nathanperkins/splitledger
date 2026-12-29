@@ -31,6 +31,18 @@ SET status = ?,
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
+-- name: UpdateRefundAmountAndMeta :one
+UPDATE refunds
+SET status = ?,
+    description = ?,
+    refund_date = ?,
+    note = ?,
+    amount_minor = ?,
+    splits_json = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING *;
+
 -- name: SoftDeleteRefund :one
 UPDATE refunds
 SET deleted_at = ?,
@@ -99,3 +111,7 @@ FROM refund_user_snapshots rs
 INNER JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
 WHERE uc.group_id = ?
 ORDER BY uc.seq ASC, rs.created_at ASC, rs.rowid ASC;
+
+-- name: DeleteRefundSnapshotsByCheckpoint :exec
+DELETE FROM refund_user_snapshots
+WHERE user_checkpoint_id = ?;
