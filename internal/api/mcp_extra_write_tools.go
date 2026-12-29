@@ -570,6 +570,7 @@ WHERE id = ? AND group_id = ? AND deleted_at IS NULL`,
 		return fail(code, msg)
 	}
 
+	s.notifyGroupChanged(gctx.group.ID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, gctx.group.ID, actorID, push.Message{
 			Title: groupName,
@@ -1134,6 +1135,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to delete settlement")
 	}
 
+	s.notifyGroupChanged(groupID)
 	if pushBody != "" {
 		s.notifyGroupImmediate(ctx, groupID, actorID, push.Message{
 			Title: groupName,
@@ -1614,6 +1616,8 @@ func (s *server) mcpMergeTags(ctx context.Context, _ *mcp.CallToolRequest, in mc
 	status := "ok"
 	if updatedExpenses == 0 && updatedRecurringRules == 0 {
 		status = "no_op"
+	} else {
+		s.notifyGroupChanged(groupID)
 	}
 	return mcpJSONResult(map[string]any{
 		"status":                  status,

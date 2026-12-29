@@ -641,6 +641,7 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		actorID   string
 		groupName string
 		pushBody  string
+		changed   bool
 	)
 	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -712,11 +713,13 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 			newCategoryIcons = normIcons
 		}
 
-		updated, _, body, err := s.applyGroupDetailsUpdateTx(ctx, conn, q, caller, group, newName, newIcon, newSimplify, newCurrency, newCategories, newCategoryIcons)
+		var didChange bool
+		updated, didChange, body, err := s.applyGroupDetailsUpdateTx(ctx, conn, q, caller, group, newName, newIcon, newSimplify, newCurrency, newCategories, newCategoryIcons)
 		if err != nil {
 			return err
 		}
 
+		changed = didChange
 		actorID = caller.ID
 		groupName = updated.Name
 		pushBody = body
@@ -733,6 +736,9 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		return nil, huma.Error500InternalServerError("failed to update group settings")
 	}
 
+	if changed {
+		s.notifyGroupChanged(in.GroupID)
+	}
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -1088,6 +1094,7 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		return nil, huma.Error500InternalServerError("failed to update default split")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -1278,6 +1285,7 @@ func (s *server) handleAddGroupMember(ctx context.Context, in *addGroupMemberInp
 		return nil, huma.Error500InternalServerError("failed to add group member")
 	}
 
+	s.notifyGroupChanged(group.ID)
 	detail, err := s.loadGroupDetail(ctx, group)
 	if err != nil {
 		log.Printf("load group detail after add member failed: %v", err)

@@ -350,6 +350,7 @@ func (s *server) handleUploadMyAvatar(w http.ResponseWriter, r *http.Request) {
 			log.Printf("cleanup previous avatar %q failed: %s", oldURI.String, truncateForLog(delErr.Error()))
 		}
 	}
+	s.notifyUserGroupsChanged(r.Context(), user.ID)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

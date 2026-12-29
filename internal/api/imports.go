@@ -1623,6 +1623,7 @@ func (s *server) handleCommitImportDraft(ctx context.Context, in *importDraftPat
 		return nil, huma.Error500InternalServerError("failed to commit import draft")
 	}
 
+	s.notifyGroupChanged(groupID)
 	// Send exactly one summary partner push notification after the write transaction commits.
 	if pushBody != "" {
 		s.notifyGroup(ctx, groupID, caller.ID, push.Message{

@@ -1,5 +1,44 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { initAriaInvalidIn } from '../lib/formValidation';
+import { DIALOG_STATE_EVENT_NAME } from '../lib/liveRefresh';
+
+const openDialogStack: HTMLDialogElement[] = [];
+
+function pushOpenDialog(dialog: HTMLDialogElement) {
+  const existingIdx = openDialogStack.indexOf(dialog);
+  if (existingIdx !== -1) {
+    openDialogStack.splice(existingIdx, 1);
+  }
+  openDialogStack.push(dialog);
+}
+
+function removeOpenDialog(dialog: HTMLDialogElement) {
+  const existingIdx = openDialogStack.indexOf(dialog);
+  if (existingIdx !== -1) {
+    openDialogStack.splice(existingIdx, 1);
+  }
+}
+
+export function getTopOpenDialog(): HTMLDialogElement | null {
+  for (let i = openDialogStack.length - 1; i >= 0; i -= 1) {
+    const dialog = openDialogStack[i];
+    if (dialog.isConnected && dialog.open) {
+      return dialog;
+    }
+    openDialogStack.splice(i, 1);
+  }
+  if (typeof document !== 'undefined') {
+    const openDialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+    return openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
+  }
+  return null;
+}
+
+function notifyDialogStateChange() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DIALOG_STATE_EVENT_NAME));
+  }
+}
 
 interface ModalDialogProps {
   open: boolean;
@@ -55,6 +94,8 @@ export function ModalDialog({
     if (open) {
       if (!dialog.open) {
         dialog.showModal();
+        pushOpenDialog(dialog);
+        notifyDialogStateChange();
       }
       initAriaInvalidIn(dialog);
       const frame = window.requestAnimationFrame(() => {
@@ -71,8 +112,23 @@ export function ModalDialog({
       return () => window.cancelAnimationFrame(frame);
     } else if (dialog.open) {
       dialog.close();
+      removeOpenDialog(dialog);
+      notifyDialogStateChange();
     }
   }, [open]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    return () => {
+      if (dialog) {
+        removeOpenDialog(dialog);
+        if (dialog.open) {
+          dialog.close();
+          notifyDialogStateChange();
+        }
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -87,6 +143,8 @@ export function ModalDialog({
         return;
       }
       dialog.returnValue = '';
+      removeOpenDialog(dialog);
+      notifyDialogStateChange();
       onCloseRef.current();
     };
     const handleCancel = (e: Event) => {

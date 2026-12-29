@@ -608,6 +608,7 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 		return nil, huma.Error500InternalServerError("failed to convert expense to refund")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,

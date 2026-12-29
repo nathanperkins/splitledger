@@ -1968,6 +1968,7 @@ func (s *server) handleCreateSettlement(ctx context.Context, in *createSettlemen
 		return nil, huma.Error500InternalServerError("failed to record settlement")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	settlementMsg := push.Message{
 		Title: groupName,
 		Body:  res.PushBody,

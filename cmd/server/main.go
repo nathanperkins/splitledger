@@ -163,6 +163,12 @@ func run() error {
 		fx.WithOutboundLimiter(quotaCfg.FXGlobalPerMinLimit, time.Minute),
 	)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	groupEvents := api.NewGroupEventHub()
+	defer groupEvents.Close()
+
 	reconcileGuard := &api.ReconciliationGuard{}
 	r, _ := api.NewRouter(api.Deps{
 		DB:                  dbConn,
@@ -184,6 +190,8 @@ func run() error {
 		MCPIconURL:          mcpIconURL,
 		Quota:               &quotaCfg,
 		ReconciliationGuard: reconcileGuard,
+		GroupEvents:         groupEvents,
+		ShutdownCtx:         ctx,
 	})
 
 	if devAuth {
@@ -232,9 +240,6 @@ func run() error {
 	} else {
 		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t)", displayAddr, env, devAuth)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	gcCtx, stopGCWorker := context.WithCancel(context.Background())
 	waitGCWorker := api.StartAttachmentGCWorker(gcCtx, dbConn, localStore, api.AttachmentGCConfig{

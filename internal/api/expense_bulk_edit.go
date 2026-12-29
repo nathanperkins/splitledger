@@ -753,6 +753,9 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		return nil, huma.Error500InternalServerError("failed to bulk update expenses")
 	}
 
+	if len(updatedIDs) > 0 {
+		s.notifyGroupChanged(in.GroupID)
+	}
 	if pushBody != "" {
 		pushURL := groupActivityURL(in.GroupID)
 		pushTag := "bulk-edit-" + in.GroupID

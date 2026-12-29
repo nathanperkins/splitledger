@@ -1843,6 +1843,7 @@ export function ActivityView({
   const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const lastActivityQueryKeyRef = useRef('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState('');
   const [retryTick, setRetryTick] = useState(0);
@@ -1887,9 +1888,23 @@ export function ActivityView({
       filters.month !== 'all' ||
       filters.source !== 'all';
 
+    const requestKey = JSON.stringify([
+      groupId,
+      debouncedQuery,
+      filters.category,
+      filters.actorId,
+      filters.month,
+      filters.source,
+    ]);
+    const isSilentRefresh =
+      hasLoadedOnce && lastActivityQueryKeyRef.current === requestKey;
+    lastActivityQueryKeyRef.current = requestKey;
+
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setError('');
+    }
     api
       .getActivity(
         groupId,
@@ -1930,11 +1945,13 @@ export function ActivityView({
         if (controller.signal.aborted) {
           return;
         }
-        setError(
-          err instanceof Error ? err.message : 'Failed to load activity log.',
-        );
-        setHasLoadedOnce(true);
-        setLoading(false);
+        if (!isSilentRefresh) {
+          setError(
+            err instanceof Error ? err.message : 'Failed to load activity log.',
+          );
+          setHasLoadedOnce(true);
+          setLoading(false);
+        }
       });
     return () => {
       controller.abort();

@@ -2663,6 +2663,9 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to update group categories")
 	}
 
+	if changed {
+		s.notifyGroupChanged(groupID)
+	}
 	if pushBody != "" {
 		s.notifyGroup(ctx, groupID, actorID, push.Message{
 			Title: groupName,

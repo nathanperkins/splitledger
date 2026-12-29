@@ -447,6 +447,7 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		return nil, huma.Error500InternalServerError("failed to merge placeholder member")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,

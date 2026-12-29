@@ -50,6 +50,8 @@ type Deps struct {
 	MCPIconURL          string
 	Quota               *QuotaConfig
 	ReconciliationGuard *ReconciliationGuard
+	GroupEvents         *GroupEventHub
+	ShutdownCtx         context.Context
 }
 
 type server struct {
@@ -79,6 +81,9 @@ type server struct {
 	mcpLimiter               *receiptRateLimiter
 	reconciliationRunLimiter *receiptRateLimiter
 	reconciliationGuard      *ReconciliationGuard
+	groupEvents              *GroupEventHub
+	shutdownCtx              context.Context
+	sseHeartbeatInterval     time.Duration
 	geminiQuota              *geminiQuota
 	uploadQuota              *uploadQuota
 	maxAttachmentsBytes      int64
@@ -143,6 +148,14 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	if reconcileGuard == nil {
 		reconcileGuard = &ReconciliationGuard{}
 	}
+	groupEvents := deps.GroupEvents
+	if groupEvents == nil {
+		groupEvents = NewGroupEventHub()
+	}
+	shutdownCtx := deps.ShutdownCtx
+	if shutdownCtx == nil {
+		shutdownCtx = context.Background()
+	}
 	s := &server{
 		deps:                     deps,
 		devAuthEnabled:           deps.DevAuth && IsDevEnv(normEnv),
@@ -170,6 +183,9 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		mcpLimiter:               newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
 		reconciliationRunLimiter: newReceiptRateLimiter(reconciliationRunLimit, reconciliationRunCooldown),
 		reconciliationGuard:      reconcileGuard,
+		groupEvents:              groupEvents,
+		shutdownCtx:              shutdownCtx,
+		sseHeartbeatInterval:     defaultSSEHeartbeatInterval,
 		geminiQuota:              newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
 		uploadQuota:              newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
 		maxAttachmentsBytes:      quotaCfg.MaxAttachmentsBytes,
@@ -206,6 +222,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerOAuthRoutes(r, humaAPI)
 	s.registerAvatarRoutes(r)
 	s.registerGroupRoutes(humaAPI)
+	s.registerLiveRefreshRoutes(r)
 	s.registerInviteRoutes(humaAPI)
 	s.registerPushRoutes(humaAPI)
 	s.registerFXRoutes(humaAPI)
