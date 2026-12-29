@@ -13,6 +13,7 @@ from harness import (
     get_shot_dir,
     maybe_shot,
     run_server,
+    wait_for_animations,
 )
 from nav_helpers import select_group
 
@@ -163,7 +164,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             # Desktop Dark screenshot of Recurring Detail View
             page.emulate_media(color_scheme="dark")
             page.evaluate("() => document.documentElement.setAttribute('data-theme', 'dark')")
-            page.wait_for_timeout(300)
+            page.wait_for_function("() => document.documentElement.getAttribute('data-theme') === 'dark'")
+            wait_for_animations(page, "body")
             assert_no_horizontal_overflow(page, "desktop-recurring-detail-dark")
             save_shot(page, shot_dir, "desktop-recurring-detail-dark.png", full_page=True)
 

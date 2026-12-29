@@ -6,7 +6,6 @@ from __future__ import annotations
 import calendar
 import datetime
 import re
-import time
 
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -260,19 +259,9 @@ def run() -> None:
             assert scroll_dims is not None and scroll_dims["scrollWidth"] > scroll_dims["clientWidth"] + 1, (
                 f"Expected 12-month Yearly view to overflow horizontally on 390px, got {scroll_dims}"
             )
-            scroll_deadline = time.monotonic() + 5.0
-            scroll_left = 0.0
-            while time.monotonic() < scroll_deadline:
-                scroll_left = float(
-                    page.evaluate(
-                        "(() => { const el = document.querySelector('.spending-trends-scroller'); return el ? el.scrollLeft : 0; })()"
-                    )
-                )
-                if scroll_left > 0:
-                    break
-                time.sleep(0.05)
-            assert scroll_left > 0, (
-                f"Expected trend scroller to auto-scroll right on 390px, got scrollLeft={scroll_left}"
+            page.wait_for_function(
+                "() => { const el = document.querySelector('.spending-trends-scroller'); return Boolean(el && el.scrollLeft > 0); }",
+                timeout=5_000,
             )
             maybe_shot(page, shot_dir, "spending_insights_mobile.png", full_page=True)
 

@@ -40,6 +40,11 @@ tasks:
         else
           echo "  [optional] sqlc not found (install: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0)"
         fi
+        if python3 -c "import playwright" >/dev/null 2>&1; then
+          echo "  [ok] playwright (python3)"
+        else
+          echo "  [optional] playwright not found (install: pip install -r e2e/requirements.txt && python3 -m playwright install chromium)"
+        fi
 
   sqlc:
     desc: Generate Go database queries from SQL using sqlc

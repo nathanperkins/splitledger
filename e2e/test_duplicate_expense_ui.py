@@ -160,7 +160,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
 
         # Click Duplicate on the original expense and verify auto-suggest never fires.
         suggest_tags_requests.clear()
-        page.get_by_role("button", name="Duplicate").click()
+        with page.expect_response(
+            lambda r: "/expenses/check-duplicates" in r.url and r.request.method == "POST" and r.ok
+        ):
+            page.get_by_role("button", name="Duplicate").click()
         dup_dlg = page.locator("dialog[open]")
         expect(dup_dlg).to_be_visible()
         expect(dup_dlg.locator(".modal-title")).to_have_text("Duplicate Expense")
@@ -173,8 +176,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(dup_dlg.locator("#add-exp-paid-by option:checked")).to_have_text("Sam")
         expect(dup_dlg.locator("#add-exp-category")).to_have_value("Groceries")
 
-        # Also wait past the 250ms debounce and confirm zero suggest_tags requests occurred.
-        page.wait_for_timeout(400)
+        # The 250ms-debounced check-duplicates request has already completed above; confirm zero suggest_tags calls occurred.
         assert not suggest_tags_requests, f"Expected no auto-suggest calls in Duplicate mode, got {suggest_tags_requests}"
         dup_dlg.get_by_role("button", name="More options").click()
         expect(dup_dlg.locator("#add-exp-icon")).to_have_value("🛒")

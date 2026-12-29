@@ -14,6 +14,7 @@ from harness import (
     get_shot_dir,
     maybe_shot,
     run_server,
+    wait_for_animations,
     wait_for_img_loaded as _wait_for_img_loaded,
 )
 
@@ -94,9 +95,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         page.get_by_role("button", name="Scan Receipt").click()
         dialog = page.locator("dialog[open]")
         expect(dialog).to_be_visible()
-        # Let rAF initial focus settle before verifying hidden input geometry & capturing screenshot.
-        page.wait_for_timeout(120)
+        # Wait for rAF initial focus & dialog open transition before verifying hidden input geometry & capturing screenshot.
         file_input = dialog.locator('input[type="file"][name="receipt"]')
+        expect(file_input).to_be_focused()
+        wait_for_animations(page, "dialog[open]")
         assert file_input.get_attribute("accept") == "image/jpeg,image/png,image/webp,application/pdf,.pdf"
         assert file_input.get_attribute("capture") is None
         assert file_input.get_attribute("multiple") is not None
