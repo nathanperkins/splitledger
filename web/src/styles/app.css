@@ -4736,14 +4736,6 @@ dialog::backdrop {
   pointer-events: none;
 }
 
-.discard-confirm-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 0.75rem;
-}
-
 /* Receipt Scanning Modal & Item Detail Receipt Preview */
 .receipt-optin-card {
   display: grid;

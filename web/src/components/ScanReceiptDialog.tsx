@@ -48,6 +48,7 @@ import {
   serializeMetadataPairs,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ModalDialog } from './ModalDialog';
 import {
   applyItemAmountInputChange,
@@ -160,6 +161,9 @@ export function ScanReceiptDialog({
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discardPrompt, setDiscardPrompt] = useState(
+    'Discard this scanned receipt and your item assignments?',
+  );
 
   const hasSharePayload = Boolean(initialFiles && initialFiles.length > 0);
 
@@ -168,6 +172,7 @@ export function ScanReceiptDialog({
       setIsDirty(false);
       setIsSaving(false);
       setConfirmDiscard(false);
+      setDiscardPrompt('Discard this scanned receipt and your item assignments?');
     }
   }, [open, group.id]);
 
@@ -175,56 +180,73 @@ export function ScanReceiptDialog({
   const flowKey = hasSharePayload ? 'share:files' : group.id;
 
   return (
-    <ModalDialog
-      open={open}
-      onClose={() => {
-        if (!isSaving) {
-          onClose();
-        }
-      }}
-      dirty={isDirty || isSaving}
-      onCloseRequest={() => {
-        if (!isSaving) {
-          setConfirmDiscard(true);
-        }
-      }}
-      title="Scan Receipt"
-      subtitle="Upload photos or PDFs — SplitLedger parses items with Gemini and attaches every page automatically"
-      xl
-    >
-      <ScanReceiptFlow
-        key={flowKey}
-        group={group}
-        selectedGroupId={selectedGroupId}
-        groupSwitching={groupSwitching}
-        groups={groups}
-        onSelectGroup={onSelectGroup}
-        currentUserId={currentUserId}
-        suggestedTags={suggestedTags}
-        suggestedMetadataKeys={suggestedMetadataKeys}
-        initialFiles={initialFiles}
-        confirmDiscard={confirmDiscard}
-        onKeepEditing={() => setConfirmDiscard(false)}
-        onRequestClose={() => {
-          if (isSaving) {
-            return;
-          }
-          if (isDirty) {
-            setConfirmDiscard(true);
-          } else {
-            onClose();
-          }
-        }}
-        onDiscard={() => {
+    <>
+      <ModalDialog
+        open={open}
+        onClose={() => {
           if (!isSaving) {
             onClose();
           }
         }}
-        onDirtyChange={setIsDirty}
-        onSavingChange={setIsSaving}
-        onCreated={onCreated}
+        dirty={isDirty || isSaving}
+        onCloseRequest={() => {
+          if (!isSaving) {
+            setConfirmDiscard(true);
+          }
+        }}
+        title="Scan Receipt"
+        subtitle="Upload photos or PDFs — SplitLedger parses items with Gemini and attaches every page automatically"
+        xl
+      >
+        <ScanReceiptFlow
+          key={flowKey}
+          group={group}
+          selectedGroupId={selectedGroupId}
+          groupSwitching={groupSwitching}
+          groups={groups}
+          onSelectGroup={onSelectGroup}
+          currentUserId={currentUserId}
+          suggestedTags={suggestedTags}
+          suggestedMetadataKeys={suggestedMetadataKeys}
+          initialFiles={initialFiles}
+          onDiscardPromptChange={setDiscardPrompt}
+          onRequestClose={() => {
+            if (isSaving) {
+              return;
+            }
+            if (isDirty) {
+              setConfirmDiscard(true);
+            } else {
+              onClose();
+            }
+          }}
+          onDiscard={() => {
+            if (!isSaving) {
+              onClose();
+            }
+          }}
+          onDirtyChange={setIsDirty}
+          onSavingChange={setIsSaving}
+          onCreated={onCreated}
+        />
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={open && confirmDiscard}
+        title="Discard receipt?"
+        description={discardPrompt}
+        cancelLabel="Keep editing"
+        confirmLabel="Discard receipt"
+        confirmVariant="danger"
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          if (!isSaving) {
+            setConfirmDiscard(false);
+            onClose();
+          }
+        }}
       />
-    </ModalDialog>
+    </>
   );
 }
 
@@ -238,8 +260,7 @@ function ScanReceiptFlow({
   suggestedTags,
   suggestedMetadataKeys,
   initialFiles,
-  confirmDiscard,
-  onKeepEditing,
+  onDiscardPromptChange,
   onRequestClose,
   onDiscard,
   onDirtyChange,
@@ -255,8 +276,7 @@ function ScanReceiptFlow({
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
   initialFiles?: File[];
-  confirmDiscard: boolean;
-  onKeepEditing: () => void;
+  onDiscardPromptChange: (prompt: string) => void;
   onRequestClose: () => void;
   onDiscard: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -265,7 +285,6 @@ function ScanReceiptFlow({
 }) {
   const fileInputId = useId();
   const idPrefix = useId();
-  const discardMsgId = useId();
   const groupSelectId = useId();
   const memberIds = group.members.map((m) => m.id);
   const groupCurrency = normalizeCurrency(group.currency);
@@ -335,7 +354,6 @@ function ScanReceiptFlow({
   const replaceAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const payeeInputRef = useRef<HTMLInputElement>(null);
-  const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
   const scanningRef = useRef(false);
   const savingRef = useRef(false);
   const replacingRef = useRef(false);
@@ -482,13 +500,6 @@ function ScanReceiptFlow({
       return () => window.cancelAnimationFrame(frame);
     }
   }, [scan]);
-
-  // Move focus to the safe action when dirty discard confirmation opens.
-  useEffect(() => {
-    if (confirmDiscard) {
-      keepEditingBtnRef.current?.focus();
-    }
-  }, [confirmDiscard]);
 
   const populateFromScan = (res: ScanReceiptResponse) => {
     setScan(res);
@@ -681,6 +692,17 @@ function ScanReceiptFlow({
 
   const totalQueueLen = queueFiles.length;
   const isQueueActive = totalQueueLen > 1;
+  const remainingQueued = isQueueActive ? totalQueueLen - queueIndex : 0;
+  const discardPrompt =
+    remainingQueued > 1
+      ? `Discard this receipt and ${remainingQueued - 1} remaining queued receipt${remainingQueued - 1 === 1 ? '' : 's'}?`
+      : !scan && stagedFiles.length > 0
+        ? 'Discard the selected receipt files?'
+        : 'Discard this scanned receipt and your item assignments?';
+
+  useEffect(() => {
+    onDiscardPromptChange(discardPrompt);
+  }, [discardPrompt, onDiscardPromptChange]);
   const currentQueueName = queueFiles[queueIndex]?.name ?? '';
 
   const advanceQueue = (action: 'saved' | 'skipped') => {
@@ -1329,32 +1351,6 @@ function ScanReceiptFlow({
   if (replaceState && scan) {
     return (
       <div className="form-stack">
-        {confirmDiscard && (
-          <div className="alert alert-warn discard-confirm-bar" role="alert">
-            <span id={discardMsgId}>
-              Discard this scanned receipt and your item assignments?
-            </span>
-            <div className="flex-wrap">
-              <button
-                ref={keepEditingBtnRef}
-                type="button"
-                className="btn btn-sm"
-                aria-describedby={discardMsgId}
-                onClick={onKeepEditing}
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                aria-describedby={discardMsgId}
-                onClick={onDiscard}
-              >
-                Discard receipt
-              </button>
-            </div>
-          </div>
-        )}
         <ReplaceExpenseConfirmPanel
           existing={replaceState.existing}
           incoming={replaceState.incoming}
@@ -1388,40 +1384,8 @@ function ScanReceiptFlow({
 
   if (!scan) {
     const activeStagedCount = stagedFiles.length;
-    const remainingQueued = isQueueActive ? totalQueueLen - queueIndex : 0;
-    const discardPrompt =
-      remainingQueued > 1
-        ? `Discard this receipt and ${remainingQueued - 1} remaining queued receipt${remainingQueued - 1 === 1 ? '' : 's'}?`
-        : activeStagedCount > 0
-          ? 'Discard the selected receipt files?'
-          : 'Discard this scanned receipt and your item assignments?';
     return (
       <div className="form-stack">
-        {confirmDiscard && (
-          <div className="alert alert-warn discard-confirm-bar" role="alert">
-            <span id={discardMsgId}>{discardPrompt}</span>
-            <div className="flex-wrap">
-              <button
-                ref={keepEditingBtnRef}
-                type="button"
-                className="btn btn-sm"
-                aria-describedby={discardMsgId}
-                onClick={onKeepEditing}
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                aria-describedby={discardMsgId}
-                onClick={onDiscard}
-              >
-                Discard receipt
-              </button>
-            </div>
-          </div>
-        )}
-
         {showGroupPicker && groups && onSelectGroup && (
           <div className="field">
             <label htmlFor={groupSelectId}>Target group</label>
@@ -1650,38 +1614,8 @@ function ScanReceiptFlow({
     );
   }
 
-  const remainingQueuedReview = isQueueActive ? totalQueueLen - queueIndex : 0;
   return (
     <form className="form-stack" onSubmit={handleSave}>
-      {confirmDiscard && (
-        <div className="alert alert-warn discard-confirm-bar" role="alert">
-          <span id={discardMsgId}>
-            {remainingQueuedReview > 1
-              ? `Discard this receipt and ${remainingQueuedReview - 1} remaining queued receipt${remainingQueuedReview - 1 === 1 ? '' : 's'}?`
-              : 'Discard this scanned receipt and your item assignments?'}
-          </span>
-          <div className="flex-wrap">
-            <button
-              ref={keepEditingBtnRef}
-              type="button"
-              className="btn btn-sm"
-              aria-describedby={discardMsgId}
-              onClick={onKeepEditing}
-            >
-              Keep editing
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              aria-describedby={discardMsgId}
-              onClick={onDiscard}
-            >
-              Discard receipt
-            </button>
-          </div>
-        </div>
-      )}
-
       {isQueueActive && (
         <div className="alert" role="status" aria-live="polite">
           <strong>

@@ -124,7 +124,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(share_dlg.get_by_role("heading", name="Scan Receipt")).to_be_visible(timeout=10_000)
         expect(share_dlg.get_by_text("android-share.jpg")).to_be_visible(timeout=10_000)
         share_dlg.get_by_role("button", name="Close").first.click()
-        share_dlg.get_by_role("button", name="Discard receipt").click()
+        apage.locator("dialog[open]").last.get_by_role("button", name="Discard receipt").click()
         expect(share_dlg).not_to_be_visible(timeout=10_000)
         anon_ctx.close()
 
@@ -211,7 +211,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         scan_dlg.get_by_role("button", name="Save & Next ($44.00)").click()
         expect(scan_dlg.get_by_text("Receipt 2 of 2")).to_be_visible(timeout=10_000)
         scan_dlg.get_by_role("button", name="Close").first.click()
-        scan_dlg.get_by_role("button", name="Discard receipt").click()
+        page.locator("dialog[open]").last.get_by_role("button", name="Discard receipt").click()
         expect(scan_dlg).not_to_be_visible(timeout=10_000)
         expect(page.locator("article").filter(has_text="Queue First Receipt").first).to_be_visible(timeout=10_000)
 
@@ -224,7 +224,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         assert overflow <= 1, f"Mobile horizontal overflow on Scan Receipt: {overflow}px"
         mdlg.get_by_role("button", name="Close").first.click()
-        mdlg.get_by_role("button", name="Discard receipt").click()
+        page.locator("dialog[open]").last.get_by_role("button", name="Discard receipt").click()
         context.close()
         browser.close()
 
