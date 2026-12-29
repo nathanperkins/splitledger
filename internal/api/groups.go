@@ -728,12 +728,7 @@ func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*
 		return err
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update group failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update group settings")
+		return nil, mapTxError(err, "update group failed", "failed to update group settings")
 	}
 
 	if changed {
@@ -1086,12 +1081,7 @@ func (s *server) handleUpdateGroupDefaultSplit(ctx context.Context, in *updateDe
 		return err
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update group default split failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update default split")
+		return nil, mapTxError(err, "update group default split failed", "failed to update default split")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

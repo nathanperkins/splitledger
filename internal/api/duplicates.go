@@ -3,9 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -175,12 +173,7 @@ func (s *server) handleCheckDuplicates(ctx context.Context, in *CheckDuplicatesI
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("check duplicates failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to check duplicate expenses")
+		return nil, mapTxError(err, "check duplicates failed", "failed to check duplicate expenses")
 	}
 
 	return &checkDuplicatesOutput{Body: resp}, nil

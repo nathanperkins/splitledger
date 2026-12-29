@@ -1400,12 +1400,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("restore refund failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to restore refund")
+		return nil, mapTxError(err, "restore refund failed", "failed to restore refund")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -1853,12 +1848,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get spending summary failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load spending summary")
+		return nil, mapTxError(err, "get spending summary failed", "failed to load spending summary")
 	}
 
 	return &spendingOutput{Body: summary}, nil
@@ -1903,12 +1893,7 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get spending trends failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load spending trends")
+		return nil, mapTxError(err, "get spending trends failed", "failed to load spending trends")
 	}
 
 	return &spendingTrendsOutput{Body: trends}, nil
@@ -1950,12 +1935,7 @@ func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInpu
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get spending tags failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load spending tags")
+		return nil, mapTxError(err, "get spending tags failed", "failed to load spending tags")
 	}
 
 	return &spendingTagsOutput{Body: resp}, nil

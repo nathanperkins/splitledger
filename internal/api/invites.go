@@ -206,12 +206,7 @@ func (s *server) handleCreateGroupInvite(ctx context.Context, in *groupPathInput
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("create group invite failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to create invite link")
+		return nil, mapTxError(err, "create group invite failed", "failed to create invite link")
 	}
 
 	return &createInviteOutput{Body: dto}, nil
@@ -385,12 +380,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		return err
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("accept invite failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to accept invite link")
+		return nil, mapTxError(err, "accept invite failed", "failed to accept invite link")
 	}
 
 	s.notifyGroupChanged(groupID)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -27,8 +28,6 @@ import (
 	"google.golang.org/genai/interactions/models/interactions"
 
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
-	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/storage"
@@ -115,61 +114,12 @@ func (f *failingStorage) Delete(ctx context.Context, uri string) error {
 
 func newReceiptTestHarnessWithStorage(t *testing.T, ext receipt.Extractor, adapter storage.Adapter) *testHarness {
 	t.Helper()
-	ctx := context.Background()
-
-	sqlDB := api.OpenTestDB(t)
-
-	local, err := storage.NewLocalStorage(t.TempDir())
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = local.Close() })
-
-	store := adapter
-	if store == nil {
-		store = local
-	}
-
-	sessions, err := auth.NewSessionManager([]byte("0123456789abcdef0123456789abcdef"), false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("seed alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("seed sam: %v", err)
-	}
-	jordan, err := queries.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("seed jordan: %v", err)
-	}
-
-	r, _ := api.NewRouter(api.Deps{
-		DB:       sqlDB,
-		Queries:  queries,
-		Sessions: sessions,
-		Storage:  store,
-		Receipts: ext,
-		Env:      "development",
-		DevAuth:  true,
+	return newTestHarnessWithConfigure(t, "development", true, func(_ *sql.DB, _ *sqlc.Queries, deps *api.Deps) {
+		if adapter != nil {
+			deps.Storage = adapter
+		}
+		deps.Receipts = ext
 	})
-	return &testHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		store:    local,
-		alex:     alex,
-		sam:      sam,
-		jordan:   jordan,
-	}
 }
 
 func newReceiptTestHarness(t *testing.T, ext receipt.Extractor) *testHarness {

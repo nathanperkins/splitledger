@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -299,12 +298,7 @@ func (s *server) handleGetGroupBudgets(ctx context.Context, in *getGroupBudgetsI
 		dto, err = s.computeGroupBudgetsStatusTx(txCtx, q, group, period, now)
 		return err
 	}); err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get group budgets failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load group budgets")
+		return nil, mapTxError(err, "get group budgets failed", "failed to load group budgets")
 	}
 	return &groupBudgetsOutput{Body: dto}, nil
 }
@@ -398,12 +392,7 @@ func (s *server) handlePutGroupBudgets(ctx context.Context, in *putGroupBudgetsI
 		dto, err = s.computeGroupBudgetsStatusTx(txCtx, q, group, period, now)
 		return err
 	}); err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update group budgets failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update group budgets")
+		return nil, mapTxError(err, "update group budgets failed", "failed to update group budgets")
 	}
 	s.notifyGroupChanged(in.GroupID)
 	return &groupBudgetsOutput{Body: dto}, nil
@@ -423,12 +412,7 @@ func (s *server) handleDeleteGroupBudgets(ctx context.Context, in *deleteGroupBu
 		}
 		return q.DeleteGroupBudgetAlertEvents(txCtx, group.ID)
 	}); err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete group budgets failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to clear group budgets")
+		return nil, mapTxError(err, "delete group budgets failed", "failed to clear group budgets")
 	}
 	s.notifyGroupChanged(in.GroupID)
 	out := &okOutput{}

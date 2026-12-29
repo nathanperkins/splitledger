@@ -20,7 +20,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/push"
-	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 type reconcileHarness struct {
@@ -42,17 +41,8 @@ func newReconcileHarness(t *testing.T, adminEmails []string) *reconcileHarness {
 	ctx := context.Background()
 
 	sqlDB := api.OpenTestDB(t)
-	store, err := storage.NewLocalStorage(t.TempDir())
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	sessions, err := auth.NewSessionManager(secret, false)
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
+	store := newTestLocalStorage(t)
+	sessions := newTestSessionManager(t, false)
 
 	queries := sqlc.New(sqlDB)
 	sender := &spyPushSender{}
@@ -60,18 +50,8 @@ func newReconcileHarness(t *testing.T, adminEmails []string) *reconcileHarness {
 	guard := &api.ReconciliationGuard{}
 
 	now := db.NowRFC3339()
-	admin, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_admin", Email: "admin@example.com", Name: "SecretAdminName", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed admin: %v", err)
-	}
-	member, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_member", Email: "member@example.com", Name: "SecretMemberName", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed member: %v", err)
-	}
+	admin := seedTestUser(t, queries, "u_admin", "admin@example.com", "SecretAdminName", now)
+	member := seedTestUser(t, queries, "u_member", "member@example.com", "SecretMemberName", now)
 	stubAdm, err := queries.CreateStubUser(ctx, sqlc.CreateStubUserParams{
 		ID: "u_stub", Email: "stub-admin@example.com", Name: "SecretStubName", CreatedAt: now,
 	})
@@ -142,26 +122,12 @@ func newReconcileHarness(t *testing.T, adminEmails []string) *reconcileHarness {
 
 func (h *reconcileHarness) cookie(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := h.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	return h.sessions.BuildCookie(tok)
+	return signTestSessionCookie(t, h.sessions, userID)
 }
 
 func (h *reconcileHarness) do(t *testing.T, method, path string, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, "http://example.com"+path, bytes.NewReader(nil))
-	req.Host = "example.com"
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	rr := httptest.NewRecorder()
-	h.router.ServeHTTP(rr, req)
-	return rr
+	return doTestJSON(t, h.router, "example.com", method, path, nil, cookie, headers)
 }
 
 func (h *reconcileHarness) seedValidExpense(t *testing.T, id string, amountMinor int64, splitMode string) {

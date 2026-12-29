@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
@@ -21,112 +19,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
-
-type testHarness struct {
-	router   *chi.Mux
-	db       *sql.DB
-	queries  *sqlc.Queries
-	sessions *auth.SessionManager
-	store    *storage.LocalStorage
-	alex     sqlc.User
-	sam      sqlc.User
-	jordan   sqlc.User
-}
-
-func newTestHarness(t *testing.T, env string, devAuth bool, oauth auth.OAuthConfig) *testHarness {
-	t.Helper()
-	ctx := context.Background()
-
-	sqlDB := api.OpenTestDB(t)
-
-	store, err := storage.NewLocalStorage(t.TempDir())
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	sessions, err := auth.NewSessionManager(secret, env == "production")
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
-
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed sam: %v", err)
-	}
-	jordan, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed jordan: %v", err)
-	}
-
-	r, _ := api.NewRouter(api.Deps{
-		DB:       sqlDB,
-		Queries:  queries,
-		Sessions: sessions,
-		OAuth:    oauth,
-		Storage:  store,
-		Env:      env,
-		DevAuth:  devAuth,
-	})
-
-	return &testHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		store:    store,
-		alex:     alex,
-		sam:      sam,
-		jordan:   jordan,
-	}
-}
-
-func (h *testHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	token, err := h.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	return h.sessions.BuildCookie(token)
-}
-
-func (h *testHarness) doJSON(t *testing.T, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
-	t.Helper()
-	var reader *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		reader = bytes.NewReader(raw)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-	req := httptest.NewRequest(method, path, reader)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	rec := httptest.NewRecorder()
-	h.router.ServeHTTP(rec, req)
-	return rec
-}
 
 func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
 	oauthCfg := auth.OAuthConfig{

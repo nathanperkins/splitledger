@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,7 +17,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
-	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 type maintenanceHarness struct {
@@ -36,34 +34,14 @@ func newMaintenanceHarness(t *testing.T, env string, devAuth bool, adminEmails [
 	ctx := context.Background()
 
 	sqlDB := api.OpenTestDB(t)
-
-	store, err := storage.NewLocalStorage(t.TempDir())
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	sessions, err := auth.NewSessionManager(secret, env == "production")
-	if err != nil {
-		t.Fatalf("new session manager: %v", err)
-	}
+	store := newTestLocalStorage(t)
+	sessions := newTestSessionManager(t, env == "production")
 
 	queries := sqlc.New(sqlDB)
 	now := db.NowRFC3339()
 
-	alex, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed alex: %v", err)
-	}
-	sam, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
-		ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed sam: %v", err)
-	}
+	alex := seedTestUser(t, queries, "u_alex", "alex@example.com", "Alex", now)
+	sam := seedTestUser(t, queries, "u_sam", "sam@example.com", "Sam", now)
 	stub, err := queries.CreateStubUser(ctx, sqlc.CreateStubUserParams{
 		ID: "u_stub_admin", Email: "admin-stub@example.com", Name: "Stub Admin", CreatedAt: now,
 	})
@@ -94,39 +72,12 @@ func newMaintenanceHarness(t *testing.T, env string, devAuth bool, adminEmails [
 
 func (h *maintenanceHarness) cookie(t *testing.T, userID string) *http.Cookie {
 	t.Helper()
-	tok, err := h.sessions.Sign(userID)
-	if err != nil {
-		t.Fatalf("sign session: %v", err)
-	}
-	return h.sessions.BuildCookie(tok)
+	return signTestSessionCookie(t, h.sessions, userID)
 }
 
 func (h *maintenanceHarness) do(t *testing.T, method, path string, body any, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	var buf *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		buf = bytes.NewReader(raw)
-	} else {
-		buf = bytes.NewReader(nil)
-	}
-	req := httptest.NewRequest(method, "http://example.com"+path, buf)
-	req.Host = "example.com"
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	rec := httptest.NewRecorder()
-	h.router.ServeHTTP(rec, req)
-	return rec
+	return doTestJSON(t, h.router, "example.com", method, path, body, cookie, headers)
 }
 
 func TestIsAdminFlagRules(t *testing.T) {

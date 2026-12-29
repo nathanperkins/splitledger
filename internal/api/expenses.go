@@ -400,12 +400,7 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("list group suggestions failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load group suggestions")
+		return nil, mapTxError(err, "list group suggestions failed", "failed to load group suggestions")
 	}
 	return out, nil
 }
@@ -536,12 +531,7 @@ func (s *server) createExpenseCore(ctx context.Context, in *createExpenseInput, 
 			return lookupErr
 		})
 		if readErr != nil {
-			var statusErr huma.StatusError
-			if errors.As(readErr, &statusErr) {
-				return nil, false, readErr
-			}
-			log.Printf("idempotency lookup failed: %v", readErr)
-			return nil, false, huma.Error500InternalServerError("failed to check idempotency key")
+			return nil, false, mapTxError(readErr, "idempotency lookup failed", "failed to check idempotency key")
 		}
 		if found {
 			return &expenseDetailOutput{Body: replayedDetail}, true, nil
@@ -1015,12 +1005,7 @@ func (s *server) handleGetExpense(ctx context.Context, in *expensePathInput) (*e
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("get expense failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to load expense")
+		return nil, mapTxError(err, "get expense failed", "failed to load expense")
 	}
 	return &expenseDetailOutput{Body: detail}, nil
 }
@@ -1389,12 +1374,7 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("preview edit failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to preview edit")
+		return nil, mapTxError(err, "preview edit failed", "failed to preview edit")
 	}
 
 	return &editPreviewOutput{Body: resp}, nil
@@ -2758,12 +2738,7 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("add reaction failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to add reaction")
+		return nil, mapTxError(err, "add reaction failed", "failed to add reaction")
 	}
 
 	if reactionAdded {
@@ -2835,12 +2810,7 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete reaction failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to remove reaction")
+		return nil, mapTxError(err, "delete reaction failed", "failed to remove reaction")
 	}
 
 	if reactionDeleted {

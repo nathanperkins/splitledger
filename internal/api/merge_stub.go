@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -156,12 +155,7 @@ func (s *server) handlePreviewMergeStubMember(ctx context.Context, in *mergeStub
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("preview merge stub member failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to preview placeholder member merge")
+		return nil, mapTxError(err, "preview merge stub member failed", "failed to preview placeholder member merge")
 	}
 	return &mergeStubPreviewOutput{Body: summary}, nil
 }
@@ -439,12 +433,7 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("merge stub member failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to merge placeholder member")
+		return nil, mapTxError(err, "merge stub member failed", "failed to merge placeholder member")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
