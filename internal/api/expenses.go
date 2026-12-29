@@ -2777,21 +2777,17 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 		if _, _, err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID); err != nil {
 			return err
 		}
-		res, err := conn.ExecContext(
-			ctx,
-			`DELETE FROM reactions WHERE group_id = ? AND entity_type = ? AND entity_id = ? AND user_id = ? AND emoji = ?`,
-			group.ID,
-			entityType,
-			entityID,
-			caller.ID,
-			emoji,
-		)
+		n, err := q.DeleteReaction(ctx, sqlc.DeleteReactionParams{
+			GroupID:    group.ID,
+			EntityType: entityType,
+			EntityID:   entityID,
+			UserID:     caller.ID,
+			Emoji:      emoji,
+		})
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			reactionDeleted = true
-		}
+		reactionDeleted = n > 0
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
 			return err
