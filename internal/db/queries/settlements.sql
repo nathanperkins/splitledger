@@ -303,3 +303,37 @@ WHERE group_id = ?
   AND action = 'bulk_edited'
 ORDER BY created_at ASC, rowid ASC;
 
+-- name: ListAdjustmentExpenseIDsByBaselineCheckpoint :many
+SELECT expense_id
+FROM adjustments
+WHERE baseline_checkpoint_id = ?;
+
+-- name: DeleteOpenAdjustmentsByBaselineCheckpoint :exec
+DELETE FROM adjustments
+WHERE baseline_checkpoint_id = ? AND settled_checkpoint_id IS NULL;
+
+-- name: ClearSettledCheckpointOnAdjustments :exec
+UPDATE adjustments
+SET settled_checkpoint_id = NULL,
+    updated_at = ?
+WHERE settled_checkpoint_id = ?;
+
+-- name: DeleteExpenseSnapshotsByCheckpoint :exec
+DELETE FROM expense_user_snapshots
+WHERE user_checkpoint_id = ?;
+
+-- name: DeleteSettlementUserCheckpointsByCheckpoint :exec
+DELETE FROM settlement_user_checkpoints
+WHERE user_checkpoint_id = ?;
+
+-- name: DeleteUserCheckpoint :exec
+DELETE FROM user_checkpoints
+WHERE id = ?;
+
+-- name: DeleteSettlementUserCheckpointsBySettlement :exec
+DELETE FROM settlement_user_checkpoints
+WHERE settlement_id = ?;
+
+-- name: DeleteSettlementInGroup :exec
+DELETE FROM settlements
+WHERE id = ? AND group_id = ?;

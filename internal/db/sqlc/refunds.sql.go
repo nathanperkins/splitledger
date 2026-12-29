@@ -157,6 +157,16 @@ func (q *Queries) CreateRefundUserSnapshot(ctx context.Context, arg CreateRefund
 	return i, err
 }
 
+const deleteRefundSnapshotsByCheckpoint = `-- name: DeleteRefundSnapshotsByCheckpoint :exec
+DELETE FROM refund_user_snapshots
+WHERE user_checkpoint_id = ?
+`
+
+func (q *Queries) DeleteRefundSnapshotsByCheckpoint(ctx context.Context, userCheckpointID string) error {
+	_, err := q.db.ExecContext(ctx, deleteRefundSnapshotsByCheckpoint, userCheckpointID)
+	return err
+}
+
 const getRefundInGroup = `-- name: GetRefundInGroup :one
 SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
 WHERE id = ? AND group_id = ?
@@ -620,6 +630,66 @@ type SoftDeleteRefundParams struct {
 func (q *Queries) SoftDeleteRefund(ctx context.Context, arg SoftDeleteRefundParams) (Refund, error) {
 	row := q.db.QueryRowContext(ctx, softDeleteRefund,
 		arg.DeletedAt,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i Refund
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.ExpenseID,
+		&i.Description,
+		&i.RefundDate,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.ReceivedByUserID,
+		&i.Mode,
+		&i.RefundedItemsJson,
+		&i.SplitsJson,
+		&i.Status,
+		&i.Note,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateRefundAmountAndMeta = `-- name: UpdateRefundAmountAndMeta :one
+UPDATE refunds
+SET status = ?,
+    description = ?,
+    refund_date = ?,
+    note = ?,
+    amount_minor = ?,
+    splits_json = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+`
+
+type UpdateRefundAmountAndMetaParams struct {
+	Status      string `json:"status"`
+	Description string `json:"description"`
+	RefundDate  string `json:"refund_date"`
+	Note        string `json:"note"`
+	AmountMinor int64  `json:"amount_minor"`
+	SplitsJson  string `json:"splits_json"`
+	UpdatedAt   string `json:"updated_at"`
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+}
+
+func (q *Queries) UpdateRefundAmountAndMeta(ctx context.Context, arg UpdateRefundAmountAndMetaParams) (Refund, error) {
+	row := q.db.QueryRowContext(ctx, updateRefundAmountAndMeta,
+		arg.Status,
+		arg.Description,
+		arg.RefundDate,
+		arg.Note,
+		arg.AmountMinor,
+		arg.SplitsJson,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.GroupID,

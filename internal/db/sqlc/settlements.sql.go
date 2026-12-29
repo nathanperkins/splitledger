@@ -11,6 +11,23 @@ import (
 	"strings"
 )
 
+const clearSettledCheckpointOnAdjustments = `-- name: ClearSettledCheckpointOnAdjustments :exec
+UPDATE adjustments
+SET settled_checkpoint_id = NULL,
+    updated_at = ?
+WHERE settled_checkpoint_id = ?
+`
+
+type ClearSettledCheckpointOnAdjustmentsParams struct {
+	UpdatedAt           string         `json:"updated_at"`
+	SettledCheckpointID sql.NullString `json:"settled_checkpoint_id"`
+}
+
+func (q *Queries) ClearSettledCheckpointOnAdjustments(ctx context.Context, arg ClearSettledCheckpointOnAdjustmentsParams) error {
+	_, err := q.db.ExecContext(ctx, clearSettledCheckpointOnAdjustments, arg.UpdatedAt, arg.SettledCheckpointID)
+	return err
+}
+
 const createActivityLog = `-- name: CreateActivityLog :one
 INSERT INTO activity_logs (
     id, group_id, entity_type, entity_id, action, actor_user_id, summary, before_json, after_json, created_at, source, oauth_client_name
@@ -305,6 +322,16 @@ func (q *Queries) CreateUserCheckpoint(ctx context.Context, arg CreateUserCheckp
 	return i, err
 }
 
+const deleteExpenseSnapshotsByCheckpoint = `-- name: DeleteExpenseSnapshotsByCheckpoint :exec
+DELETE FROM expense_user_snapshots
+WHERE user_checkpoint_id = ?
+`
+
+func (q *Queries) DeleteExpenseSnapshotsByCheckpoint(ctx context.Context, userCheckpointID string) error {
+	_, err := q.db.ExecContext(ctx, deleteExpenseSnapshotsByCheckpoint, userCheckpointID)
+	return err
+}
+
 const deleteOpenAdjustment = `-- name: DeleteOpenAdjustment :exec
 DELETE FROM adjustments
 WHERE expense_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL
@@ -317,6 +344,61 @@ type DeleteOpenAdjustmentParams struct {
 
 func (q *Queries) DeleteOpenAdjustment(ctx context.Context, arg DeleteOpenAdjustmentParams) error {
 	_, err := q.db.ExecContext(ctx, deleteOpenAdjustment, arg.ExpenseID, arg.AffectedUserID)
+	return err
+}
+
+const deleteOpenAdjustmentsByBaselineCheckpoint = `-- name: DeleteOpenAdjustmentsByBaselineCheckpoint :exec
+DELETE FROM adjustments
+WHERE baseline_checkpoint_id = ? AND settled_checkpoint_id IS NULL
+`
+
+func (q *Queries) DeleteOpenAdjustmentsByBaselineCheckpoint(ctx context.Context, baselineCheckpointID string) error {
+	_, err := q.db.ExecContext(ctx, deleteOpenAdjustmentsByBaselineCheckpoint, baselineCheckpointID)
+	return err
+}
+
+const deleteSettlementInGroup = `-- name: DeleteSettlementInGroup :exec
+DELETE FROM settlements
+WHERE id = ? AND group_id = ?
+`
+
+type DeleteSettlementInGroupParams struct {
+	ID      string `json:"id"`
+	GroupID string `json:"group_id"`
+}
+
+func (q *Queries) DeleteSettlementInGroup(ctx context.Context, arg DeleteSettlementInGroupParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSettlementInGroup, arg.ID, arg.GroupID)
+	return err
+}
+
+const deleteSettlementUserCheckpointsByCheckpoint = `-- name: DeleteSettlementUserCheckpointsByCheckpoint :exec
+DELETE FROM settlement_user_checkpoints
+WHERE user_checkpoint_id = ?
+`
+
+func (q *Queries) DeleteSettlementUserCheckpointsByCheckpoint(ctx context.Context, userCheckpointID string) error {
+	_, err := q.db.ExecContext(ctx, deleteSettlementUserCheckpointsByCheckpoint, userCheckpointID)
+	return err
+}
+
+const deleteSettlementUserCheckpointsBySettlement = `-- name: DeleteSettlementUserCheckpointsBySettlement :exec
+DELETE FROM settlement_user_checkpoints
+WHERE settlement_id = ?
+`
+
+func (q *Queries) DeleteSettlementUserCheckpointsBySettlement(ctx context.Context, settlementID string) error {
+	_, err := q.db.ExecContext(ctx, deleteSettlementUserCheckpointsBySettlement, settlementID)
+	return err
+}
+
+const deleteUserCheckpoint = `-- name: DeleteUserCheckpoint :exec
+DELETE FROM user_checkpoints
+WHERE id = ?
+`
+
+func (q *Queries) DeleteUserCheckpoint(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteUserCheckpoint, id)
 	return err
 }
 
@@ -440,6 +522,35 @@ type InsertSettlementUserCheckpointParams struct {
 func (q *Queries) InsertSettlementUserCheckpoint(ctx context.Context, arg InsertSettlementUserCheckpointParams) error {
 	_, err := q.db.ExecContext(ctx, insertSettlementUserCheckpoint, arg.SettlementID, arg.UserID, arg.UserCheckpointID)
 	return err
+}
+
+const listAdjustmentExpenseIDsByBaselineCheckpoint = `-- name: ListAdjustmentExpenseIDsByBaselineCheckpoint :many
+SELECT expense_id
+FROM adjustments
+WHERE baseline_checkpoint_id = ?
+`
+
+func (q *Queries) ListAdjustmentExpenseIDsByBaselineCheckpoint(ctx context.Context, baselineCheckpointID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAdjustmentExpenseIDsByBaselineCheckpoint, baselineCheckpointID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var expense_id string
+		if err := rows.Scan(&expense_id); err != nil {
+			return nil, err
+		}
+		items = append(items, expense_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAdjustmentsForExpense = `-- name: ListAdjustmentsForExpense :many
