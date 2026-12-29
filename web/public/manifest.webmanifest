@@ -4,8 +4,8 @@
   "description": "Shared expense ledger for splitting bills, scanning receipts, tracking refunds, and settling up cleanly.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#faf7f2",
-  "theme_color": "#155e4d",
+  "background_color": "#161412",
+  "theme_color": "#161412",
   "icons": [
     {
       "src": "/icon.svg",

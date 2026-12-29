@@ -135,7 +135,7 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Authorize {{.ClientName}} — SplitLedger</title>
   <style>
-    :root { color-scheme: light; }
+    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -144,19 +144,19 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
       align-items: center;
       justify-content: center;
       padding: 20px;
-      background: #faf7f2;
-      color: #1c2824;
+      background: #161412;
+      color: #f5efe8;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       line-height: 1.5;
     }
     .card {
       width: 100%;
       max-width: 440px;
-      background: #ffffff;
-      border: 1px solid #e5dfd3;
+      background: #211e1a;
+      border: 1px solid #433c34;
       border-radius: 16px;
       padding: 28px;
-      box-shadow: 0 10px 30px rgba(21, 94, 77, 0.08);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     }
     .brand {
       display: flex;
@@ -167,36 +167,36 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
     .brand-name {
       font-size: 19px;
       font-weight: 700;
-      color: #155e4d;
+      color: #5eead4;
       letter-spacing: -0.01em;
     }
     h1 {
       font-size: 20px;
       margin: 0 0 6px;
-      color: #16241f;
+      color: #f5efe8;
     }
     .meta {
       margin: 0 0 18px;
       font-size: 14px;
-      color: #4f5f59;
+      color: #c4b9ad;
     }
-    .meta strong { color: #1c2824; }
+    .meta strong { color: #f5efe8; }
     .account-pill {
       display: inline-block;
       margin-top: 6px;
       padding: 4px 10px;
       border-radius: 999px;
-      background: #eef4f1;
-      color: #155e4d;
+      background: #16302a;
+      color: #5eead4;
       font-size: 13px;
       font-weight: 600;
     }
     .scopes {
-      border: 1px solid #e5dfd3;
+      border: 1px solid #433c34;
       border-radius: 12px;
       padding: 12px 14px;
       margin: 18px 0;
-      background: #fcfaf6;
+      background: #2b2621;
     }
     .scope-item {
       display: flex;
@@ -206,18 +206,18 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
       font-size: 14px;
     }
     .scope-item + .scope-item {
-      border-top: 1px solid #ece6db;
+      border-top: 1px solid #433c34;
     }
     .scope-item input {
       margin-top: 4px;
       width: 16px;
       height: 16px;
-      accent-color: #155e4d;
+      accent-color: #5eead4;
       flex-shrink: 0;
     }
     .scope-title {
       font-weight: 600;
-      color: #16241f;
+      color: #f5efe8;
     }
     .scope-badge {
       display: inline-block;
@@ -226,21 +226,21 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.03em;
-      color: #155e4d;
-      background: #e3efe9;
+      color: #5eead4;
+      background: #16302a;
       padding: 1px 6px;
       border-radius: 999px;
     }
     .scope-desc {
       display: block;
-      color: #4f5f59;
+      color: #c4b9ad;
       font-size: 13px;
       margin-top: 2px;
     }
     .notice {
       font-size: 12.5px;
-      color: #5b6963;
-      background: #faf7f2;
+      color: #c4b9ad;
+      background: #2b2621;
       border-left: 3px solid #e8b86d;
       padding: 10px 12px;
       border-radius: 6px;
@@ -260,20 +260,20 @@ var oauthConsentTemplate = template.Must(template.New("oauth_consent").Parse(`<!
       border: 1px solid transparent;
     }
     .btn-allow {
-      background: #155e4d;
-      color: #ffffff;
+      background: #5eead4;
+      color: #0f2922;
     }
-    .btn-allow:hover { background: #0f4a3c; }
+    .btn-allow:hover { background: #7cf0de; }
     .btn-cancel {
-      background: #ffffff;
-      color: #1c2824;
-      border-color: #d6cfc2;
+      background: #2b2621;
+      color: #f5efe8;
+      border-color: #433c34;
     }
-    .btn-cancel:hover { background: #f5f1e8; }
+    .btn-cancel:hover { background: #36302a; }
     .redirect-note {
       margin: 14px 0 0;
       font-size: 12px;
-      color: #6b7873;
+      color: #c4b9ad;
       text-align: center;
       word-break: break-all;
     }
@@ -339,6 +339,7 @@ var oauthErrorTemplate = template.Must(template.New("oauth_error").Parse(`<!doct
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{.Title}} — SplitLedger</title>
   <style>
+    :root { color-scheme: dark; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -346,23 +347,23 @@ var oauthErrorTemplate = template.Must(template.New("oauth_error").Parse(`<!doct
       align-items: center;
       justify-content: center;
       padding: 20px;
-      background: #faf7f2;
-      color: #1c2824;
+      background: #161412;
+      color: #f5efe8;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     .card {
       width: 100%;
       max-width: 420px;
-      background: #ffffff;
-      border: 1px solid #e5dfd3;
+      background: #211e1a;
+      border: 1px solid #433c34;
       border-radius: 16px;
       padding: 28px;
-      box-shadow: 0 10px 30px rgba(21, 94, 77, 0.08);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     }
     .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
-    .brand-name { font-size: 18px; font-weight: 700; color: #155e4d; }
+    .brand-name { font-size: 18px; font-weight: 700; color: #5eead4; }
     h1 { font-size: 19px; margin: 0 0 8px; }
-    p { margin: 0; font-size: 14px; color: #4f5f59; line-height: 1.5; }
+    p { margin: 0; font-size: 14px; color: #c4b9ad; line-height: 1.5; }
   </style>
 </head>
 <body>
@@ -391,6 +392,7 @@ var oauthRedirectTemplate = template.Must(template.New("oauth_redirect").Parse(`
   <meta http-equiv="refresh" content="0;url={{.RedirectURL}}" />
   <title>Redirecting — SplitLedger</title>
   <style>
+    :root { color-scheme: dark; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -398,34 +400,34 @@ var oauthRedirectTemplate = template.Must(template.New("oauth_redirect").Parse(`
       align-items: center;
       justify-content: center;
       padding: 20px;
-      background: #faf7f2;
-      color: #1c2824;
+      background: #161412;
+      color: #f5efe8;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     .card {
       width: 100%;
       max-width: 420px;
-      background: #ffffff;
-      border: 1px solid #e5dfd3;
+      background: #211e1a;
+      border: 1px solid #433c34;
       border-radius: 16px;
       padding: 28px;
-      box-shadow: 0 10px 30px rgba(21, 94, 77, 0.08);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     }
     .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
-    .brand-name { font-size: 18px; font-weight: 700; color: #155e4d; }
+    .brand-name { font-size: 18px; font-weight: 700; color: #5eead4; }
     h1 { font-size: 19px; margin: 0 0 8px; }
-    p { margin: 0 0 18px; font-size: 14px; color: #4f5f59; line-height: 1.5; }
+    p { margin: 0 0 18px; font-size: 14px; color: #c4b9ad; line-height: 1.5; }
     .btn-continue {
       display: inline-block;
       padding: 10px 16px;
       border-radius: 10px;
-      background: #155e4d;
-      color: #ffffff;
+      background: #5eead4;
+      color: #0f2922;
       text-decoration: none;
       font-size: 14px;
       font-weight: 600;
     }
-    .btn-continue:hover { background: #104b3d; }
+    .btn-continue:hover { background: #7cf0de; }
   </style>
 </head>
 <body>

@@ -157,7 +157,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             maybe_shot(page, shot_dir, "desktop-ledger-dark.png", full_page=True)
             page.emulate_media(color_scheme="light")
             page.wait_for_function(
-                "() => getComputedStyle(document.body).backgroundColor === 'rgb(250, 247, 242)'"
+                "() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 20, 18)'"
             )
 
             # Native <dialog> check, initial focus, post-interaction :user-invalid, and create expense

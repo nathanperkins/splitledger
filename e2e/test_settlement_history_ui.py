@@ -257,7 +257,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert_no_horizontal_overflow(page, "desktop-multi-settlement-dark")
             page.emulate_media(color_scheme="light")
             page.wait_for_function(
-                "() => getComputedStyle(document.body).backgroundColor === 'rgb(250, 247, 242)'"
+                "() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 20, 18)'"
             )
 
             # 5. Click settled Sushi Dinner adjustment -> opens unified Item Detail & History view.
