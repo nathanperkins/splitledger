@@ -148,6 +148,30 @@ tasks:
     cmds:
       - pnpm --dir web run lint
 
+  lint:sh:
+    desc: Run ShellCheck on deploy scripts
+    preconditions:
+      - sh: command -v shellcheck >/dev/null 2>&1
+        msg: "shellcheck is not installed"
+    cmds:
+      - shellcheck -x -P deploy/scripts deploy/entrypoint.sh deploy/scripts/*.sh deploy/terraform/bootstrap.sh
+
+  lint:py:
+    desc: Run Ruff on Python scripts and E2E tests
+    preconditions:
+      - sh: command -v ruff >/dev/null 2>&1
+        msg: "ruff is not installed"
+    cmds:
+      - ruff check --isolated --select E4,E7,E9,F,B scripts e2e
+
+  lint:tf:
+    desc: Verify Terraform formatting under deploy/terraform
+    preconditions:
+      - sh: command -v terraform >/dev/null 2>&1
+        msg: "terraform is not installed"
+    cmds:
+      - terraform fmt -check -recursive -diff deploy/terraform
+
   check:specs:
     desc: Validate Gherkin BDD feature files and Markdown documentation links
     cmds:

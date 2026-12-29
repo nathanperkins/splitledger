@@ -47,7 +47,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.GOCACHE }}
-          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-vuln-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-vuln-${{ hashFiles('go.mod', 'go.sum') }}-${{ hashFiles('internal/**/*.go', 'cmd/**/*.go', 'internal/db/migrations/*.sql', 'internal/api/mcp_ui/*.html') }}
           restore-keys: |
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-vuln-${{ hashFiles('go.mod', 'go.sum') }}-
             go-build-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-vuln-

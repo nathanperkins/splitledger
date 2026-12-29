@@ -26,7 +26,9 @@ def assert_no_horizontal_overflow(page: Page, label: str) -> None:
 
 def seed_oauth_grants(db_path: pathlib.Path) -> None:
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    fmt = lambda ts: ts.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    def fmt(ts: dt.datetime) -> str:
+        return ts.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+
     created_gemini = fmt(now - dt.timedelta(days=12))
     used_gemini = fmt(now - dt.timedelta(days=1))
     expires_gemini = fmt(now + dt.timedelta(days=78))
@@ -34,7 +36,8 @@ def seed_oauth_grants(db_path: pathlib.Path) -> None:
     expires_ro = fmt(now + dt.timedelta(days=85))
     access_exp = fmt(now + dt.timedelta(hours=1))
 
-    sha = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+    def sha(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     conn = sqlite3.connect(str(db_path))
     try:

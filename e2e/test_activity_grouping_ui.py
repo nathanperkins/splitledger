@@ -72,7 +72,8 @@ def seed_activity_burst(db_path: pathlib.Path) -> dict[str, str]:
         if newest - dt.timedelta(minutes=16) < month_start:
             newest = month_start + dt.timedelta(minutes=20)
 
-        fmt = lambda ts: ts.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+        def fmt(ts: dt.datetime) -> str:
+            return ts.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
 
         burst_specs = [
             ("Streaming Plan A", "Entertainment", 0),

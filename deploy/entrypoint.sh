@@ -12,7 +12,7 @@ matches() {
 
 has_dotdot() {
 	case "$1" in
-		*..*|".."*)
+		*..*)
 			return 0
 			;;
 		*)
