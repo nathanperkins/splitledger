@@ -178,7 +178,7 @@ ORDER BY c.created_at ASC, c.rowid ASC;
 INSERT OR IGNORE INTO reactions (id, group_id, entity_type, entity_id, user_id, emoji, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?);
 
--- name: DeleteReaction :exec
+-- name: DeleteReaction :execrows
 DELETE FROM reactions
 WHERE group_id = ? AND entity_type = ? AND entity_id = ? AND user_id = ? AND emoji = ?;
 

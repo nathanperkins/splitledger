@@ -567,23 +567,6 @@ func validateGroupIcon(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func groupHasFinancialHistoryTx(ctx context.Context, conn *sql.Conn, groupID string) (bool, error) {
-	var hasHistory int
-	err := conn.QueryRowContext(ctx, `
-		SELECT CASE WHEN
-			EXISTS (SELECT 1 FROM expenses WHERE group_id = ?) OR
-			EXISTS (SELECT 1 FROM settlements WHERE group_id = ?) OR
-			EXISTS (SELECT 1 FROM refunds WHERE group_id = ?) OR
-			EXISTS (SELECT 1 FROM recurring_rules WHERE group_id = ?) OR
-			EXISTS (SELECT 1 FROM import_draft_rows r JOIN import_drafts d ON d.id = r.draft_id WHERE d.target_group_id = ?)
-		THEN 1 ELSE 0 END
-	`, groupID, groupID, groupID, groupID, groupID).Scan(&hasHistory)
-	if err != nil {
-		return false, err
-	}
-	return hasHistory == 1, nil
-}
-
 func (s *server) handleUpdateGroup(ctx context.Context, in *updateGroupInput) (*groupDetailOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -791,7 +774,7 @@ func (s *server) applyGroupDetailsUpdateTx(
 	}
 
 	if newCurrency != oldCurrency {
-		hasHistory, err := groupHasFinancialHistoryTx(ctx, conn, group.ID)
+		hasHistory, err := q.GroupHasFinancialHistory(ctx, group.ID)
 		if err != nil {
 			return sqlc.Group{}, false, "", err
 		}

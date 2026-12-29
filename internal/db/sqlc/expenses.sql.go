@@ -250,7 +250,7 @@ func (q *Queries) DeleteExpenseSplits(ctx context.Context, expenseID string) err
 	return err
 }
 
-const deleteReaction = `-- name: DeleteReaction :exec
+const deleteReaction = `-- name: DeleteReaction :execrows
 DELETE FROM reactions
 WHERE group_id = ? AND entity_type = ? AND entity_id = ? AND user_id = ? AND emoji = ?
 `
@@ -263,15 +263,18 @@ type DeleteReactionParams struct {
 	Emoji      string `json:"emoji"`
 }
 
-func (q *Queries) DeleteReaction(ctx context.Context, arg DeleteReactionParams) error {
-	_, err := q.db.ExecContext(ctx, deleteReaction,
+func (q *Queries) DeleteReaction(ctx context.Context, arg DeleteReactionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReaction,
 		arg.GroupID,
 		arg.EntityType,
 		arg.EntityID,
 		arg.UserID,
 		arg.Emoji,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getExpenseByID = `-- name: GetExpenseByID :one

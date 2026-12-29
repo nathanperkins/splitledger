@@ -137,6 +137,27 @@ func (q *Queries) GetGroupMemberRole(ctx context.Context, arg GetGroupMemberRole
 	return role, err
 }
 
+const groupHasFinancialHistory = `-- name: GroupHasFinancialHistory :one
+SELECT EXISTS(
+    SELECT 1 FROM expenses e WHERE e.group_id = ?1
+    UNION ALL
+    SELECT 1 FROM settlements s WHERE s.group_id = ?1
+    UNION ALL
+    SELECT 1 FROM refunds rf WHERE rf.group_id = ?1
+    UNION ALL
+    SELECT 1 FROM recurring_rules rr WHERE rr.group_id = ?1
+    UNION ALL
+    SELECT 1 FROM import_draft_rows r INNER JOIN import_drafts d ON d.id = r.draft_id WHERE d.target_group_id = ?1
+) AS has_history
+`
+
+func (q *Queries) GroupHasFinancialHistory(ctx context.Context, groupID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, groupHasFinancialHistory, groupID)
+	var has_history bool
+	err := row.Scan(&has_history)
+	return has_history, err
+}
+
 const isGroupMember = `-- name: IsGroupMember :one
 SELECT EXISTS(
     SELECT 1 FROM group_members

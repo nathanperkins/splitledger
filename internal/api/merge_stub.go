@@ -112,44 +112,37 @@ func (s *server) handlePreviewMergeStubMember(ctx context.Context, in *mergeStub
 		}
 
 		summary.StubUserID = stubID
-		count := func(query string, args ...any) (int64, error) {
-			var n int64
-			if err := conn.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
-				return 0, err
-			}
-			return n, nil
-		}
-		if summary.ExpensesUpdated, err = count(`SELECT COUNT(*) FROM expenses WHERE group_id = ? AND (paid_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.ExpensesUpdated, err = q.CountStubExpensesInGroup(ctx, sqlc.CountStubExpensesInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.SplitsUpdated, err = count(`SELECT COUNT(*) FROM expense_splits es JOIN expenses e ON e.id = es.expense_id WHERE e.group_id = ? AND es.user_id = ?`, group.ID, stubID); err != nil {
+		if summary.SplitsUpdated, err = q.CountStubExpenseSplitsInGroup(ctx, sqlc.CountStubExpenseSplitsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.CommentsUpdated, err = count(`SELECT COUNT(*) FROM expense_comments ec JOIN expenses e ON e.id = ec.expense_id WHERE e.group_id = ? AND ec.user_id = ?`, group.ID, stubID); err != nil {
+		if summary.CommentsUpdated, err = q.CountStubExpenseCommentsInGroup(ctx, sqlc.CountStubExpenseCommentsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.ReactionsUpdated, err = count(`SELECT COUNT(*) FROM reactions WHERE group_id = ? AND user_id = ?`, group.ID, stubID); err != nil {
+		if summary.ReactionsUpdated, err = q.CountStubReactionsInGroup(ctx, sqlc.CountStubReactionsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.SettlementsUpdated, err = count(`SELECT COUNT(*) FROM settlements WHERE group_id = ? AND (from_user_id = ? OR to_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID, stubID); err != nil {
+		if summary.SettlementsUpdated, err = q.CountStubSettlementsInGroup(ctx, sqlc.CountStubSettlementsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.RefundsUpdated, err = count(`SELECT COUNT(*) FROM refunds WHERE group_id = ? AND (received_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.RefundsUpdated, err = q.CountStubRefundsInGroup(ctx, sqlc.CountStubRefundsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.RecurringUpdated, err = count(`SELECT COUNT(*) FROM recurring_rules WHERE group_id = ? AND (paid_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.RecurringUpdated, err = q.CountStubRecurringRulesInGroup(ctx, sqlc.CountStubRecurringRulesInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.DraftRowsUpdated, err = count(`SELECT COUNT(*) FROM import_draft_rows r JOIN import_drafts d ON d.id = r.draft_id WHERE d.target_group_id = ? AND (r.paid_by_user_id = ? OR r.settlement_to_user_id = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.DraftRowsUpdated, err = q.CountStubImportDraftRowsInGroup(ctx, sqlc.CountStubImportDraftRowsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.AttachmentsUpdated, err = count(`SELECT COUNT(*) FROM attachments WHERE group_id = ? AND uploaded_by = ?`, group.ID, stubID); err != nil {
+		if summary.AttachmentsUpdated, err = q.CountStubAttachmentsInGroup(ctx, sqlc.CountStubAttachmentsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.CheckpointsUpdated, err = count(`SELECT COUNT(*) FROM user_checkpoints WHERE group_id = ? AND user_id = ?`, group.ID, stubID); err != nil {
+		if summary.CheckpointsUpdated, err = q.CountStubUserCheckpointsInGroup(ctx, sqlc.CountStubUserCheckpointsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.AdjustmentsUpdated, err = count(`SELECT COUNT(*) FROM adjustments WHERE group_id = ? AND (affected_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.AdjustmentsUpdated, err = q.CountStubAdjustmentsInGroup(ctx, sqlc.CountStubAdjustmentsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
 		return nil
@@ -225,160 +218,142 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 			TargetUserID: targetID,
 		}
 
-		count := func(query string, args ...any) (int64, error) {
-			var n int64
-			if err := conn.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
-				return 0, err
-			}
-			return n, nil
-		}
 		// Count distinct rows matching preview before rewriting multiple columns.
-		if summary.ExpensesUpdated, err = count(`SELECT COUNT(*) FROM expenses WHERE group_id = ? AND (paid_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.ExpensesUpdated, err = q.CountStubExpensesInGroup(ctx, sqlc.CountStubExpensesInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.SettlementsUpdated, err = count(`SELECT COUNT(*) FROM settlements WHERE group_id = ? AND (from_user_id = ? OR to_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID, stubID); err != nil {
+		if summary.SettlementsUpdated, err = q.CountStubSettlementsInGroup(ctx, sqlc.CountStubSettlementsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.RefundsUpdated, err = count(`SELECT COUNT(*) FROM refunds WHERE group_id = ? AND (received_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.RefundsUpdated, err = q.CountStubRefundsInGroup(ctx, sqlc.CountStubRefundsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.RecurringUpdated, err = count(`SELECT COUNT(*) FROM recurring_rules WHERE group_id = ? AND (paid_by_user_id = ? OR created_by = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.RecurringUpdated, err = q.CountStubRecurringRulesInGroup(ctx, sqlc.CountStubRecurringRulesInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
-		if summary.DraftRowsUpdated, err = count(`SELECT COUNT(*) FROM import_draft_rows r JOIN import_drafts d ON d.id = r.draft_id WHERE d.target_group_id = ? AND (r.paid_by_user_id = ? OR r.settlement_to_user_id = ?)`, group.ID, stubID, stubID); err != nil {
+		if summary.DraftRowsUpdated, err = q.CountStubImportDraftRowsInGroup(ctx, sqlc.CountStubImportDraftRowsInGroupParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return err
 		}
 
 		// Snapshot pre-merge participation and latest checkpoint snapshots BEFORE mutating any table.
-		preMerge, err := capturePreMergeSnapshotStateTx(ctx, conn, group.ID, stubID, targetID)
+		preMerge, err := capturePreMergeSnapshotStateTx(ctx, q, group.ID, stubID, targetID)
 		if err != nil {
 			return err
 		}
 
 		// 1. group_members: preserve target's role/joined_at; remove stub membership.
-		if _, err := conn.ExecContext(ctx, `DELETE FROM group_members WHERE group_id = ? AND user_id = ?`, group.ID, stubID); err != nil {
+		if err := q.DeleteGroupMember(ctx, sqlc.DeleteGroupMemberParams{GroupID: group.ID, UserID: stubID}); err != nil {
 			return fmt.Errorf("delete stub group_members: %w", err)
 		}
 
 		// 2. groups.default_split_config_json
 		if updatedJSON, changed := rewriteSplitConfigJSON(group.DefaultSplitConfigJson, stubID, targetID); changed {
-			if _, err := conn.ExecContext(ctx, `UPDATE groups SET default_split_config_json = ? WHERE id = ?`, updatedJSON, group.ID); err != nil {
+			group, err = q.UpdateGroupDefaultSplit(ctx, sqlc.UpdateGroupDefaultSplitParams{
+				DefaultSplitMode:       group.DefaultSplitMode,
+				DefaultSplitConfigJson: updatedJSON,
+				ID:                     group.ID,
+			})
+			if err != nil {
 				return fmt.Errorf("update group default_split_config_json: %w", err)
 			}
-			group.DefaultSplitConfigJson = updatedJSON
 		}
 
 		// 3. expenses (paid_by_user_id, created_by)
-		if _, err := conn.ExecContext(ctx, `UPDATE expenses SET paid_by_user_id = ? WHERE group_id = ? AND paid_by_user_id = ?`, targetID, group.ID, stubID); err != nil {
+		if err := q.ReassignExpensesPaidByInGroup(ctx, sqlc.ReassignExpensesPaidByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
 			return fmt.Errorf("update expenses paid_by_user_id: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE expenses SET created_by = ? WHERE group_id = ? AND created_by = ?`, targetID, group.ID, stubID); err != nil {
+		if err := q.ReassignExpensesCreatedByInGroup(ctx, sqlc.ReassignExpensesCreatedByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
 			return fmt.Errorf("update expenses created_by: %w", err)
 		}
 
 		// 4. expense_splits (handle UNIQUE(expense_id, user_id) collisions by summing owed_minor and share_value).
-		if err := mergeExpenseSplitsTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeExpenseSplitsTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 
 		// 5. expense_items.assigned_user_ids_json
-		if err := mergeExpenseItemsTx(ctx, conn, group.ID, stubID, targetID); err != nil {
+		if err := mergeExpenseItemsTx(ctx, q, group.ID, stubID, targetID); err != nil {
 			return err
 		}
 
 		// 6. expense_comments
-		res, err := conn.ExecContext(ctx, `
-			UPDATE expense_comments SET user_id = ?
-			WHERE user_id = ? AND expense_id IN (SELECT id FROM expenses WHERE group_id = ?)`,
-			targetID, stubID, group.ID,
-		)
+		summary.CommentsUpdated, err = q.ReassignExpenseCommentsInGroup(ctx, sqlc.ReassignExpenseCommentsInGroupParams{TargetID: targetID, StubID: stubID, GroupID: group.ID})
 		if err != nil {
 			return fmt.Errorf("update expense_comments: %w", err)
 		}
-		summary.CommentsUpdated, _ = res.RowsAffected()
 
 		// 7. reactions (deduplicate UNIQUE(entity_type, entity_id, user_id, emoji)).
-		if _, err := conn.ExecContext(ctx, `
-			DELETE FROM reactions
-			WHERE group_id = ? AND user_id = ?
-			  AND EXISTS (
-				SELECT 1 FROM reactions r2
-				WHERE r2.group_id = reactions.group_id
-				  AND r2.entity_type = reactions.entity_type
-				  AND r2.entity_id = reactions.entity_id
-				  AND r2.emoji = reactions.emoji
-				  AND r2.user_id = ?
-			  )`, group.ID, stubID, targetID); err != nil {
+		if err := q.DeduplicateReactionsInGroup(ctx, sqlc.DeduplicateReactionsInGroupParams{GroupID: group.ID, StubID: stubID, TargetID: targetID}); err != nil {
 			return fmt.Errorf("deduplicate reactions: %w", err)
 		}
-		res, err = conn.ExecContext(ctx, `UPDATE reactions SET user_id = ? WHERE group_id = ? AND user_id = ?`, targetID, group.ID, stubID)
+		summary.ReactionsUpdated, err = q.ReassignReactionsInGroup(ctx, sqlc.ReassignReactionsInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID})
 		if err != nil {
 			return fmt.Errorf("update reactions: %w", err)
 		}
-		summary.ReactionsUpdated, _ = res.RowsAffected()
 
 		// 8. Checkpoints, snapshots, and adjustments JSON/payer rewrites BEFORE deleting self-settlements.
-		if err := rewriteSnapshotAndAdjustmentRefsTx(ctx, conn, group.ID, stubID, targetID); err != nil {
+		if err := rewriteSnapshotAndAdjustmentRefsTx(ctx, q, group.ID, stubID, targetID); err != nil {
 			return err
 		}
 
 		// 9. Collapse self-settlements (stub <-> target), since CHECK (from_user_id <> to_user_id) forbids rewriting them.
-		touchedExpenses, err := removeSelfSettlementsTx(ctx, conn, group.ID, stubID, targetID, &summary)
+		touchedExpenses, err := removeSelfSettlementsTx(ctx, q, group.ID, stubID, targetID, &summary)
 		if err != nil {
 			return err
 		}
 
 		// 10. Rewrite remaining third-party settlements.
-		for _, col := range []string{"from_user_id", "to_user_id", "created_by"} {
-			if _, err := conn.ExecContext(ctx,
-				fmt.Sprintf(`UPDATE settlements SET %s = ? WHERE group_id = ? AND %s = ?`, col, col),
-				targetID, group.ID, stubID,
-			); err != nil {
-				return fmt.Errorf("update settlements.%s: %w", col, err)
-			}
+		if err := q.ReassignSettlementsFromUserInGroup(ctx, sqlc.ReassignSettlementsFromUserInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
+			return fmt.Errorf("update settlements.from_user_id: %w", err)
+		}
+		if err := q.ReassignSettlementsToUserInGroup(ctx, sqlc.ReassignSettlementsToUserInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
+			return fmt.Errorf("update settlements.to_user_id: %w", err)
+		}
+		if err := q.ReassignSettlementsCreatedByInGroup(ctx, sqlc.ReassignSettlementsCreatedByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
+			return fmt.Errorf("update settlements.created_by: %w", err)
 		}
 
 		// 11. Merge user_checkpoints, settlement_user_checkpoints, snapshots, and adjustments owned by stub -> target.
-		if err := mergeUserCheckpointsAndAdjustmentsTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeUserCheckpointsAndAdjustmentsTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 
 		// 11b. Reconcile merged snapshots so partially settled expenses stay open and jointly settled snapshots sum cleanly.
-		if err := reconcileMergedTargetSnapshotsTx(ctx, conn, group.ID, targetID, caller.ID, preMerge, touchedExpenses); err != nil {
+		if err := reconcileMergedTargetSnapshotsTx(ctx, q, group.ID, targetID, caller.ID, preMerge, touchedExpenses); err != nil {
 			return err
 		}
 
 		// 12. refunds (received_by_user_id, created_by, splits_json)
-		if err := mergeRefundsTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeRefundsTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 
 		// 13. recurring_rules (paid_by_user_id, created_by, split_config_json)
-		if err := mergeRecurringRulesTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeRecurringRulesTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 
 		// 14. attachments
-		res, err = conn.ExecContext(ctx, `UPDATE attachments SET uploaded_by = ? WHERE group_id = ? AND uploaded_by = ?`, targetID, group.ID, stubID)
+		summary.AttachmentsUpdated, err = q.ReassignAttachmentsUploadedByInGroup(ctx, sqlc.ReassignAttachmentsUploadedByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID})
 		if err != nil {
 			return fmt.Errorf("update attachments: %w", err)
 		}
-		summary.AttachmentsUpdated, _ = res.RowsAffected()
 
 		// 15. group_invites
-		for _, col := range []string{"created_by", "accepted_by"} {
-			if _, err := conn.ExecContext(ctx, fmt.Sprintf(`UPDATE group_invites SET %s = ? WHERE group_id = ? AND %s = ?`, col, col), targetID, group.ID, stubID); err != nil {
-				return fmt.Errorf("update group_invites.%s: %w", col, err)
-			}
+		if err := q.ReassignGroupInvitesCreatedByInGroup(ctx, sqlc.ReassignGroupInvitesCreatedByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
+			return fmt.Errorf("update group_invites.created_by: %w", err)
+		}
+		if err := q.ReassignGroupInvitesAcceptedByInGroup(ctx, sqlc.ReassignGroupInvitesAcceptedByInGroupParams{TargetID: targetID, GroupID: group.ID, StubID: stubID}); err != nil {
+			return fmt.Errorf("update group_invites.accepted_by: %w", err)
 		}
 
 		// 16. import_draft_rows for drafts targeting this group
-		if err := mergeImportDraftRowsTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeImportDraftRowsTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 
 		// 17. activity_logs (actor_user_id + JSON blobs) + audit entry for merge itself.
-		if err := mergeActivityLogsTx(ctx, conn, group.ID, stubID, targetID, &summary); err != nil {
+		if err := mergeActivityLogsTx(ctx, q, group.ID, stubID, targetID, &summary); err != nil {
 			return err
 		}
 		beforeState := map[string]any{
@@ -411,11 +386,12 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 		if err := q.DeleteOrphanStubUsers(ctx, []string{stubID}); err != nil {
 			return fmt.Errorf("delete orphan stub user: %w", err)
 		}
-		var stillExists int64
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id = ?`, stubID).Scan(&stillExists); err != nil {
-			return err
+		if _, err := q.GetUserByID(ctx, stubID); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			summary.StubUserDeleted = true
 		}
-		summary.StubUserDeleted = stillExists == 0
 
 		// Reload group detail inside tx.
 		memberRows, err := q.ListGroupMembers(ctx, group.ID)
@@ -452,44 +428,15 @@ func (s *server) handleMergeStubMember(ctx context.Context, in *mergeStubInput) 
 	return out, nil
 }
 
-func mergeExpenseSplitsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
-	type splitRow struct {
-		id         string
-		expenseID  string
-		owedMinor  int64
-		shareValue float64
-		splitMode  string
-	}
-	rows, err := conn.QueryContext(ctx, `
-		SELECT es.id, es.expense_id, es.owed_minor, es.share_value, e.split_mode
-		FROM expense_splits es
-		JOIN expenses e ON e.id = es.expense_id
-		WHERE e.group_id = ? AND es.user_id = ?`, groupID, stubID)
+func mergeExpenseSplitsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
+	stubSplits, err := q.ListUserExpenseSplitsInGroup(ctx, sqlc.ListUserExpenseSplitsInGroupParams{GroupID: groupID, UserID: stubID})
 	if err != nil {
 		return fmt.Errorf("list stub expense_splits: %w", err)
 	}
-	var stubSplits []splitRow
-	for rows.Next() {
-		var r splitRow
-		if err := rows.Scan(&r.id, &r.expenseID, &r.owedMinor, &r.shareValue, &r.splitMode); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		stubSplits = append(stubSplits, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, sr := range stubSplits {
-		var tID string
-		var tOwed int64
-		var tShare float64
-		err := conn.QueryRowContext(ctx, `SELECT id, owed_minor, share_value FROM expense_splits WHERE expense_id = ? AND user_id = ?`, sr.expenseID, targetID).Scan(&tID, &tOwed, &tShare)
+		tSplit, err := q.GetExpenseSplitForUser(ctx, sqlc.GetExpenseSplitForUserParams{ExpenseID: sr.ExpenseID, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := conn.ExecContext(ctx, `UPDATE expense_splits SET user_id = ? WHERE id = ?`, targetID, sr.id); err != nil {
+			if err := q.ReassignExpenseSplitUser(ctx, sqlc.ReassignExpenseSplitUserParams{UserID: targetID, ID: sr.ID}); err != nil {
 				return fmt.Errorf("reassign expense_split: %w", err)
 			}
 			summary.SplitsUpdated++
@@ -498,22 +445,22 @@ func mergeExpenseSplitsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, 
 		if err != nil {
 			return err
 		}
-		newOwed := tOwed + sr.owedMinor
-		newShare := tShare + sr.shareValue
-		if sr.splitMode == "exact" {
+		newOwed := tSplit.OwedMinor + sr.OwedMinor
+		newShare := tSplit.ShareValue + sr.ShareValue
+		if sr.SplitMode == "exact" {
 			newShare = float64(newOwed)
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE expense_splits SET owed_minor = ?, share_value = ? WHERE id = ?`, newOwed, newShare, tID); err != nil {
+		if err := q.UpdateExpenseSplitAmounts(ctx, sqlc.UpdateExpenseSplitAmountsParams{OwedMinor: newOwed, ShareValue: newShare, ID: tSplit.ID}); err != nil {
 			return fmt.Errorf("combine expense_split: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM expense_splits WHERE id = ?`, sr.id); err != nil {
+		if err := q.DeleteExpenseSplitByID(ctx, sr.ID); err != nil {
 			return fmt.Errorf("delete merged stub expense_split: %w", err)
 		}
-		if sr.splitMode == "equal" {
-			if _, err := conn.ExecContext(ctx, `UPDATE expenses SET split_mode = 'exact' WHERE id = ?`, sr.expenseID); err != nil {
+		if sr.SplitMode == "equal" {
+			if err := q.SetExpenseSplitModeExact(ctx, sr.ExpenseID); err != nil {
 				return fmt.Errorf("convert merged equal expense to exact: %w", err)
 			}
-			if _, err := conn.ExecContext(ctx, `UPDATE expense_splits SET share_value = owed_minor WHERE expense_id = ?`, sr.expenseID); err != nil {
+			if err := q.SyncExpenseSplitShareValuesToOwed(ctx, sr.ExpenseID); err != nil {
 				return fmt.Errorf("sync exact share_value after merge: %w", err)
 			}
 		}
@@ -522,86 +469,77 @@ func mergeExpenseSplitsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, 
 	return nil
 }
 
-func mergeExpenseItemsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string) error {
-	type itemRow struct {
-		id       string
-		assigned string
-	}
-	rows, err := conn.QueryContext(ctx, `
-		SELECT ei.id, ei.assigned_user_ids_json
-		FROM expense_items ei
-		JOIN expenses e ON e.id = ei.expense_id
-		WHERE e.group_id = ?`, groupID)
+func mergeExpenseItemsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string) error {
+	items, err := q.ListGroupExpenseItems(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	var items []itemRow
-	for rows.Next() {
-		var r itemRow
-		if err := rows.Scan(&r.id, &r.assigned); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		items = append(items, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, it := range items {
-		updated, changed := rewriteUserIDArrayJSON(it.assigned, stubID, targetID)
+		updated, changed := rewriteUserIDArrayJSON(it.AssignedUserIdsJson, stubID, targetID)
 		if !changed {
 			continue
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE expense_items SET assigned_user_ids_json = ? WHERE id = ?`, updated, it.id); err != nil {
+		if err := q.UpdateExpenseItemAssignedUserIDs(ctx, sqlc.UpdateExpenseItemAssignedUserIDsParams{AssignedUserIdsJson: updated, ID: it.ID}); err != nil {
 			return fmt.Errorf("update expense_item assigned_user_ids_json: %w", err)
 		}
 	}
 	return nil
 }
 
-func rewriteSnapshotAndAdjustmentRefsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string) error {
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE expense_user_snapshots SET paid_by_user_id = ?
-		WHERE paid_by_user_id = ? AND user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-		targetID, stubID, groupID); err != nil {
+func rewriteSnapshotAndAdjustmentRefsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string) error {
+	if err := q.ReassignExpenseSnapshotPaidByInGroup(ctx, sqlc.ReassignExpenseSnapshotPaidByInGroupParams{TargetID: targetID, StubID: stubID, GroupID: groupID}); err != nil {
 		return fmt.Errorf("update expense_user_snapshots.paid_by_user_id: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE refund_user_snapshots SET received_by_user_id = ?
-		WHERE received_by_user_id = ? AND user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-		targetID, stubID, groupID); err != nil {
+	if err := q.ReassignRefundSnapshotReceivedByInGroup(ctx, sqlc.ReassignRefundSnapshotReceivedByInGroupParams{TargetID: targetID, StubID: stubID, GroupID: groupID}); err != nil {
 		return fmt.Errorf("update refund_user_snapshots.received_by_user_id: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET created_by = ? WHERE group_id = ? AND created_by = ?`, targetID, groupID, stubID); err != nil {
+	if err := q.ReassignAdjustmentsCreatedByInGroup(ctx, sqlc.ReassignAdjustmentsCreatedByInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID}); err != nil {
 		return fmt.Errorf("update adjustments.created_by: %w", err)
 	}
 
-	if err := rewriteTableSplitsMapJSON(ctx, conn,
-		`SELECT id, splits_json FROM expense_user_snapshots WHERE user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-		`UPDATE expense_user_snapshots SET splits_json = ? WHERE id = ?`,
-		groupID, stubID, targetID); err != nil {
+	expSnaps, err := q.ListGroupExpenseSnapshotSplitsJSON(ctx, groupID)
+	if err != nil {
 		return err
 	}
-	if err := rewriteTableSplitsMapJSON(ctx, conn,
-		`SELECT id, splits_json FROM refund_user_snapshots WHERE user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-		`UPDATE refund_user_snapshots SET splits_json = ? WHERE id = ?`,
-		groupID, stubID, targetID); err != nil {
+	for _, r := range expSnaps {
+		if updated, changed := rewriteInt64MapJSON(r.SplitsJson, stubID, targetID); changed {
+			if err := q.UpdateExpenseSnapshotSplitsJSON(ctx, sqlc.UpdateExpenseSnapshotSplitsJSONParams{SplitsJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
+		}
+	}
+	refSnaps, err := q.ListGroupRefundSnapshotSplitsJSON(ctx, groupID)
+	if err != nil {
 		return err
 	}
-	if err := rewriteTableSplitsMapJSON(ctx, conn,
-		`SELECT id, baseline_splits_json FROM adjustments WHERE group_id = ?`,
-		`UPDATE adjustments SET baseline_splits_json = ? WHERE id = ?`,
-		groupID, stubID, targetID); err != nil {
+	for _, r := range refSnaps {
+		if updated, changed := rewriteInt64MapJSON(r.SplitsJson, stubID, targetID); changed {
+			if err := q.UpdateRefundSnapshotSplitsJSON(ctx, sqlc.UpdateRefundSnapshotSplitsJSONParams{SplitsJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
+		}
+	}
+	baseAdjs, err := q.ListGroupAdjustmentBaselineSplitsJSON(ctx, groupID)
+	if err != nil {
 		return err
 	}
-	if err := rewriteTableSplitsMapJSON(ctx, conn,
-		`SELECT id, updated_splits_json FROM adjustments WHERE group_id = ?`,
-		`UPDATE adjustments SET updated_splits_json = ? WHERE id = ?`,
-		groupID, stubID, targetID); err != nil {
+	for _, r := range baseAdjs {
+		if updated, changed := rewriteInt64MapJSON(r.BaselineSplitsJson, stubID, targetID); changed {
+			if err := q.UpdateAdjustmentBaselineSplitsJSON(ctx, sqlc.UpdateAdjustmentBaselineSplitsJSONParams{BaselineSplitsJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
+		}
+	}
+	updAdjs, err := q.ListGroupAdjustmentUpdatedSplitsJSON(ctx, groupID)
+	if err != nil {
 		return err
+	}
+	for _, r := range updAdjs {
+		if updated, changed := rewriteInt64MapJSON(r.UpdatedSplitsJson, stubID, targetID); changed {
+			if err := q.UpdateAdjustmentUpdatedSplitsJSON(ctx, sqlc.UpdateAdjustmentUpdatedSplitsJSONParams{UpdatedSplitsJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -622,7 +560,7 @@ type preMergeSnapshotState struct {
 	targetRefSnap map[string]preMergeSnapValues
 }
 
-func capturePreMergeSnapshotStateTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string) (preMergeSnapshotState, error) {
+func capturePreMergeSnapshotStateTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string) (preMergeSnapshotState, error) {
 	st := preMergeSnapshotState{
 		stubExpPart:   make(map[string]bool),
 		targetExpPart: make(map[string]bool),
@@ -634,102 +572,69 @@ func capturePreMergeSnapshotStateTx(ctx context.Context, conn *sql.Conn, groupID
 		targetRefSnap: make(map[string]preMergeSnapValues),
 	}
 
-	readSet := func(dst map[string]bool, query string, args ...any) error {
-		rows, err := conn.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			dst[id] = true
-		}
-		return rows.Err()
+	stubExpIDs, err := q.ListUserExpenseIDsInGroup(ctx, sqlc.ListUserExpenseIDsInGroupParams{GroupID: groupID, UserID: stubID})
+	if err != nil {
+		return st, err
+	}
+	for _, id := range stubExpIDs {
+		st.stubExpPart[id] = true
+	}
+	targetExpIDs, err := q.ListUserExpenseIDsInGroup(ctx, sqlc.ListUserExpenseIDsInGroupParams{GroupID: groupID, UserID: targetID})
+	if err != nil {
+		return st, err
+	}
+	for _, id := range targetExpIDs {
+		st.targetExpPart[id] = true
+	}
+	stubRefIDs, err := q.ListUserRefundIDsInGroup(ctx, sqlc.ListUserRefundIDsInGroupParams{GroupID: groupID, UserID: stubID, SplitsLike: "%\"" + stubID + "\"%"})
+	if err != nil {
+		return st, err
+	}
+	for _, id := range stubRefIDs {
+		st.stubRefPart[id] = true
+	}
+	targetRefIDs, err := q.ListUserRefundIDsInGroup(ctx, sqlc.ListUserRefundIDsInGroupParams{GroupID: groupID, UserID: targetID, SplitsLike: "%\"" + targetID + "\"%"})
+	if err != nil {
+		return st, err
+	}
+	for _, id := range targetRefIDs {
+		st.targetRefPart[id] = true
 	}
 
-	if err := readSet(st.stubExpPart, `
-		SELECT e.id FROM expenses e
-		WHERE e.group_id = ? AND (e.paid_by_user_id = ? OR EXISTS (SELECT 1 FROM expense_splits es WHERE es.expense_id = e.id AND es.user_id = ?))`,
-		groupID, stubID, stubID); err != nil {
+	// Ordered ASC by seq so the last row written wins (highest seq).
+	stubExpSnaps, err := q.ListExpenseSnapshotsByUserAscSeq(ctx, sqlc.ListExpenseSnapshotsByUserAscSeqParams{GroupID: groupID, UserID: stubID})
+	if err != nil {
 		return st, err
 	}
-	if err := readSet(st.targetExpPart, `
-		SELECT e.id FROM expenses e
-		WHERE e.group_id = ? AND (e.paid_by_user_id = ? OR EXISTS (SELECT 1 FROM expense_splits es WHERE es.expense_id = e.id AND es.user_id = ?))`,
-		groupID, targetID, targetID); err != nil {
+	for _, r := range stubExpSnaps {
+		st.stubExpSnap[r.ExpenseID] = preMergeSnapValues{amountMinor: r.OwedMinor, userNetMinor: r.UserNetMinor}
+	}
+	targetExpSnaps, err := q.ListExpenseSnapshotsByUserAscSeq(ctx, sqlc.ListExpenseSnapshotsByUserAscSeqParams{GroupID: groupID, UserID: targetID})
+	if err != nil {
 		return st, err
 	}
-	if err := readSet(st.stubRefPart, `
-		SELECT r.id FROM refunds r
-		WHERE r.group_id = ? AND (r.received_by_user_id = ? OR r.splits_json LIKE ?)`,
-		groupID, stubID, "%\""+stubID+"\"%"); err != nil {
+	for _, r := range targetExpSnaps {
+		st.targetExpSnap[r.ExpenseID] = preMergeSnapValues{amountMinor: r.OwedMinor, userNetMinor: r.UserNetMinor}
+	}
+	stubRefSnaps, err := q.ListRefundSnapshotsByUserAscSeq(ctx, sqlc.ListRefundSnapshotsByUserAscSeqParams{GroupID: groupID, UserID: stubID})
+	if err != nil {
 		return st, err
 	}
-	if err := readSet(st.targetRefPart, `
-		SELECT r.id FROM refunds r
-		WHERE r.group_id = ? AND (r.received_by_user_id = ? OR r.splits_json LIKE ?)`,
-		groupID, targetID, "%\""+targetID+"\"%"); err != nil {
+	for _, r := range stubRefSnaps {
+		st.stubRefSnap[r.RefundID] = preMergeSnapValues{amountMinor: r.CreditedMinor, userNetMinor: r.UserNetMinor}
+	}
+	targetRefSnaps, err := q.ListRefundSnapshotsByUserAscSeq(ctx, sqlc.ListRefundSnapshotsByUserAscSeqParams{GroupID: groupID, UserID: targetID})
+	if err != nil {
 		return st, err
 	}
-
-	readLatestSnaps := func(dst map[string]preMergeSnapValues, query string, args ...any) error {
-		rows, err := conn.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var id string
-			var v preMergeSnapValues
-			if err := rows.Scan(&id, &v.amountMinor, &v.userNetMinor); err != nil {
-				return err
-			}
-			// Ordered ASC by seq so the last row written wins (highest seq).
-			dst[id] = v
-		}
-		return rows.Err()
-	}
-
-	if err := readLatestSnaps(st.stubExpSnap, `
-		SELECT s.expense_id, s.owed_minor, s.user_net_minor
-		FROM expense_user_snapshots s
-		JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-		WHERE uc.group_id = ? AND s.user_id = ?
-		ORDER BY uc.seq ASC`, groupID, stubID); err != nil {
-		return st, err
-	}
-	if err := readLatestSnaps(st.targetExpSnap, `
-		SELECT s.expense_id, s.owed_minor, s.user_net_minor
-		FROM expense_user_snapshots s
-		JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-		WHERE uc.group_id = ? AND s.user_id = ?
-		ORDER BY uc.seq ASC`, groupID, targetID); err != nil {
-		return st, err
-	}
-	if err := readLatestSnaps(st.stubRefSnap, `
-		SELECT s.refund_id, s.credited_minor, s.user_net_minor
-		FROM refund_user_snapshots s
-		JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-		WHERE uc.group_id = ? AND s.user_id = ?
-		ORDER BY uc.seq ASC`, groupID, stubID); err != nil {
-		return st, err
-	}
-	if err := readLatestSnaps(st.targetRefSnap, `
-		SELECT s.refund_id, s.credited_minor, s.user_net_minor
-		FROM refund_user_snapshots s
-		JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-		WHERE uc.group_id = ? AND s.user_id = ?
-		ORDER BY uc.seq ASC`, groupID, targetID); err != nil {
-		return st, err
+	for _, r := range targetRefSnaps {
+		st.targetRefSnap[r.RefundID] = preMergeSnapValues{amountMinor: r.CreditedMinor, userNetMinor: r.UserNetMinor}
 	}
 
 	return st, nil
 }
 
-func reconcileMergedTargetSnapshotsTx(ctx context.Context, conn *sql.Conn, groupID, targetID, actorID string, pre preMergeSnapshotState, touchedExpenses map[string]bool) error {
+func reconcileMergedTargetSnapshotsTx(ctx context.Context, q *sqlc.Queries, groupID, targetID, actorID string, pre preMergeSnapshotState, touchedExpenses map[string]bool) error {
 	// 1. Reconcile expense_user_snapshots for every expense where stub or target had a snapshot.
 	expIDs := make(map[string]bool, len(pre.stubExpSnap)+len(pre.targetExpSnap))
 	for eid := range pre.stubExpSnap {
@@ -744,32 +649,26 @@ func reconcileMergedTargetSnapshotsTx(ctx context.Context, conn *sql.Conn, group
 		partial := (pre.stubExpPart[eid] && !hasSS) || (pre.targetExpPart[eid] && !hasTS)
 		if partial {
 			// One side was settled and the other was still open -> reopen for merged target.
-			if _, err := conn.ExecContext(ctx, `
-				DELETE FROM expense_user_snapshots
-				WHERE expense_id = ? AND user_id = ? AND user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-				eid, targetID, groupID); err != nil {
+			if err := q.DeleteExpenseSnapshotsForUserInGroup(ctx, sqlc.DeleteExpenseSnapshotsForUserInGroupParams{ExpenseID: eid, UserID: targetID, GroupID: groupID}); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM adjustments WHERE group_id = ? AND expense_id = ? AND affected_user_id = ?`, groupID, eid, targetID); err != nil {
+			if err := q.DeleteAdjustmentsForExpenseUserInGroup(ctx, sqlc.DeleteAdjustmentsForExpenseUserInGroupParams{GroupID: groupID, ExpenseID: eid, AffectedUserID: targetID}); err != nil {
 				return err
 			}
 			continue
 		}
-		var latestSnapID string
-		err := conn.QueryRowContext(ctx, `
-			SELECT s.id FROM expense_user_snapshots s
-			JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-			WHERE uc.group_id = ? AND s.expense_id = ? AND s.user_id = ?
-			ORDER BY uc.seq DESC LIMIT 1`, groupID, eid, targetID).Scan(&latestSnapID)
+		latestSnapID, err := q.GetLatestExpenseSnapshotIDForUser(ctx, sqlc.GetLatestExpenseSnapshotIDForUserParams{GroupID: groupID, ExpenseID: eid, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		combinedOwed := sSnap.amountMinor + tSnap.amountMinor
-		combinedNet := sSnap.userNetMinor + tSnap.userNetMinor
-		if _, err := conn.ExecContext(ctx, `UPDATE expense_user_snapshots SET owed_minor = ?, user_net_minor = ? WHERE id = ?`, combinedOwed, combinedNet, latestSnapID); err != nil {
+		if err := q.UpdateExpenseSnapshotAmounts(ctx, sqlc.UpdateExpenseSnapshotAmountsParams{
+			OwedMinor:    sSnap.amountMinor + tSnap.amountMinor,
+			UserNetMinor: sSnap.userNetMinor + tSnap.userNetMinor,
+			ID:           latestSnapID,
+		}); err != nil {
 			return err
 		}
 	}
@@ -787,29 +686,23 @@ func reconcileMergedTargetSnapshotsTx(ctx context.Context, conn *sql.Conn, group
 		tSnap, hasTS := pre.targetRefSnap[rid]
 		partial := (pre.stubRefPart[rid] && !hasSS) || (pre.targetRefPart[rid] && !hasTS)
 		if partial {
-			if _, err := conn.ExecContext(ctx, `
-				DELETE FROM refund_user_snapshots
-				WHERE refund_id = ? AND user_id = ? AND user_checkpoint_id IN (SELECT id FROM user_checkpoints WHERE group_id = ?)`,
-				rid, targetID, groupID); err != nil {
+			if err := q.DeleteRefundSnapshotsForUserInGroup(ctx, sqlc.DeleteRefundSnapshotsForUserInGroupParams{RefundID: rid, UserID: targetID, GroupID: groupID}); err != nil {
 				return err
 			}
 			continue
 		}
-		var latestSnapID string
-		err := conn.QueryRowContext(ctx, `
-			SELECT s.id FROM refund_user_snapshots s
-			JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-			WHERE uc.group_id = ? AND s.refund_id = ? AND s.user_id = ?
-			ORDER BY uc.seq DESC LIMIT 1`, groupID, rid, targetID).Scan(&latestSnapID)
+		latestSnapID, err := q.GetLatestRefundSnapshotIDForUser(ctx, sqlc.GetLatestRefundSnapshotIDForUserParams{GroupID: groupID, RefundID: rid, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		combinedCred := sSnap.amountMinor + tSnap.amountMinor
-		combinedNet := sSnap.userNetMinor + tSnap.userNetMinor
-		if _, err := conn.ExecContext(ctx, `UPDATE refund_user_snapshots SET credited_minor = ?, user_net_minor = ? WHERE id = ?`, combinedCred, combinedNet, latestSnapID); err != nil {
+		if err := q.UpdateRefundSnapshotAmounts(ctx, sqlc.UpdateRefundSnapshotAmountsParams{
+			CreditedMinor: sSnap.amountMinor + tSnap.amountMinor,
+			UserNetMinor:  sSnap.userNetMinor + tSnap.userNetMinor,
+			ID:            latestSnapID,
+		}); err != nil {
 			return err
 		}
 	}
@@ -818,47 +711,43 @@ func reconcileMergedTargetSnapshotsTx(ctx context.Context, conn *sql.Conn, group
 	// if an earlier baseline snapshot still exists for targetID.
 	now := db.NowRFC3339()
 	for eid := range touchedExpenses {
-		var (
-			baseCPID   string
-			baseTotal  int64
-			baseNet    int64
-			baseSplits string
-			curTotal   int64
-			paidBy     string
-			targetOwed int64
-		)
-		err := conn.QueryRowContext(ctx, `
-			SELECT s.user_checkpoint_id, s.total_minor, s.user_net_minor, s.splits_json
-			FROM expense_user_snapshots s
-			JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-			WHERE uc.group_id = ? AND s.expense_id = ? AND s.user_id = ?
-			ORDER BY uc.seq DESC LIMIT 1`, groupID, eid, targetID).Scan(&baseCPID, &baseTotal, &baseNet, &baseSplits)
+		base, err := q.GetLatestExpenseSnapshotBaselineForUser(ctx, sqlc.GetLatestExpenseSnapshotBaselineForUserParams{GroupID: groupID, ExpenseID: eid, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err := conn.QueryRowContext(ctx, `SELECT amount_minor, paid_by_user_id FROM expenses WHERE id = ?`, eid).Scan(&curTotal, &paidBy); err != nil {
+		exp, err := q.GetExpenseByID(ctx, eid)
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			return err
 		}
-		_ = conn.QueryRowContext(ctx, `SELECT owed_minor FROM expense_splits WHERE expense_id = ? AND user_id = ?`, eid, targetID).Scan(&targetOwed)
-		curNet := -targetOwed
-		if paidBy == targetID {
-			curNet += curTotal
+		var targetOwed int64
+		if sp, err := q.GetExpenseSplitForUser(ctx, sqlc.GetExpenseSplitForUserParams{ExpenseID: eid, UserID: targetID}); err == nil {
+			targetOwed = sp.OwedMinor
 		}
-		delta := curNet - baseNet
+		curNet := -targetOwed
+		if exp.PaidByUserID == targetID {
+			curNet += exp.AmountMinor
+		}
+		delta := curNet - base.UserNetMinor
 		if delta == 0 {
 			continue
 		}
-		var existingOpenID string
-		err = conn.QueryRowContext(ctx, `SELECT id FROM adjustments WHERE expense_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL`, eid, targetID).Scan(&existingOpenID)
+		existingOpen, err := q.GetOpenAdjustmentForExpenseUser(ctx, sqlc.GetOpenAdjustmentForExpenseUserParams{ExpenseID: eid, AffectedUserID: targetID})
 		if err == nil {
-			if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET baseline_checkpoint_id = ?, baseline_user_net_minor = ?, updated_total_minor = ?, updated_user_net_minor = ?, delta_minor = ?, updated_at = ? WHERE id = ?`,
-				baseCPID, baseNet, curTotal, curNet, delta, now, existingOpenID); err != nil {
+			if err := q.UpdateMergedOpenAdjustment(ctx, sqlc.UpdateMergedOpenAdjustmentParams{
+				BaselineCheckpointID: base.UserCheckpointID,
+				BaselineUserNetMinor: base.UserNetMinor,
+				UpdatedTotalMinor:    exp.AmountMinor,
+				UpdatedUserNetMinor:  curNet,
+				DeltaMinor:           delta,
+				UpdatedAt:            now,
+				ID:                   existingOpen.ID,
+			}); err != nil {
 				return err
 			}
 			continue
@@ -866,110 +755,73 @@ func reconcileMergedTargetSnapshotsTx(ctx context.Context, conn *sql.Conn, group
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `
-			INSERT INTO adjustments (
-				id, group_id, expense_id, affected_user_id, kind,
-				baseline_checkpoint_id, baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
-				updated_total_minor, updated_user_net_minor, updated_splits_json,
-				delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
-			) VALUES (?, ?, ?, ?, 'edit', ?, ?, ?, ?, ?, ?, ?, ?, 'Recomputed after placeholder member merge', NULL, ?, ?, ?)`,
-			db.NewID(), groupID, eid, targetID,
-			baseCPID, baseTotal, baseNet, baseSplits,
-			curTotal, curNet, baseSplits,
-			delta, actorID, now, now); err != nil {
+		if _, err := q.CreateAdjustment(ctx, sqlc.CreateAdjustmentParams{
+			ID:                   db.NewID(),
+			GroupID:              groupID,
+			ExpenseID:            eid,
+			AffectedUserID:       targetID,
+			Kind:                 "edit",
+			BaselineCheckpointID: base.UserCheckpointID,
+			BaselineTotalMinor:   base.TotalMinor,
+			BaselineUserNetMinor: base.UserNetMinor,
+			BaselineSplitsJson:   base.SplitsJson,
+			UpdatedTotalMinor:    exp.AmountMinor,
+			UpdatedUserNetMinor:  curNet,
+			UpdatedSplitsJson:    base.SplitsJson,
+			DeltaMinor:           delta,
+			Summary:              "Recomputed after placeholder member merge",
+			CreatedBy:            actorID,
+			CreatedAt:            now,
+			UpdatedAt:            now,
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func removeSelfSettlementsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) (map[string]bool, error) {
+func removeSelfSettlementsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) (map[string]bool, error) {
 	touchedExpenses := make(map[string]bool)
-	rows, err := conn.QueryContext(ctx, `
-		SELECT id FROM settlements
-		WHERE group_id = ?
-		  AND ((from_user_id = ? AND to_user_id = ?) OR (from_user_id = ? AND to_user_id = ?))`,
-		groupID, stubID, targetID, targetID, stubID)
+	stIDs, err := q.ListSettlementIDsBetweenUsers(ctx, sqlc.ListSettlementIDsBetweenUsersParams{GroupID: groupID, UserA: stubID, UserB: targetID})
 	if err != nil {
 		return nil, err
 	}
-	var stIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		stIDs = append(stIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	_ = rows.Close()
-
 	for _, stID := range stIDs {
-		if _, err := conn.ExecContext(ctx, `UPDATE import_draft_rows SET committed_settlement_id = NULL WHERE committed_settlement_id = ?`, stID); err != nil {
+		if err := q.ClearDraftRowCommittedSettlementID(ctx, sql.NullString{String: stID, Valid: true}); err != nil {
 			return nil, fmt.Errorf("clear draft committed_settlement_id: %w", err)
 		}
-		cpRows, err := conn.QueryContext(ctx, `SELECT id FROM user_checkpoints WHERE settlement_id = ?`, stID)
+		cpIDs, err := q.ListUserCheckpointIDsBySettlement(ctx, stID)
 		if err != nil {
 			return nil, err
 		}
-		var cpIDs []string
-		for cpRows.Next() {
-			var cid string
-			if err := cpRows.Scan(&cid); err != nil {
-				_ = cpRows.Close()
-				return nil, err
-			}
-			cpIDs = append(cpIDs, cid)
-		}
-		if err := cpRows.Err(); err != nil {
-			_ = cpRows.Close()
-			return nil, err
-		}
-		_ = cpRows.Close()
-
 		for _, cid := range cpIDs {
-			adjExpRows, err := conn.QueryContext(ctx, `SELECT DISTINCT expense_id FROM adjustments WHERE baseline_checkpoint_id = ? OR settled_checkpoint_id = ?`, cid, cid)
+			adjExpIDs, err := q.ListAdjustmentExpenseIDsByCheckpoint(ctx, cid)
 			if err != nil {
 				return nil, err
 			}
-			for adjExpRows.Next() {
-				var eid string
-				if err := adjExpRows.Scan(&eid); err != nil {
-					_ = adjExpRows.Close()
-					return nil, err
-				}
+			for _, eid := range adjExpIDs {
 				touchedExpenses[eid] = true
 			}
-			if err := adjExpRows.Err(); err != nil {
-				_ = adjExpRows.Close()
+			if err := q.DeleteExpenseSnapshotsByCheckpoint(ctx, cid); err != nil {
 				return nil, err
 			}
-			_ = adjExpRows.Close()
-
-			if _, err := conn.ExecContext(ctx, `DELETE FROM expense_user_snapshots WHERE user_checkpoint_id = ?`, cid); err != nil {
+			if err := q.DeleteRefundSnapshotsByCheckpoint(ctx, cid); err != nil {
 				return nil, err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM refund_user_snapshots WHERE user_checkpoint_id = ?`, cid); err != nil {
+			if err := q.DeleteAdjustmentsByCheckpoint(ctx, cid); err != nil {
 				return nil, err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM adjustments WHERE baseline_checkpoint_id = ? OR settled_checkpoint_id = ?`, cid, cid); err != nil {
+			if err := q.DeleteSettlementUserCheckpointsByCheckpoint(ctx, cid); err != nil {
 				return nil, err
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM settlement_user_checkpoints WHERE user_checkpoint_id = ?`, cid); err != nil {
-				return nil, err
-			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM user_checkpoints WHERE id = ?`, cid); err != nil {
+			if err := q.DeleteUserCheckpoint(ctx, cid); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM settlement_user_checkpoints WHERE settlement_id = ?`, stID); err != nil {
+		if err := q.DeleteSettlementUserCheckpointsBySettlement(ctx, stID); err != nil {
 			return nil, err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM settlements WHERE id = ?`, stID); err != nil {
+		if err := q.DeleteSettlementInGroup(ctx, sqlc.DeleteSettlementInGroupParams{ID: stID, GroupID: groupID}); err != nil {
 			return nil, fmt.Errorf("delete self-settlement %s: %w", stID, err)
 		}
 		summary.SettlementsRemoved++
@@ -977,51 +829,32 @@ func removeSelfSettlementsTx(ctx context.Context, conn *sql.Conn, groupID, stubI
 	return touchedExpenses, nil
 }
 
-func mergeUserCheckpointsAndAdjustmentsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
-	type cpRow struct {
-		id           string
-		settlementID string
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, settlement_id FROM user_checkpoints WHERE group_id = ? AND user_id = ?`, groupID, stubID)
+func mergeUserCheckpointsAndAdjustmentsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
+	stubCPs, err := q.ListUserCheckpoints(ctx, sqlc.ListUserCheckpointsParams{GroupID: groupID, UserID: stubID})
 	if err != nil {
 		return err
 	}
-	var stubCPs []cpRow
-	for rows.Next() {
-		var r cpRow
-		if err := rows.Scan(&r.id, &r.settlementID); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		stubCPs = append(stubCPs, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
 
-	// Pre-shift stub checkpoint seqs negative so moving them to targetID won't collide with UNIQUE(group_id, user_id, seq).
+	// Pre-shift stub checkpoint seqs so moving them to targetID won't collide with UNIQUE(group_id, user_id, seq).
 	if len(stubCPs) > 0 {
-		if _, err := conn.ExecContext(ctx, `UPDATE user_checkpoints SET seq = seq + 1000000 WHERE group_id = ? AND user_id = ?`, groupID, stubID); err != nil {
+		if err := q.OffsetUserCheckpointSeqs(ctx, sqlc.OffsetUserCheckpointSeqsParams{GroupID: groupID, UserID: stubID}); err != nil {
 			return err
 		}
 	}
 
 	for _, scp := range stubCPs {
-		var targetCPID string
-		err := conn.QueryRowContext(ctx, `SELECT id FROM user_checkpoints WHERE settlement_id = ? AND user_id = ?`, scp.settlementID, targetID).Scan(&targetCPID)
+		targetCPID, err := q.GetUserCheckpointIDBySettlementUser(ctx, sqlc.GetUserCheckpointIDBySettlementUserParams{SettlementID: scp.SettlementID, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := conn.ExecContext(ctx, `UPDATE user_checkpoints SET user_id = ? WHERE id = ?`, targetID, scp.id); err != nil {
+			if err := q.ReassignUserCheckpointUser(ctx, sqlc.ReassignUserCheckpointUserParams{UserID: targetID, ID: scp.ID}); err != nil {
 				return fmt.Errorf("reassign user_checkpoint: %w", err)
 			}
-			if _, err := conn.ExecContext(ctx, `UPDATE settlement_user_checkpoints SET user_id = ? WHERE user_checkpoint_id = ?`, targetID, scp.id); err != nil {
+			if err := q.ReassignSettlementUserCheckpointUser(ctx, sqlc.ReassignSettlementUserCheckpointUserParams{UserID: targetID, UserCheckpointID: scp.ID}); err != nil {
 				return fmt.Errorf("reassign settlement_user_checkpoint: %w", err)
 			}
-			if _, err := conn.ExecContext(ctx, `UPDATE expense_user_snapshots SET user_id = ? WHERE user_checkpoint_id = ? AND user_id = ?`, targetID, scp.id, stubID); err != nil {
+			if err := q.ReassignExpenseSnapshotsUserForCheckpoint(ctx, sqlc.ReassignExpenseSnapshotsUserForCheckpointParams{TargetID: targetID, CheckpointID: scp.ID, StubID: stubID}); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(ctx, `UPDATE refund_user_snapshots SET user_id = ? WHERE user_checkpoint_id = ? AND user_id = ?`, targetID, scp.id, stubID); err != nil {
+			if err := q.ReassignRefundSnapshotsUserForCheckpoint(ctx, sqlc.ReassignRefundSnapshotsUserForCheckpointParams{TargetID: targetID, CheckpointID: scp.ID, StubID: stubID}); err != nil {
 				return err
 			}
 			summary.CheckpointsUpdated++
@@ -1032,96 +865,58 @@ func mergeUserCheckpointsAndAdjustmentsTx(ctx context.Context, conn *sql.Conn, g
 		}
 
 		// Both stub and target have a checkpoint on the same settlement: fold stub's snapshots into targetCPID.
-		if err := foldExpenseSnapshotsIntoCheckpointTx(ctx, conn, scp.id, targetCPID, stubID, targetID); err != nil {
+		if err := foldExpenseSnapshotsIntoCheckpointTx(ctx, q, scp.ID, targetCPID, targetID); err != nil {
 			return err
 		}
-		if err := foldRefundSnapshotsIntoCheckpointTx(ctx, conn, scp.id, targetCPID, stubID, targetID); err != nil {
+		if err := foldRefundSnapshotsIntoCheckpointTx(ctx, q, scp.ID, targetCPID, targetID); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET baseline_checkpoint_id = ? WHERE baseline_checkpoint_id = ?`, targetCPID, scp.id); err != nil {
+		if err := q.ReassignAdjustmentBaselineCheckpoint(ctx, sqlc.ReassignAdjustmentBaselineCheckpointParams{TargetCheckpointID: targetCPID, SrcCheckpointID: scp.ID}); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET settled_checkpoint_id = ? WHERE settled_checkpoint_id = ?`, targetCPID, scp.id); err != nil {
+		if err := q.ReassignAdjustmentSettledCheckpoint(ctx, sqlc.ReassignAdjustmentSettledCheckpointParams{TargetCheckpointID: targetCPID, SrcCheckpointID: scp.ID}); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM settlement_user_checkpoints WHERE user_checkpoint_id = ?`, scp.id); err != nil {
+		if err := q.DeleteSettlementUserCheckpointsByCheckpoint(ctx, scp.ID); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM user_checkpoints WHERE id = ?`, scp.id); err != nil {
+		if err := q.DeleteUserCheckpoint(ctx, scp.ID); err != nil {
 			return err
 		}
 		summary.CheckpointsUpdated++
 	}
 
 	// Renumber all target checkpoints in this group chronologically so seq is contiguous 1..N.
-	seqRows, err := conn.QueryContext(ctx, `SELECT id FROM user_checkpoints WHERE group_id = ? AND user_id = ? ORDER BY settled_date ASC, created_at ASC, id ASC`, groupID, targetID)
+	allTargetCPIDs, err := q.ListUserCheckpointIDsChronological(ctx, sqlc.ListUserCheckpointIDsChronologicalParams{GroupID: groupID, UserID: targetID})
 	if err != nil {
 		return err
 	}
-	var allTargetCPIDs []string
-	for seqRows.Next() {
-		var id string
-		if err := seqRows.Scan(&id); err != nil {
-			_ = seqRows.Close()
-			return err
-		}
-		allTargetCPIDs = append(allTargetCPIDs, id)
-	}
-	if err := seqRows.Err(); err != nil {
-		_ = seqRows.Close()
-		return err
-	}
-	_ = seqRows.Close()
-
 	if len(allTargetCPIDs) > 0 {
 		for i, id := range allTargetCPIDs {
-			if _, err := conn.ExecContext(ctx, `UPDATE user_checkpoints SET seq = ? WHERE id = ?`, 10000000+i+1, id); err != nil {
+			if err := q.SetUserCheckpointSeq(ctx, sqlc.SetUserCheckpointSeqParams{Seq: int64(10000000 + i + 1), ID: id}); err != nil {
 				return err
 			}
 		}
 		for i, id := range allTargetCPIDs {
-			if _, err := conn.ExecContext(ctx, `UPDATE user_checkpoints SET seq = ? WHERE id = ?`, i+1, id); err != nil {
+			if err := q.SetUserCheckpointSeq(ctx, sqlc.SetUserCheckpointSeqParams{Seq: int64(i + 1), ID: id}); err != nil {
 				return err
 			}
 		}
 	}
 
 	// Merge adjustments.affected_user_id (handling unique index on open adjustments per (expense_id, affected_user_id)).
-	return mergeAdjustmentsAffectedUserTx(ctx, conn, groupID, stubID, targetID, summary)
+	return mergeAdjustmentsAffectedUserTx(ctx, q, groupID, stubID, targetID, summary)
 }
 
-func foldExpenseSnapshotsIntoCheckpointTx(ctx context.Context, conn *sql.Conn, srcCPID, dstCPID, stubID, targetID string) error {
-	type snapRow struct {
-		id           string
-		expenseID    string
-		owedMinor    int64
-		userNetMinor int64
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, expense_id, owed_minor, user_net_minor FROM expense_user_snapshots WHERE user_checkpoint_id = ?`, srcCPID)
+func foldExpenseSnapshotsIntoCheckpointTx(ctx context.Context, q *sqlc.Queries, srcCPID, dstCPID, targetID string) error {
+	list, err := q.ListSnapshotsForCheckpoint(ctx, srcCPID)
 	if err != nil {
 		return err
 	}
-	var list []snapRow
-	for rows.Next() {
-		var r snapRow
-		if err := rows.Scan(&r.id, &r.expenseID, &r.owedMinor, &r.userNetMinor); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, s := range list {
-		var dID string
-		var dOwed, dNet int64
-		err := conn.QueryRowContext(ctx, `SELECT id, owed_minor, user_net_minor FROM expense_user_snapshots WHERE expense_id = ? AND user_checkpoint_id = ? AND user_id = ?`, s.expenseID, dstCPID, targetID).Scan(&dID, &dOwed, &dNet)
+		dst, err := q.GetExpenseSnapshotForCheckpointUser(ctx, sqlc.GetExpenseSnapshotForCheckpointUserParams{ExpenseID: s.ExpenseID, UserCheckpointID: dstCPID, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := conn.ExecContext(ctx, `UPDATE expense_user_snapshots SET user_checkpoint_id = ?, user_id = ? WHERE id = ?`, dstCPID, targetID, s.id); err != nil {
+			if err := q.MoveExpenseSnapshotToCheckpointUser(ctx, sqlc.MoveExpenseSnapshotToCheckpointUserParams{UserCheckpointID: dstCPID, UserID: targetID, ID: s.ID}); err != nil {
 				return err
 			}
 			continue
@@ -1129,48 +924,25 @@ func foldExpenseSnapshotsIntoCheckpointTx(ctx context.Context, conn *sql.Conn, s
 		if err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE expense_user_snapshots SET owed_minor = ?, user_net_minor = ? WHERE id = ?`, dOwed+s.owedMinor, dNet+s.userNetMinor, dID); err != nil {
+		if err := q.UpdateExpenseSnapshotAmounts(ctx, sqlc.UpdateExpenseSnapshotAmountsParams{OwedMinor: dst.OwedMinor + s.OwedMinor, UserNetMinor: dst.UserNetMinor + s.UserNetMinor, ID: dst.ID}); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM expense_user_snapshots WHERE id = ?`, s.id); err != nil {
+		if err := q.DeleteExpenseSnapshotByID(ctx, s.ID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func foldRefundSnapshotsIntoCheckpointTx(ctx context.Context, conn *sql.Conn, srcCPID, dstCPID, stubID, targetID string) error {
-	type snapRow struct {
-		id            string
-		refundID      string
-		creditedMinor int64
-		userNetMinor  int64
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, refund_id, credited_minor, user_net_minor FROM refund_user_snapshots WHERE user_checkpoint_id = ?`, srcCPID)
+func foldRefundSnapshotsIntoCheckpointTx(ctx context.Context, q *sqlc.Queries, srcCPID, dstCPID, targetID string) error {
+	list, err := q.ListRefundSnapshotsForCheckpoint(ctx, srcCPID)
 	if err != nil {
 		return err
 	}
-	var list []snapRow
-	for rows.Next() {
-		var r snapRow
-		if err := rows.Scan(&r.id, &r.refundID, &r.creditedMinor, &r.userNetMinor); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, s := range list {
-		var dID string
-		var dCred, dNet int64
-		err := conn.QueryRowContext(ctx, `SELECT id, credited_minor, user_net_minor FROM refund_user_snapshots WHERE refund_id = ? AND user_checkpoint_id = ? AND user_id = ?`, s.refundID, dstCPID, targetID).Scan(&dID, &dCred, &dNet)
+		dst, err := q.GetRefundSnapshotForCheckpointUser(ctx, sqlc.GetRefundSnapshotForCheckpointUserParams{RefundID: s.RefundID, UserCheckpointID: dstCPID, UserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := conn.ExecContext(ctx, `UPDATE refund_user_snapshots SET user_checkpoint_id = ?, user_id = ? WHERE id = ?`, dstCPID, targetID, s.id); err != nil {
+			if err := q.MoveRefundSnapshotToCheckpointUser(ctx, sqlc.MoveRefundSnapshotToCheckpointUserParams{UserCheckpointID: dstCPID, UserID: targetID, ID: s.ID}); err != nil {
 				return err
 			}
 			continue
@@ -1178,63 +950,32 @@ func foldRefundSnapshotsIntoCheckpointTx(ctx context.Context, conn *sql.Conn, sr
 		if err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE refund_user_snapshots SET credited_minor = ?, user_net_minor = ? WHERE id = ?`, dCred+s.creditedMinor, dNet+s.userNetMinor, dID); err != nil {
+		if err := q.UpdateRefundSnapshotAmounts(ctx, sqlc.UpdateRefundSnapshotAmountsParams{CreditedMinor: dst.CreditedMinor + s.CreditedMinor, UserNetMinor: dst.UserNetMinor + s.UserNetMinor, ID: dst.ID}); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM refund_user_snapshots WHERE id = ?`, s.id); err != nil {
+		if err := q.DeleteRefundSnapshotByID(ctx, s.ID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func mergeAdjustmentsAffectedUserTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
-	type adjRow struct {
-		id              string
-		expenseID       string
-		baselineNet     int64
-		updatedNet      int64
-		delta           int64
-		settledCPIDNull bool
-	}
-	rows, err := conn.QueryContext(ctx, `
-		SELECT id, expense_id, baseline_user_net_minor, updated_user_net_minor, delta_minor, settled_checkpoint_id IS NULL
-		FROM adjustments
-		WHERE group_id = ? AND affected_user_id = ?`, groupID, stubID)
+func mergeAdjustmentsAffectedUserTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
+	list, err := q.ListUserAdjustmentsInGroup(ctx, sqlc.ListUserAdjustmentsInGroupParams{GroupID: groupID, AffectedUserID: stubID})
 	if err != nil {
 		return err
 	}
-	var list []adjRow
-	for rows.Next() {
-		var r adjRow
-		if err := rows.Scan(&r.id, &r.expenseID, &r.baselineNet, &r.updatedNet, &r.delta, &r.settledCPIDNull); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, a := range list {
-		if !a.settledCPIDNull {
-			if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET affected_user_id = ? WHERE id = ?`, targetID, a.id); err != nil {
+		if a.SettledCheckpointID.Valid {
+			if err := q.ReassignAdjustmentAffectedUser(ctx, sqlc.ReassignAdjustmentAffectedUserParams{AffectedUserID: targetID, ID: a.ID}); err != nil {
 				return err
 			}
 			summary.AdjustmentsUpdated++
 			continue
 		}
-		var tID string
-		var tBase, tUpd, tDelta int64
-		err := conn.QueryRowContext(ctx, `
-			SELECT id, baseline_user_net_minor, updated_user_net_minor, delta_minor
-			FROM adjustments
-			WHERE expense_id = ? AND affected_user_id = ? AND settled_checkpoint_id IS NULL`, a.expenseID, targetID).Scan(&tID, &tBase, &tUpd, &tDelta)
+		tAdj, err := q.GetOpenAdjustmentForExpenseUser(ctx, sqlc.GetOpenAdjustmentForExpenseUserParams{ExpenseID: a.ExpenseID, AffectedUserID: targetID})
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET affected_user_id = ? WHERE id = ?`, targetID, a.id); err != nil {
+			if err := q.ReassignAdjustmentAffectedUser(ctx, sqlc.ReassignAdjustmentAffectedUserParams{AffectedUserID: targetID, ID: a.ID}); err != nil {
 				return err
 			}
 			summary.AdjustmentsUpdated++
@@ -1243,17 +984,22 @@ func mergeAdjustmentsAffectedUserTx(ctx context.Context, conn *sql.Conn, groupID
 		if err != nil {
 			return err
 		}
-		combinedDelta := tDelta + a.delta
+		combinedDelta := tAdj.DeltaMinor + a.DeltaMinor
 		if combinedDelta == 0 {
-			if _, err := conn.ExecContext(ctx, `DELETE FROM adjustments WHERE id = ?`, tID); err != nil {
+			if err := q.DeleteAdjustmentByID(ctx, tAdj.ID); err != nil {
 				return err
 			}
 		} else {
-			if _, err := conn.ExecContext(ctx, `UPDATE adjustments SET baseline_user_net_minor = ?, updated_user_net_minor = ?, delta_minor = ? WHERE id = ?`, tBase+a.baselineNet, tUpd+a.updatedNet, combinedDelta, tID); err != nil {
+			if err := q.UpdateAdjustmentAmounts(ctx, sqlc.UpdateAdjustmentAmountsParams{
+				BaselineUserNetMinor: tAdj.BaselineUserNetMinor + a.BaselineUserNetMinor,
+				UpdatedUserNetMinor:  tAdj.UpdatedUserNetMinor + a.UpdatedUserNetMinor,
+				DeltaMinor:           combinedDelta,
+				ID:                   tAdj.ID,
+			}); err != nil {
 				return err
 			}
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM adjustments WHERE id = ?`, a.id); err != nil {
+		if err := q.DeleteAdjustmentByID(ctx, a.ID); err != nil {
 			return err
 		}
 		summary.AdjustmentsUpdated++
@@ -1261,209 +1007,97 @@ func mergeAdjustmentsAffectedUserTx(ctx context.Context, conn *sql.Conn, groupID
 	return nil
 }
 
-func mergeRefundsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
-	if _, err := conn.ExecContext(ctx, `UPDATE refunds SET received_by_user_id = ? WHERE group_id = ? AND received_by_user_id = ?`, targetID, groupID, stubID); err != nil {
+func mergeRefundsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
+	if err := q.ReassignRefundsReceivedByInGroup(ctx, sqlc.ReassignRefundsReceivedByInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID}); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, `UPDATE refunds SET created_by = ? WHERE group_id = ? AND created_by = ?`, targetID, groupID, stubID); err != nil {
+	if err := q.ReassignRefundsCreatedByInGroup(ctx, sqlc.ReassignRefundsCreatedByInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID}); err != nil {
 		return err
 	}
-
-	return rewriteTableSplitsMapJSON(ctx, conn,
-		`SELECT id, splits_json FROM refunds WHERE group_id = ?`,
-		`UPDATE refunds SET splits_json = ? WHERE id = ?`,
-		groupID, stubID, targetID)
-}
-
-func mergeRecurringRulesTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
-	if _, err := conn.ExecContext(ctx, `UPDATE recurring_rules SET paid_by_user_id = ? WHERE group_id = ? AND paid_by_user_id = ?`, targetID, groupID, stubID); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, `UPDATE recurring_rules SET created_by = ? WHERE group_id = ? AND created_by = ?`, targetID, groupID, stubID); err != nil {
-		return err
-	}
-
-	type ruleRow struct {
-		id     string
-		config string
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, split_config_json FROM recurring_rules WHERE group_id = ?`, groupID)
+	list, err := q.ListGroupRefunds(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	var list []ruleRow
-	for rows.Next() {
-		var r ruleRow
-		if err := rows.Scan(&r.id, &r.config); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, r := range list {
-		updated, changed := rewriteSplitConfigJSON(r.config, stubID, targetID)
-		if !changed {
-			continue
-		}
-		if _, err := conn.ExecContext(ctx, `UPDATE recurring_rules SET split_config_json = ? WHERE id = ?`, updated, r.id); err != nil {
-			return err
+		if updated, changed := rewriteInt64MapJSON(r.SplitsJson, stubID, targetID); changed {
+			if err := q.UpdateRefundSplitsJSON(ctx, sqlc.UpdateRefundSplitsJSONParams{SplitsJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func mergeImportDraftRowsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE import_draft_rows SET paid_by_user_id = ?
-		WHERE paid_by_user_id = ? AND draft_id IN (SELECT id FROM import_drafts WHERE target_group_id = ?)`,
-		targetID, stubID, groupID); err != nil {
+func mergeRecurringRulesTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
+	if err := q.ReassignRecurringRulesPaidByInGroup(ctx, sqlc.ReassignRecurringRulesPaidByInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID}); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE import_draft_rows SET settlement_to_user_id = ?
-		WHERE settlement_to_user_id = ? AND draft_id IN (SELECT id FROM import_drafts WHERE target_group_id = ?)`,
-		targetID, stubID, groupID); err != nil {
+	if err := q.ReassignRecurringRulesCreatedByInGroup(ctx, sqlc.ReassignRecurringRulesCreatedByInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID}); err != nil {
 		return err
 	}
+	list, err := q.ListGroupRecurringRules(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		if updated, changed := rewriteSplitConfigJSON(r.SplitConfigJson, stubID, targetID); changed {
+			if err := q.UpdateRecurringRuleSplitConfigJSON(ctx, sqlc.UpdateRecurringRuleSplitConfigJSONParams{SplitConfigJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
+func mergeImportDraftRowsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, _ *MergeStubSummaryDTO) error {
+	if err := q.ReassignImportDraftRowsPaidByInGroup(ctx, sqlc.ReassignImportDraftRowsPaidByInGroupParams{TargetID: targetID, StubID: stubID, GroupID: groupID}); err != nil {
+		return err
+	}
+	if err := q.ReassignImportDraftRowsSettlementToInGroup(ctx, sqlc.ReassignImportDraftRowsSettlementToInGroupParams{TargetID: targetID, StubID: stubID, GroupID: groupID}); err != nil {
+		return err
+	}
 	// Deselect any uncommitted settlement draft rows that became self-transfers after merge.
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE import_draft_rows SET selected = 0
-		WHERE is_settlement = 1 AND committed_settlement_id IS NULL
-		  AND paid_by_user_id = settlement_to_user_id
-		  AND draft_id IN (SELECT id FROM import_drafts WHERE target_group_id = ?)`, groupID); err != nil {
+	if err := q.DeselectSelfSettlementImportDraftRowsInGroup(ctx, groupID); err != nil {
 		return err
 	}
-
-	type draftRow struct {
-		id     string
-		config string
-	}
-	rows, err := conn.QueryContext(ctx, `
-		SELECT r.id, r.split_config_json
-		FROM import_draft_rows r
-		JOIN import_drafts d ON d.id = r.draft_id
-		WHERE d.target_group_id = ?`, groupID)
+	list, err := q.ListGroupImportDraftRowSplitConfigs(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	var list []draftRow
-	for rows.Next() {
-		var r draftRow
-		if err := rows.Scan(&r.id, &r.config); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, r := range list {
-		updated, changed := rewriteSplitConfigJSON(r.config, stubID, targetID)
-		if !changed {
-			continue
-		}
-		if _, err := conn.ExecContext(ctx, `UPDATE import_draft_rows SET split_config_json = ? WHERE id = ?`, updated, r.id); err != nil {
-			return err
+		if updated, changed := rewriteSplitConfigJSON(r.SplitConfigJson, stubID, targetID); changed {
+			if err := q.UpdateImportDraftRowSplitConfigJSON(ctx, sqlc.UpdateImportDraftRowSplitConfigJSONParams{SplitConfigJson: updated, ID: r.ID}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func mergeActivityLogsTx(ctx context.Context, conn *sql.Conn, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
-	res, err := conn.ExecContext(ctx, `UPDATE activity_logs SET actor_user_id = ? WHERE group_id = ? AND actor_user_id = ?`, targetID, groupID, stubID)
+func mergeActivityLogsTx(ctx context.Context, q *sqlc.Queries, groupID, stubID, targetID string, summary *MergeStubSummaryDTO) error {
+	var err error
+	summary.ActivityLogsUpdated, err = q.ReassignActivityLogsActorInGroup(ctx, sqlc.ReassignActivityLogsActorInGroupParams{TargetID: targetID, GroupID: groupID, StubID: stubID})
 	if err != nil {
 		return err
 	}
-	summary.ActivityLogsUpdated, _ = res.RowsAffected()
-
-	type logRow struct {
-		id     string
-		before sql.NullString
-		after  sql.NullString
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, before_json, after_json FROM activity_logs WHERE group_id = ?`, groupID)
+	list, err := q.ListGroupActivityLogs(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	var list []logRow
-	for rows.Next() {
-		var r logRow
-		if err := rows.Scan(&r.id, &r.before, &r.after); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
 	for _, r := range list {
-		newBefore, chB := rewriteGenericUserRefsJSON(r.before.String, stubID, targetID)
-		newAfter, chA := rewriteGenericUserRefsJSON(r.after.String, stubID, targetID)
+		newBefore, chB := rewriteGenericUserRefsJSON(r.BeforeJson.String, stubID, targetID)
+		newAfter, chA := rewriteGenericUserRefsJSON(r.AfterJson.String, stubID, targetID)
 		if !chB && !chA {
 			continue
 		}
-		var bArg, aArg any
-		if r.before.Valid {
-			bArg = newBefore
-		}
-		if r.after.Valid {
-			aArg = newAfter
-		}
-		if _, err := conn.ExecContext(ctx, `UPDATE activity_logs SET before_json = ?, after_json = ? WHERE id = ?`, bArg, aArg, r.id); err != nil {
+		if err := q.UpdateActivityLogBeforeAfterJSON(ctx, sqlc.UpdateActivityLogBeforeAfterJSONParams{
+			BeforeJson: sql.NullString{String: newBefore, Valid: r.BeforeJson.Valid},
+			AfterJson:  sql.NullString{String: newAfter, Valid: r.AfterJson.Valid},
+			ID:         r.ID,
+		}); err != nil {
 			return err
 		}
 		summary.ActivityLogsUpdated++
-	}
-	return nil
-}
-
-func rewriteTableSplitsMapJSON(ctx context.Context, conn *sql.Conn, selectSQL, updateSQL, groupID, stubID, targetID string) error {
-	type pair struct {
-		id  string
-		raw string
-	}
-	rows, err := conn.QueryContext(ctx, selectSQL, groupID)
-	if err != nil {
-		return err
-	}
-	var list []pair
-	for rows.Next() {
-		var p pair
-		if err := rows.Scan(&p.id, &p.raw); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, p)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-
-	for _, p := range list {
-		updated, changed := rewriteInt64MapJSON(p.raw, stubID, targetID)
-		if !changed {
-			continue
-		}
-		if _, err := conn.ExecContext(ctx, updateSQL, updated, p.id); err != nil {
-			return err
-		}
 	}
 	return nil
 }
