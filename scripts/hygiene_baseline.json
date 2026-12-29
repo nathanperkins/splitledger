@@ -12,14 +12,14 @@
     "web_components_flat_files": 48
   },
   "file_line_ceilings": {
-    "internal/api/auth_groups_test.go": 1417,
+    "internal/api/auth_groups_test.go": 1408,
     "internal/api/convert_refund.go": 1812,
     "internal/api/convert_refund_test.go": 1272,
     "internal/api/expenses.go": 2822,
     "internal/api/export.go": 1566,
     "internal/api/groups.go": 1313,
     "internal/api/imports.go": 3291,
-    "internal/api/imports_test.go": 2088,
+    "internal/api/imports_test.go": 2048,
     "internal/api/ledger_tx.go": 2723,
     "internal/api/mcp_extra_read_tools.go": 1634,
     "internal/api/mcp_extra_tools_test.go": 3787,
