@@ -8,7 +8,7 @@
 | **Database & Queries** | Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, foreign keys on) + **`sqlc`** | Compile-time-checked SQL queries with zero CGO/Docker requirements locally; cleanly portable to hosted SQLite or Postgres. |
 | **Frontend PWA** | React + TypeScript (strict) + Vite (Vanilla CSS) | Installable mobile & desktop web app with responsive navigation, native camera input (`accept="image/*" capture="environment"`), and Web Push support. |
 | **API Type Sharing** | `openapi-typesafe` | Generates `web/src/api/schema.d.ts` directly from Huma's OpenAPI 3.1 spec so Go structs and TypeScript callers share one contract. |
-| **Web Platform Standards** | Native `<dialog>`, `light-dark()`, `:user-invalid`, `Temporal.PlainDate` | Accessible top-layer modals with scroll containment, OS-aware light/dark theming, post-interaction validation, and location-agnostic `YYYY-MM-DD` calendar dates (no timezone drift). |
+| **Web Platform Standards** | Native `<dialog>`, `color-scheme: dark`, `:user-invalid`, `Temporal.PlainDate` | Accessible top-layer modals with scroll containment, dark-only warm espresso theming, post-interaction validation, and location-agnostic `YYYY-MM-DD` calendar dates (no timezone drift). |
 | **AI Extraction** | Google GenAI Go SDK (`google.golang.org/genai`) | Interactions API (`v1beta` default, `store: false`, `thinking_level: "low"`, JSON Schema `response_format`) for receipt scanning and transient PDF statement extraction, with deterministic offline mock mode when `GEMINI_API_KEY` is unset. |
 
 ---
@@ -86,7 +86,7 @@
 SplitLedger ships as a single installable PWA rather than separate App Store / Play Store binaries to keep development and maintenance fast and avoid store review friction and annual developer fees.
 
 ### What works well on iOS, Android, and Desktop
-- Full-screen Home Screen app icon, responsive layouts, and OS-aware light/dark theming.
+- Full-screen Home Screen app icon, responsive layouts, and dark-only theming.
 - Native camera capture for receipts (`accept="image/*" capture="environment"`).
 - Venmo mobile deep links (`venmo://paycharge?...`) and desktop web fallback.
 - Web Push notifications on desktop, Android, and installed iOS Home Screen PWAs (iOS 16.4+).

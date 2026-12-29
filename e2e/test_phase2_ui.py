@@ -309,7 +309,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             maybe_shot(page, shot_dir, "desktop-spending-dark.png", full_page=True)
             page.emulate_media(color_scheme="light")
             page.wait_for_function(
-                "() => getComputedStyle(document.body).backgroundColor === 'rgb(250, 247, 242)'"
+                "() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 20, 18)'"
             )
 
             # Empty month state via Previous month button (Oct & Nov 2026 are seeded; Sep 2026 is empty)
