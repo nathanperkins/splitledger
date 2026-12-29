@@ -41,7 +41,6 @@
     "internal/api/recurring_export_test.go": 1125,
     "internal/api/recurring_management_test.go": 1218,
     "internal/api/refunds.go": 1942,
-    "internal/api/refunds_test.go": 5267,
     "internal/api/settlements.go": 3342,
     "internal/api/settlements_test.go": 1734,
     "internal/api/spending_aggregation.go": 2438,
