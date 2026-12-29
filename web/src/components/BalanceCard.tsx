@@ -7,6 +7,7 @@ interface BalanceCardProps {
   ledger: LedgerResponse;
   currentUserId: string;
   readOnlyOffline?: boolean;
+  pendingSyncCount?: number;
   onAddExpense: () => void;
   onScanReceipt: () => void;
   onSettleUp: () => void;
@@ -43,6 +44,7 @@ export function BalanceCard({
   ledger,
   currentUserId,
   readOnlyOffline = false,
+  pendingSyncCount = 0,
   onAddExpense,
   onScanReceipt,
   onSettleUp,
@@ -127,6 +129,11 @@ export function BalanceCard({
             )}
           </div>
           {subtitle && <p className="balance-note">{subtitle}</p>}
+          {pendingSyncCount > 0 && (
+            <p className="balance-note hint">
+              {pendingSyncCount} offline expense{pendingSyncCount === 1 ? '' : 's'} pending sync — not yet included above.
+            </p>
+          )}
         </div>
 
         <div>
@@ -178,7 +185,7 @@ export function BalanceCard({
 
       <div className="quick-actions">
         <button type="button" className="btn btn-primary btn-sm" onClick={onAddExpense}>
-          {readOnlyOffline ? '+ Draft Expense' : '+ Add Expense'}
+          + Add Expense
         </button>
         <button type="button" className="btn btn-sm" disabled={readOnlyOffline} onClick={onScanReceipt}>
           Scan Receipt

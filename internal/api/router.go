@@ -55,43 +55,46 @@ type Deps struct {
 }
 
 type server struct {
-	deps                     Deps
-	devAuthEnabled           bool
-	isProd                   bool
-	publicURL                string
-	mcpIconURL               string
-	mcpHistoryDays           int
-	mcpSchemaCache           *mcp.SchemaCache
-	allowedEmails            map[string]struct{}
-	adminEmails              map[string]struct{}
-	receiptSem               chan struct{}
-	receiptLimiter           *receiptRateLimiter
-	importSem                chan struct{}
-	importLimiter            *receiptRateLimiter
-	pushSubLimiter           *receiptRateLimiter
-	pushTestLimiter          *receiptRateLimiter
-	inviteCreateLimiter      *receiptRateLimiter
-	inviteAccessLimiter      *receiptRateLimiter
-	dupCheckLimiter          *receiptRateLimiter
-	avatarLimiter            *receiptRateLimiter
-	fxUserLimiter            *receiptRateLimiter
-	oauthRegisterLimiter     *receiptRateLimiter
-	oauthAuthorizeLimiter    *receiptRateLimiter
-	oauthTokenLimiter        *receiptRateLimiter
-	mcpLimiter               *receiptRateLimiter
-	reconciliationRunLimiter *receiptRateLimiter
-	reconciliationGuard      *ReconciliationGuard
-	groupEvents              *GroupEventHub
-	shutdownCtx              context.Context
-	sseHeartbeatInterval     time.Duration
-	geminiQuota              *geminiQuota
-	uploadQuota              *uploadQuota
-	maxAttachmentsBytes      int64
-	mcpLastUsedMu            sync.Mutex
-	mcpLastUsedAt            map[string]time.Time
-	oauthCleanupMu           sync.Mutex
-	oauthCleanupRunning      bool
-	lastOAuthCleanup         time.Time
+	deps                      Deps
+	devAuthEnabled            bool
+	isProd                    bool
+	publicURL                 string
+	mcpIconURL                string
+	mcpHistoryDays            int
+	mcpSchemaCache            *mcp.SchemaCache
+	allowedEmails             map[string]struct{}
+	adminEmails               map[string]struct{}
+	receiptSem                chan struct{}
+	receiptLimiter            *receiptRateLimiter
+	importSem                 chan struct{}
+	importLimiter             *receiptRateLimiter
+	pushSubLimiter            *receiptRateLimiter
+	pushTestLimiter           *receiptRateLimiter
+	inviteCreateLimiter       *receiptRateLimiter
+	inviteAccessLimiter       *receiptRateLimiter
+	dupCheckLimiter           *receiptRateLimiter
+	avatarLimiter             *receiptRateLimiter
+	fxUserLimiter             *receiptRateLimiter
+	oauthRegisterLimiter      *receiptRateLimiter
+	oauthAuthorizeLimiter     *receiptRateLimiter
+	oauthTokenLimiter         *receiptRateLimiter
+	mcpLimiter                *receiptRateLimiter
+	reconciliationRunLimiter  *receiptRateLimiter
+	reconciliationGuard       *ReconciliationGuard
+	groupEvents               *GroupEventHub
+	shutdownCtx               context.Context
+	sseHeartbeatInterval      time.Duration
+	geminiQuota               *geminiQuota
+	uploadQuota               *uploadQuota
+	maxAttachmentsBytes       int64
+	mcpLastUsedMu             sync.Mutex
+	mcpLastUsedAt             map[string]time.Time
+	oauthCleanupMu            sync.Mutex
+	oauthCleanupRunning       bool
+	lastOAuthCleanup          time.Time
+	idempotencyCleanupMu      sync.Mutex
+	idempotencyCleanupRunning bool
+	lastIdempotencyCleanup    time.Time
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.

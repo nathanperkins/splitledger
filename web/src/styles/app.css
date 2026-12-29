@@ -10089,3 +10089,137 @@ dialog::backdrop {
     border-color: Highlight;
   }
 }
+
+.pending-sync-card {
+  margin-bottom: 0.9rem;
+  border-color: var(--color-warn-border, var(--color-border));
+}
+
+.pending-sync-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+.pending-sync-header > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pending-sync-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.pending-sync-subtitle {
+  margin: 0.15rem 0 0;
+}
+
+.pending-sync-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.pending-sync-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-subtle);
+}
+
+.pending-sync-row.is-failed {
+  border-color: var(--color-danger-border);
+}
+
+.pending-sync-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-sync-topline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.pending-sync-item-title {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.pending-sync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.pending-sync-error {
+  margin: 0.3rem 0 0;
+  font-size: 0.82rem;
+  color: var(--color-danger-fg);
+  word-break: break-word;
+}
+
+.pending-sync-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.pending-sync-amount {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.pending-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pending-sync-discard {
+  color: var(--color-danger-fg);
+}
+
+.pending-sync-signout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 560px) {
+  .pending-sync-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pending-sync-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pending-sync-signout-actions {
+    flex-direction: column;
+  }
+}

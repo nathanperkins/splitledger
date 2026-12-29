@@ -793,11 +793,13 @@ async function request<T>(
   options: {
     method?: string;
     body?: unknown;
+    headers?: Record<string, string>;
     signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...options.headers,
   };
   let body: string | undefined;
   if (options.body !== undefined) {
@@ -1067,11 +1069,19 @@ export const api = {
     return { ...raw, matches: raw.matches ?? [] };
   },
 
-  createExpense: async (groupId: string, body: CreateExpenseInput) =>
+  createExpense: async (
+    groupId: string,
+    body: CreateExpenseInput,
+    idempotencyKey?: string,
+  ) =>
     normExpenseDetail(
       await request<RawExpenseDetailDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/expenses`,
-        { method: 'POST', body },
+        {
+          method: 'POST',
+          body,
+          headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+        },
       ),
     ),
 

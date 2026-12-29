@@ -29,6 +29,13 @@ import {
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../lib/money';
+import { isNetworkError } from '../lib/offlineCache';
+import {
+  enqueueExpense,
+  generateIdempotencyKey,
+  updateQueuedExpense,
+  type QueuedExpenseItem,
+} from '../lib/offlineQueue';
 import {
   formatFrequencyNextHint,
   formatFrequencyWeekdayLabel,
@@ -78,9 +85,11 @@ interface AddExpenseDialogProps {
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
   duplicateExpense?: ExpenseDetailDTO | null;
+  editingQueuedItem?: QueuedExpenseItem | null;
   sessionKey?: number;
   readOnlyOffline?: boolean;
   onCreated: (created: ExpenseDetailDTO) => void;
+  onQueued?: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
 }
 
 function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
@@ -93,6 +102,74 @@ function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
   });
 }
 
+function buildSplitDraftFromQueuedPayload(
+  item: QueuedExpenseItem,
+  group: GroupDetailDTO,
+  groupCurrency: SupportedCurrency,
+): { overrideSplit: boolean; splitDraft: SplitDraftState } {
+  const payload = item.payload;
+  const itemCurrency = normalizeCurrency(payload.currency ?? groupCurrency);
+  const exactCurrency = item.fxPending ? itemCurrency : groupCurrency;
+  const hasExplicitMode = Boolean(payload.split_mode);
+  const rawMode = (payload.split_mode ?? group.default_split_mode ?? 'equal') as SplitMode;
+  const base = createInitialSplitDraft(group.members, rawMode, {
+    participants: group.default_split_config.participants,
+    percents: group.default_split_config.percents,
+    shares: group.default_split_config.shares,
+    currency: groupCurrency,
+  });
+
+  if (Array.isArray(payload.participants)) {
+    base.participants = [...payload.participants];
+  }
+  if (payload.percents) {
+    const next: Record<string, string> = { ...base.percents };
+    for (const [uid, val] of Object.entries(payload.percents)) {
+      next[uid] = String(val);
+    }
+    base.percents = next;
+  }
+  if (payload.exact_minor) {
+    const next: Record<string, string> = { ...base.exacts };
+    for (const [uid, val] of Object.entries(payload.exact_minor)) {
+      next[uid] = minorToInputValue(val, exactCurrency);
+    }
+    base.exacts = next;
+  }
+  if (payload.shares) {
+    const next: Record<string, string> = {};
+    for (const m of group.members) {
+      next[m.id] = '0';
+    }
+    for (const [uid, val] of Object.entries(payload.shares)) {
+      next[uid] = String(val);
+    }
+    base.shares = next;
+  }
+  if (Array.isArray(payload.items) && payload.items.length > 0) {
+    base.items = payload.items.map((it, idx) => ({
+      id: it.id,
+      key: `queued-item-${idx}-${it.id ?? it.name}`,
+      name: it.name,
+      dollars: minorToInputValue(it.amount_minor, groupCurrency),
+      quantity: String(it.quantity ?? 1),
+      assignedUserIds: Array.isArray(it.assigned_user_ids) ? [...it.assigned_user_ids] : [],
+      category: it.category || undefined,
+      allocationMode: it.allocation_mode === 'proportional' ? 'proportional' : 'assigned',
+    }));
+    base.taxDollars =
+      typeof payload.tax_minor === 'number' && payload.tax_minor > 0
+        ? minorToInputValue(payload.tax_minor, groupCurrency)
+        : '';
+    base.tipDollars =
+      typeof payload.tip_minor === 'number' && payload.tip_minor > 0
+        ? minorToInputValue(payload.tip_minor, groupCurrency)
+        : '';
+    base.includeItems = rawMode !== 'itemized';
+  }
+  return { overrideSplit: hasExplicitMode, splitDraft: base };
+}
+
 export function AddExpenseDialog({
   open,
   onClose,
@@ -101,9 +178,11 @@ export function AddExpenseDialog({
   suggestedTags = [],
   suggestedMetadataKeys = [],
   duplicateExpense = null,
+  editingQueuedItem = null,
   sessionKey = 0,
   readOnlyOffline = false,
   onCreated,
+  onQueued,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -129,6 +208,7 @@ export function AddExpenseDialog({
   };
 
   const isDuplicate = duplicateExpense !== null;
+  const isEditingQueued = editingQueuedItem !== null;
 
   return (
     <>
@@ -144,24 +224,37 @@ export function AddExpenseDialog({
             onClose();
           }
         }}
-        title={isDuplicate ? 'Duplicate Expense' : readOnlyOffline ? 'Draft Expense (Offline)' : 'Add Expense'}
+        title={
+          isEditingQueued
+            ? 'Edit Queued Expense'
+            : isDuplicate
+              ? 'Duplicate Expense'
+              : readOnlyOffline
+                ? 'Add Expense (Offline)'
+                : 'Add Expense'
+        }
         subtitle={
-          isDuplicate
-            ? 'Review and edit before saving — nothing is saved automatically.'
-            : readOnlyOffline
-              ? 'Offline — changes auto-save as a local draft until you reconnect.'
-              : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
+          isEditingQueued
+            ? editingQueuedItem.errorMessage
+              ? `Last sync error: ${editingQueuedItem.errorMessage}`
+              : 'Saved offline — update details and save to retry sync.'
+            : isDuplicate
+              ? 'Review and edit before saving — nothing is saved automatically.'
+              : readOnlyOffline
+                ? 'Offline — expense will be queued on this device and synced automatically.'
+                : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
         }
         wide
       >
         {open && (
           <AddExpenseForm
-            key={`${group.id}:${sessionKey}:${duplicateExpense?.id ?? 'new'}`}
+            key={`${group.id}:${sessionKey}:${editingQueuedItem?.id ?? duplicateExpense?.id ?? 'new'}`}
             group={group}
             currentUserId={currentUserId}
             suggestedTags={suggestedTags}
             suggestedMetadataKeys={suggestedMetadataKeys}
             duplicateExpense={duplicateExpense}
+            editingQueuedItem={editingQueuedItem}
             readOnlyOffline={readOnlyOffline}
             onSubmittingChange={setSubmitting}
             onDirtyChange={setIsDirty}
@@ -172,6 +265,14 @@ export function AddExpenseDialog({
               setConfirmDiscardOpen(false);
               onCreated(created);
             }}
+            onQueued={(item, mode) => {
+              if (mode === 'created' && !isDuplicate) {
+                clearExpenseDraft(currentUserId, group.id);
+              }
+              setIsDirty(false);
+              setConfirmDiscardOpen(false);
+              onQueued?.(item, mode);
+            }}
           />
         )}
       </ModalDialog>
@@ -179,7 +280,7 @@ export function AddExpenseDialog({
         open={open && confirmDiscardOpen}
         onKeepEditing={() => setConfirmDiscardOpen(false)}
         onDiscard={() => {
-          if (!isDuplicate) {
+          if (!isDuplicate && !isEditingQueued) {
             clearExpenseDraft(currentUserId, group.id);
           }
           setConfirmDiscardOpen(false);
@@ -197,29 +298,34 @@ function AddExpenseForm({
   suggestedTags,
   suggestedMetadataKeys,
   duplicateExpense,
+  editingQueuedItem,
   readOnlyOffline,
   onSubmittingChange,
   onDirtyChange,
   onCancel,
   onCreated,
+  onQueued,
 }: {
   group: GroupDetailDTO;
   currentUserId: string;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
   duplicateExpense: ExpenseDetailDTO | null;
+  editingQueuedItem: QueuedExpenseItem | null;
   readOnlyOffline: boolean;
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
   onCreated: (created: ExpenseDetailDTO) => void;
+  onQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
 }) {
   const groupCurrency = normalizeCurrency(group.currency);
+  const queuedPayload = editingQueuedItem?.payload ?? null;
   const [pendingDraft, setPendingDraft] = useState<ExpenseDraftPayload | null>(() =>
-    duplicateExpense ? null : loadExpenseDraft(currentUserId, group.id),
+    duplicateExpense || editingQueuedItem ? null : loadExpenseDraft(currentUserId, group.id),
   );
   const [prefill] = useState(() => {
-    if (!duplicateExpense) {
+    if (!duplicateExpense || editingQueuedItem) {
       return null;
     }
     const defaultSplitMode = (
@@ -241,32 +347,93 @@ function AddExpenseForm({
       todayPlainDate(),
     );
   });
-  const [payee, setPayee] = useState(() => prefill?.payee ?? '');
-  const [description, setDescription] = useState(() => prefill?.description ?? '');
-  const [icon, setIcon] = useState(() => prefill?.icon ?? '');
-  const [iconTouched, setIconTouched] = useState(() => Boolean(prefill?.icon.trim()));
-  const [category, setCategory] = useState(() => prefill?.category ?? '');
+  const [queuedSplitInit] = useState(() =>
+    editingQueuedItem
+      ? buildSplitDraftFromQueuedPayload(editingQueuedItem, group, groupCurrency)
+      : null,
+  );
+  const initialQueuedCurrency = queuedPayload
+    ? normalizeCurrency(queuedPayload.currency ?? groupCurrency)
+    : null;
+  const [payee, setPayee] = useState(() => queuedPayload?.payee ?? prefill?.payee ?? '');
+  const [description, setDescription] = useState(
+    () => queuedPayload?.description ?? prefill?.description ?? '',
+  );
+  const [icon, setIcon] = useState(() => queuedPayload?.icon ?? prefill?.icon ?? '');
+  const [iconTouched, setIconTouched] = useState(() =>
+    Boolean((queuedPayload?.icon ?? prefill?.icon ?? '').trim()),
+  );
+  const [category, setCategory] = useState(() => queuedPayload?.category ?? prefill?.category ?? '');
   const [suggestedCategory, setSuggestedCategory] = useState('');
-  const [tagsText, setTagsText] = useState(() => prefill?.tagsText ?? '');
-  const [tagsTouched, setTagsTouched] = useState(() => Boolean(prefill?.tagsText.trim()));
-  const [expenseDate, setExpenseDate] = useState(() => prefill?.expenseDate ?? todayPlainDate());
+  const [tagsText, setTagsText] = useState(() =>
+    queuedPayload?.tags?.length ? queuedPayload.tags.join(', ') : prefill?.tagsText ?? '',
+  );
+  const [tagsTouched, setTagsTouched] = useState(() =>
+    Boolean(queuedPayload?.tags?.length || prefill?.tagsText.trim()),
+  );
+  const [expenseDate, setExpenseDate] = useState(
+    () => queuedPayload?.expense_date ?? prefill?.expenseDate ?? todayPlainDate(),
+  );
   const [currency, setCurrency] = useState<SupportedCurrency>(() =>
-    normalizeCurrency(prefill?.currency ?? groupCurrency),
+    normalizeCurrency(initialQueuedCurrency ?? prefill?.currency ?? groupCurrency),
   );
-  const [manualRate, setManualRate] = useState('');
-  const [amountDollars, setAmountDollars] = useState(() => prefill?.amountDollars ?? '');
-  const [paidBy, setPaidBy] = useState(() => prefill?.paidBy ?? currentUserId);
-  const [overrideSplit, setOverrideSplit] = useState(() => prefill?.overrideSplit ?? false);
+  const [manualRate, setManualRate] = useState(() => queuedPayload?.fx_rate ?? '');
+  const [fetchRateOnSync, setFetchRateOnSync] = useState(() => {
+    if (editingQueuedItem) {
+      return Boolean(editingQueuedItem.fxPending || (!queuedPayload?.fx_rate && initialQueuedCurrency && initialQueuedCurrency !== groupCurrency));
+    }
+    return readOnlyOffline;
+  });
+  const [amountDollars, setAmountDollars] = useState(() => {
+    if (queuedPayload && initialQueuedCurrency) {
+      if (queuedPayload.split_mode === 'itemized' && !queuedPayload.amount_minor) {
+        return '';
+      }
+      return queuedPayload.amount_minor
+        ? minorToInputValue(queuedPayload.amount_minor, initialQueuedCurrency)
+        : '';
+    }
+    return prefill?.amountDollars ?? '';
+  });
+  const [paidBy, setPaidBy] = useState(() => {
+    if (queuedPayload?.paid_by_user_id && group.members.some((m) => m.id === queuedPayload.paid_by_user_id)) {
+      return queuedPayload.paid_by_user_id;
+    }
+    return prefill?.paidBy ?? currentUserId;
+  });
+  const [overrideSplit, setOverrideSplit] = useState(
+    () => queuedSplitInit?.overrideSplit ?? prefill?.overrideSplit ?? false,
+  );
   const [splitDraft, setSplitDraft] = useState<SplitDraftState>(() =>
-    prefill ? prefill.splitDraft : buildDefaultSplitDraft(group),
+    queuedSplitInit
+      ? queuedSplitInit.splitDraft
+      : prefill
+        ? prefill.splitDraft
+        : buildDefaultSplitDraft(group),
   );
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(() => queuedPayload?.comment ?? '');
   const [metadataPairs, setMetadataPairs] = useState<MetadataPairRow[]>(() =>
-    prefill ? createMetadataPairsFromRecord(prefill.metadata) : [],
+    queuedPayload?.metadata
+      ? createMetadataPairsFromRecord(queuedPayload.metadata)
+      : prefill
+        ? createMetadataPairsFromRecord(prefill.metadata)
+        : [],
   );
-  const [repeatMonthly, setRepeatMonthly] = useState(false);
-  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>('monthly');
-  const [moreOptionsOpen, setMoreOptionsOpen] = useState(() => prefill?.openMoreOptions ?? false);
+  const [repeatMonthly, setRepeatMonthly] = useState(() => Boolean(queuedPayload?.repeat_monthly));
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>(
+    () => (queuedPayload?.recurring_frequency as RecurringFrequency | undefined) ?? 'monthly',
+  );
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(() =>
+    Boolean(
+      queuedSplitInit?.overrideSplit ||
+        queuedPayload?.comment ||
+        queuedPayload?.repeat_monthly ||
+        (initialQueuedCurrency && initialQueuedCurrency !== groupCurrency) ||
+        (queuedPayload?.metadata && Object.keys(queuedPayload.metadata).length > 0) ||
+        (queuedPayload?.items && queuedPayload.items.length > 0) ||
+        prefill?.openMoreOptions,
+    ),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [missingNameError, setMissingNameError] = useState(false);
@@ -335,7 +502,12 @@ function AddExpenseForm({
   };
 
   const isForeign = currency !== groupCurrency;
-  const fx = useFxRate(currency, groupCurrency, expenseDate, isForeign && !readOnlyOffline);
+  const fx = useFxRate(
+    currency,
+    groupCurrency,
+    expenseDate,
+    isForeign && !readOnlyOffline && !fetchRateOnSync,
+  );
 
   const submittingRef = useRef(false);
   const replacingRef = useRef(false);
@@ -417,6 +589,7 @@ function AddExpenseForm({
     expenseDate: string;
     currency: SupportedCurrency;
     manualRate: string;
+    fetchRateOnSync: boolean;
     amountDollars: string;
     paidBy: string;
     overrideSplit: boolean;
@@ -435,6 +608,7 @@ function AddExpenseForm({
       expenseDate: vals.expenseDate,
       currency: vals.currency,
       manualRate: vals.manualRate,
+      fetchRateOnSync: vals.fetchRateOnSync,
       amountDollars: vals.amountDollars,
       paidBy: vals.paidBy,
       overrideSplit: vals.overrideSplit,
@@ -472,6 +646,7 @@ function AddExpenseForm({
       expenseDate,
       currency,
       manualRate,
+      fetchRateOnSync,
       amountDollars,
       paidBy,
       overrideSplit,
@@ -494,6 +669,7 @@ function AddExpenseForm({
     expenseDate,
     currency,
     manualRate,
+    fetchRateOnSync,
     amountDollars,
     paidBy,
     overrideSplit,
@@ -509,7 +685,7 @@ function AddExpenseForm({
   }, [currentSnapshot, initialSnapshot, onDirtyChange]);
 
   const draftPayloadRef = useRef<Omit<ExpenseDraftPayload, 'version' | 'savedAt'> | null>(null);
-  const isDirtyDraft = !duplicateExpense && currentSnapshot !== initialSnapshot;
+  const isDirtyDraft = !duplicateExpense && !editingQueuedItem && currentSnapshot !== initialSnapshot;
   if (isDirtyDraft) {
     draftPayloadRef.current = {
       payee,
@@ -538,7 +714,7 @@ function AddExpenseForm({
 
   // Persist new-expense drafts with debounce; never overwrite an existing prompt until the user edits.
   useEffect(() => {
-    if (duplicateExpense || !isDirtyDraft) {
+    if (duplicateExpense || editingQueuedItem || !isDirtyDraft) {
       return;
     }
     if (pendingDraft) {
@@ -552,6 +728,7 @@ function AddExpenseForm({
     return () => window.clearTimeout(timer);
   }, [
     duplicateExpense,
+    editingQueuedItem,
     isDirtyDraft,
     currentSnapshot,
     moreOptionsOpen,
@@ -561,7 +738,7 @@ function AddExpenseForm({
   ]);
 
   useEffect(() => {
-    if (duplicateExpense) {
+    if (duplicateExpense || editingQueuedItem) {
       return;
     }
     const flush = () => {
@@ -580,7 +757,7 @@ function AddExpenseForm({
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [duplicateExpense, currentUserId, group.id]);
+  }, [duplicateExpense, editingQueuedItem, currentUserId, group.id]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -600,6 +777,8 @@ function AddExpenseForm({
 
   const hasManualRate = manualRate.trim() !== '';
   const manualRateValid = !hasManualRate || isValidPositiveDecimalRate(manualRate);
+  const isForeignPendingFx =
+    isForeign && (readOnlyOffline || Boolean(editingQueuedItem)) && fetchRateOnSync && !hasManualRate;
   const activeRate = hasManualRate
     ? manualRateValid
       ? manualRate.trim()
@@ -611,6 +790,8 @@ function AddExpenseForm({
       : null
     : inputAmountMinor;
   const canonicalAmountMinor = isItemized ? itemizedTotal : convertedCanonicalMinor;
+  const splitAmountMinor = isForeignPendingFx ? inputAmountMinor : canonicalAmountMinor;
+  const splitCurrency = isForeignPendingFx ? currency : groupCurrency;
 
   const handleCurrencyChange = (nextCurrency: SupportedCurrency) => {
     if (nextCurrency !== currency) {
@@ -618,6 +799,7 @@ function AddExpenseForm({
     }
     setCurrency(nextCurrency);
     setManualRate('');
+    setFetchRateOnSync(readOnlyOffline || Boolean(editingQueuedItem));
     setError('');
     if (nextCurrency !== groupCurrency) {
       setRepeatMonthly(false);
@@ -635,12 +817,12 @@ function AddExpenseForm({
     description,
     expenseDate,
     amountMinor: canonicalAmountMinor,
-    enabled: !readOnlyOffline,
+    enabled: !readOnlyOffline && !editingQueuedItem,
   });
 
   // Auto-suggest category, tags & icon as payee or description is typed (description beats payee).
   useEffect(() => {
-    if (duplicateExpense !== null || readOnlyOffline) {
+    if (duplicateExpense !== null || editingQueuedItem !== null || readOnlyOffline) {
       return;
     }
     const p = payee.trim();
@@ -687,7 +869,7 @@ function AddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense, readOnlyOffline]);
+  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense, editingQueuedItem, readOnlyOffline]);
 
   const validateForeignRate = (): string | null => {
     if (!isForeign) {
@@ -696,7 +878,13 @@ function AddExpenseForm({
     if (hasManualRate && !manualRateValid) {
       return 'Enter a valid positive decimal exchange rate.';
     }
+    if (isForeignPendingFx) {
+      return null;
+    }
     if (!activeRate) {
+      if (readOnlyOffline || editingQueuedItem) {
+        return 'Enter a manual exchange rate or enable "Fetch exchange rate on sync".';
+      }
       return fx.error
         ? 'Exchange rate lookup failed — enter a manual rate override to continue.'
         : 'Waiting for exchange rate lookup. Please wait or enter a manual rate override.';
@@ -705,6 +893,97 @@ function AddExpenseForm({
       return `Converted amount rounds to ${formatMinor(0, groupCurrency)} and cannot be saved.`;
     }
     return null;
+  };
+
+  const submitOrQueueExpense = async (
+    targetGroupId: string,
+    body: Parameters<typeof api.createExpense>[1],
+    fxPending: boolean,
+  ) => {
+    if (editingQueuedItem) {
+      const prevItems = updateQueuedExpense(currentUserId, editingQueuedItem.id, {
+        payload: body,
+        groupCurrency,
+        fxPending,
+        status: 'pending',
+        errorMessage: undefined,
+      });
+      const updated = prevItems.find((it) => it.id === editingQueuedItem.id);
+      if (updated && updated.status === 'pending' && !updated.errorMessage) {
+        onQueued(updated, 'updated');
+      } else {
+        setError('Could not update queued expense (device storage may be full or disabled).');
+      }
+      return;
+    }
+
+    const idempotencyKey = generateIdempotencyKey();
+
+    const queueLocally = (
+      queuedBody: Parameters<typeof api.createExpense>[1],
+      queuedFxPending: boolean,
+    ) => {
+      const res = enqueueExpense({
+        id: idempotencyKey,
+        userId: currentUserId,
+        groupId: targetGroupId,
+        payload: queuedBody,
+        groupCurrency,
+        fxPending: queuedFxPending,
+      });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      onQueued(res.item, 'created');
+    };
+
+    if (readOnlyOffline) {
+      queueLocally(body, fxPending);
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const proceed = await dupCheck.confirmBeforeSubmit();
+      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
+        return;
+      }
+      const created = await api.createExpense(targetGroupId, body, idempotencyKey);
+      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
+        return;
+      }
+      onCreated(created);
+    } catch (err) {
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        if (isNetworkError(err)) {
+          const isExactForeign =
+            isForeign &&
+            !hasManualRate &&
+            body.split_mode === 'exact' &&
+            Boolean(body.exact_minor && Object.keys(body.exact_minor).length > 0);
+          if (isExactForeign && activeRate) {
+            queueLocally(
+              { ...body, fx_rate: activeRate, fx_rate_date: expenseDate },
+              false,
+            );
+            return;
+          }
+          const fallbackFxPending = isForeign && !hasManualRate;
+          queueLocally(body, fallbackFxPending);
+          return;
+        }
+        const message = err instanceof Error ? err.message : 'Failed to create expense.';
+        expandIfHiddenFieldError(message);
+        setError(message);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+        setSubmitting(false);
+      }
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -784,14 +1063,9 @@ function AddExpenseForm({
           tip_minor: stored.tipMinor ?? 0,
         };
       }
-      submittingRef.current = true;
-      setSubmitting(true);
-      try {
-        const proceed = await dupCheck.confirmBeforeSubmit();
-        if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
-          return;
-        }
-        const created = await api.createExpense(targetGroupId, {
+      await submitOrQueueExpense(
+        targetGroupId,
+        {
           payee: trimmedPayee || undefined,
           description: desc || undefined,
           expense_date: expenseDate,
@@ -807,31 +1081,17 @@ function AddExpenseForm({
           comment: comment.trim() || undefined,
           repeat_monthly: !isForeign && repeatMonthly ? true : undefined,
           recurring_frequency: !isForeign && repeatMonthly ? repeatFrequency : undefined,
-        });
-        if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
-          return;
-        }
-        onCreated(created);
-      } catch (err) {
-        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-          const message = err instanceof Error ? err.message : 'Failed to create expense.';
-          expandIfHiddenFieldError(message);
-          setError(message);
-        }
-      } finally {
-        submittingRef.current = false;
-        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-          setSubmitting(false);
-        }
-      }
+        },
+        isForeignPendingFx,
+      );
       return;
     }
 
     const compiled = compileSplitDraft(
       splitDraft,
       group.members,
-      itemized ? null : canonicalAmountMinor,
-      groupCurrency,
+      itemized ? null : splitAmountMinor,
+      splitCurrency,
       paidBy,
     );
     if (compiled.error || !compiled.payload) {
@@ -840,14 +1100,9 @@ function AddExpenseForm({
       return;
     }
 
-    submittingRef.current = true;
-    setSubmitting(true);
-    try {
-      const proceed = await dupCheck.confirmBeforeSubmit();
-      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
-        return;
-      }
-      const created = await api.createExpense(targetGroupId, {
+    await submitOrQueueExpense(
+      targetGroupId,
+      {
         payee: trimmedPayee || undefined,
         description: desc || undefined,
         expense_date: expenseDate,
@@ -870,23 +1125,9 @@ function AddExpenseForm({
         comment: comment.trim() || undefined,
         repeat_monthly: !itemized && !isForeign && repeatMonthly ? true : undefined,
         recurring_frequency: !itemized && !isForeign && repeatMonthly ? repeatFrequency : undefined,
-      });
-      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
-        return;
-      }
-      onCreated(created);
-    } catch (err) {
-      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-        const message = err instanceof Error ? err.message : 'Failed to create expense.';
-        expandIfHiddenFieldError(message);
-        setError(message);
-      }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-        setSubmitting(false);
-      }
-    }
+      },
+      isForeignPendingFx,
+    );
   };
 
   const handleRequestReplace = async (match: DuplicateMatchDTO) => {
@@ -1275,9 +1516,10 @@ function AddExpenseForm({
         </div>
       )}
 
-      {readOnlyOffline && (
+      {readOnlyOffline && !editingQueuedItem && (
         <div className="alert" role="status">
-          Offline mode — your changes auto-save locally as a draft. Reconnect to submit.
+          Offline mode — saving will queue this expense on your device and sync automatically when
+          you reconnect.
         </div>
       )}
 
@@ -1392,20 +1634,52 @@ function AddExpenseForm({
       </div>
 
       {isForeign && (
-        <FxRateFields
-          idPrefix="add-exp"
-          sourceCurrency={currency}
-          targetCurrency={groupCurrency}
-          sourceAmountMinor={inputAmountMinor}
-          fetchedRate={fx.fetchedRate}
-          loading={fx.loading}
-          fetchError={fx.error}
-          manualRate={manualRate}
-          onManualRateChange={setManualRate}
-          onRetryFetch={fx.retry}
-          disabled={submitting}
-          previewLabel={`Converted total (${groupCurrency})`}
-        />
+        <>
+          {(readOnlyOffline || editingQueuedItem) && (
+            <div className="field">
+              <label className="checkbox-pill">
+                <input
+                  type="checkbox"
+                  checked={fetchRateOnSync}
+                  disabled={submitting}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setFetchRateOnSync(checked);
+                    if (checked) {
+                      setManualRate('');
+                    }
+                    setError('');
+                  }}
+                />
+                <span>Fetch exchange rate on sync</span>
+              </label>
+              <span className="hint">
+                {fetchRateOnSync
+                  ? `Leave blank to fetch the ${currency} → ${groupCurrency} rate automatically when syncing.`
+                  : 'Enter a manual rate override below to lock in the conversion offline.'}
+              </span>
+            </div>
+          )}
+          <FxRateFields
+            idPrefix="add-exp"
+            sourceCurrency={currency}
+            targetCurrency={groupCurrency}
+            sourceAmountMinor={inputAmountMinor}
+            fetchedRate={fx.fetchedRate}
+            loading={fx.loading}
+            fetchError={fx.error}
+            manualRate={manualRate}
+            onManualRateChange={(val) => {
+              setManualRate(val);
+              if (val.trim() !== '') {
+                setFetchRateOnSync(false);
+              }
+            }}
+            onRetryFetch={fx.retry}
+            disabled={submitting}
+            previewLabel={`Converted total (${groupCurrency})`}
+          />
+        </>
       )}
 
       <div className="form-row-2">
@@ -1617,8 +1891,8 @@ function AddExpenseForm({
                 members={group.members}
                 draft={splitDraft}
                 onChange={setSplitDraft}
-                amountMinor={canonicalAmountMinor}
-                currency={groupCurrency}
+                amountMinor={splitAmountMinor}
+                currency={splitCurrency}
                 paidByUserId={paidBy}
                 idPrefix="add-exp-split"
                 disableItemized={isForeign}
@@ -1772,17 +2046,21 @@ function AddExpenseForm({
         <button
           type="submit"
           className="btn btn-primary"
-          disabled={readOnlyOffline || submitting || replacingId !== null}
+          disabled={submitting || replacingId !== null}
         >
-          {readOnlyOffline
-            ? 'Reconnect to save'
-            : submitting
-              ? dupCheck.checking
-                ? 'Checking…'
-                : 'Adding…'
-              : dupCheck.hasMatches
-                ? 'Add Anyway'
-                : 'Add Expense'}
+          {editingQueuedItem
+            ? readOnlyOffline
+              ? 'Save Changes'
+              : 'Save & Sync'
+            : readOnlyOffline
+              ? 'Save Offline'
+              : submitting
+                ? dupCheck.checking
+                  ? 'Checking…'
+                  : 'Adding…'
+                : dupCheck.hasMatches
+                  ? 'Add Anyway'
+                  : 'Add Expense'}
         </button>
       </div>
     </form>
