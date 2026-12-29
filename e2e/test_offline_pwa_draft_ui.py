@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Playwright E2E tests for #352: Offline PWA read-only cache and AddExpenseDialog draft persistence."""
+"""Playwright E2E tests for Offline PWA cached view, offline UI freeze, and AddExpenseDialog draft persistence."""
 
 from __future__ import annotations
 
@@ -148,19 +148,22 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         )
         assert not console_errors, f"Pre-offline console errors: {console_errors}"
 
-        # 3. Go offline -> reload -> verify cached app shell + read-only offline banner + cached ledger.
+        # 3. Go offline -> reload -> verify cached app shell + Offline mode banner + frozen controls + cached ledger.
         context.set_offline(True)
         page.reload(wait_until="domcontentloaded")
-        expect(page.get_by_text("Offline — read-only view.", exact=False)).to_be_visible(timeout=10_000)
-        expect(page.get_by_text("Offline · Read-only")).to_be_visible()
+        expect(page.get_by_text("Offline mode.", exact=False)).to_be_visible(timeout=10_000)
+        expect(page.get_by_text("Offline · Cached")).to_be_visible()
         expect(page.locator("article").filter(has_text="Garage Parking").first).to_be_visible(timeout=10_000)
         expect(page.get_by_role("button", name="Scan Receipt")).to_be_disabled()
-        expect(page.get_by_role("button", name="+ Draft Expense")).to_be_visible()
+        expect(page.get_by_role("button", name="+ Add Expense")).to_be_enabled()
+        expect(page.get_by_role("button", name="Select", exact=True)).to_be_disabled()
+        expect(page.get_by_role("tab", name="Spending")).to_be_disabled()
+        expect(page.get_by_role("tab", name="Settings")).to_be_disabled()
 
         # Retry while STILL offline must keep cached view intact without red error alerts.
         page.get_by_role("button", name="Retry").click()
         page.wait_for_timeout(500)
-        expect(page.get_by_text("Offline — read-only view.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Offline mode.", exact=False)).to_be_visible()
         expect(page.locator("article").filter(has_text="Garage Parking").first).to_be_visible()
         expect(page.locator(".alert-danger")).to_have_count(0)
         maybe_shot(page, shot_dir, "pr352-offline-readonly.png")
@@ -171,10 +174,31 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         assert overflow <= 1, f"Mobile horizontal overflow in offline mode: {overflow}px"
         page.set_viewport_size({"width": 1280, "height": 900})
 
-        # 4. Come back online -> automatic online recovery (or Retry) restores live mode -> sign out clears snapshot & drafts.
+        # 4. Come back online -> automatic online recovery restores live mode & re-enables tabs/Select.
         context.set_offline(False)
-        expect(page.get_by_text("Offline — read-only view.", exact=False)).not_to_be_visible(timeout=10_000)
+        expect(page.get_by_text("Offline mode.", exact=False)).not_to_be_visible(timeout=10_000)
         expect(page.get_by_role("button", name="Scan Receipt")).to_be_enabled(timeout=10_000)
+        expect(page.get_by_role("button", name="Select", exact=True)).to_be_enabled(timeout=10_000)
+        expect(page.get_by_role("tab", name="Spending")).to_be_enabled(timeout=10_000)
+        expect(page.get_by_role("tab", name="Settings")).to_be_enabled(timeout=10_000)
+
+        # 5. Open an expense, go offline -> verify ItemDetailView shows offline notice and freezes Edit/Delete/Post.
+        page.locator("article").filter(has_text="Garage Parking").first.get_by_role("button").first.click()
+        expect(page.get_by_role("button", name="Edit", exact=True)).to_be_enabled(timeout=10_000)
+        context.set_offline(True)
+        expect(
+            page.get_by_text("Offline — reconnect to edit, comment, or modify this expense.")
+        ).to_be_visible(timeout=10_000)
+        expect(page.get_by_role("button", name="Edit", exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="Delete", exact=True)).to_be_disabled()
+        page.locator("#detail-comment-input").fill("Offline draft comment")
+        expect(page.get_by_role("button", name="Post", exact=True)).to_be_disabled()
+        expect(page.get_by_text("Offline — reconnect to post your comment.")).to_be_visible()
+        expect(page.get_by_role("button", name="Duplicate", exact=True)).to_be_enabled()
+        context.set_offline(False)
+        expect(page.get_by_role("button", name="Edit", exact=True)).to_be_enabled(timeout=10_000)
+        page.get_by_role("button", name="Back to Ledger").click()
+        expect(page.get_by_role("button", name="+ Add Expense")).to_be_visible(timeout=10_000)
 
         page.get_by_role("button", name="Open menu").click()
         page.get_by_role("button", name="Sign out").click()

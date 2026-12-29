@@ -3654,7 +3654,9 @@ export function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const order: ActiveTab[] = ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'];
+    const order: ActiveTab[] = offlineSnapshotSavedAt
+      ? ['ledger']
+      : ['ledger', 'spending', 'activity', 'import', 'recurring', 'settings'];
     const refs: Record<ActiveTab, RefObject<HTMLButtonElement | null>> = {
       ledger: ledgerTabRef,
       spending: spendingTabRef,
@@ -4135,6 +4137,9 @@ export function App() {
     );
   }
 
+  const isOffline = Boolean(offlineSnapshotSavedAt) || !isBrowserOnline;
+  const uncachedTabsDisabled = Boolean(offlineSnapshotSavedAt);
+
   return (
     <div className="app-container">
       {renderAdminMaintenanceBanner(false)}
@@ -4158,6 +4163,7 @@ export function App() {
           mcpEnabled={mcpConfig.enabled}
           onOpenConnectedApps={() => setConnectedAppsOpen(true)}
           onLogout={() => void handleLogout()}
+          offline={isOffline}
         />
       </header>
 
@@ -4166,14 +4172,14 @@ export function App() {
           <span>
             {offlineSnapshotSavedAt ? (
               <>
-                <strong>Offline — read-only view.</strong> Showing cached snapshot from{' '}
+                <strong>Offline mode.</strong> Showing cached snapshot from{' '}
                 {new Date(offlineSnapshotSavedAt).toLocaleString(undefined, {
                   month: 'short',
                   day: 'numeric',
                   hour: 'numeric',
                   minute: '2-digit',
-                })}
-                .
+                })}{' '}
+                — new expenses will queue on this device and sync automatically when you reconnect.
               </>
             ) : (
               <>
@@ -4240,6 +4246,8 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-primary"
+                  disabled={isOffline}
+                  title={isOffline ? 'Requires an internet connection' : undefined}
                   onClick={() => setNewGroupOpen(true)}
                 >
                   + Create Group
@@ -4304,6 +4312,7 @@ export function App() {
             onMutated={bumpMutationRefresh}
             refreshTick={refreshTick}
             onEditingChange={setInlineEditActive}
+            offline={isOffline}
           />
         ) : selectedCheckpointId && syncedGroup ? (
           <SettlementDetailView
@@ -4355,6 +4364,7 @@ export function App() {
             onLoadedTitle={setRecurringRuleTitle}
             refreshTick={refreshTick}
             onEditingChange={setInlineEditActive}
+            offline={isOffline}
           />
         ) : (
           <>
@@ -4363,7 +4373,7 @@ export function App() {
                 group={syncedGroup}
                 ledger={syncedLedger}
                 currentUserId={user.id}
-                readOnlyOffline={Boolean(offlineSnapshotSavedAt) || !isBrowserOnline}
+                readOnlyOffline={isOffline}
                 pendingSyncCount={activeGroupQueuedItems.length}
                 onAddExpense={() => {
                   setDuplicateExpense(null);
@@ -4404,6 +4414,8 @@ export function App() {
                 aria-selected={tab === 'spending'}
                 aria-controls="panel-spending"
                 tabIndex={tab === 'spending' ? 0 : -1}
+                disabled={uncachedTabsDisabled}
+                title={uncachedTabsDisabled ? 'Available when online' : undefined}
                 onClick={() => switchTab('spending')}
               >
                 Spending
@@ -4417,6 +4429,8 @@ export function App() {
                 aria-selected={tab === 'activity'}
                 aria-controls="panel-activity"
                 tabIndex={tab === 'activity' ? 0 : -1}
+                disabled={uncachedTabsDisabled}
+                title={uncachedTabsDisabled ? 'Available when online' : undefined}
                 onClick={() => switchTab('activity')}
               >
                 Activity
@@ -4430,6 +4444,8 @@ export function App() {
                 aria-selected={tab === 'import'}
                 aria-controls="panel-import"
                 tabIndex={tab === 'import' ? 0 : -1}
+                disabled={uncachedTabsDisabled}
+                title={uncachedTabsDisabled ? 'Available when online' : undefined}
                 onClick={() => switchTab('import')}
               >
                 Import
@@ -4455,6 +4471,8 @@ export function App() {
                 aria-selected={tab === 'recurring'}
                 aria-controls="panel-recurring"
                 tabIndex={tab === 'recurring' ? 0 : -1}
+                disabled={uncachedTabsDisabled}
+                title={uncachedTabsDisabled ? 'Available when online' : undefined}
                 onClick={() => switchTab('recurring')}
               >
                 Recurring
@@ -4468,6 +4486,8 @@ export function App() {
                 aria-selected={tab === 'settings'}
                 aria-controls="panel-settings"
                 tabIndex={tab === 'settings' ? 0 : -1}
+                disabled={uncachedTabsDisabled}
+                title={uncachedTabsDisabled ? 'Available when online' : undefined}
                 onClick={() => switchTab('settings')}
               >
                 Settings
@@ -4539,6 +4559,7 @@ export function App() {
                     onOpenRecurring={(rid, opts) =>
                       handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
                     }
+                    offline={isOffline}
                   />
                 ) : (
                   <div className="card">
@@ -4603,6 +4624,7 @@ export function App() {
                   trendMonths={spendingTrendMonths}
                   onChangeTrendMonths={setSpendingTrendMonths}
                   refreshTick={refreshTick}
+                  offline={isOffline}
                 />
               </div>
             ) : tab === 'activity' ? (
@@ -4623,6 +4645,7 @@ export function App() {
                   onOpenRecurring={(rid) =>
                     handleOpenRecurring(rid, { origin: 'activity' })
                   }
+                  offline={isOffline}
                 />
               </div>
             ) : tab === 'import' ? (
@@ -4648,6 +4671,7 @@ export function App() {
                     onDraftsChanged={bumpImportDrafts}
                     onCommitted={bumpMutationRefresh}
                     onViewLedger={() => switchTab('ledger')}
+                    offline={isOffline}
                   />
                 ) : (
                   <div className="card">
@@ -4679,6 +4703,7 @@ export function App() {
                     }
                     onRecurringCreated={bumpMutationRefresh}
                     busyRecurringIds={busyRecurringIds}
+                    offline={isOffline}
                   />
                 ) : (
                   <div className="card">
@@ -4707,6 +4732,7 @@ export function App() {
                     }}
                     onOpenInvite={() => setInvitePartnerOpen(true)}
                     onOpenAddMember={() => setAddMemberOpen(true)}
+                    offline={isOffline}
                   />
                 ) : (
                   <div className="card">
@@ -4897,7 +4923,8 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={busyRecurringIds.has(stopConfirmTarget.rule.id)}
+                disabled={isOffline || busyRecurringIds.has(stopConfirmTarget.rule.id)}
+                title={isOffline ? 'Requires an internet connection' : undefined}
                 onClick={handleConfirmStopRecurring}
               >
                 Stop repeating
@@ -4933,6 +4960,8 @@ export function App() {
         confirmVariant="primary"
         busy={skipConfirmTarget ? busyRecurringIds.has(skipConfirmTarget.id) : false}
         busyLabel="Skipping…"
+        confirmDisabled={isOffline}
+        confirmDisabledTitle="Requires an internet connection"
         error={skipConfirmError}
         onConfirm={handleConfirmSkipRecurring}
         onCancel={() => {

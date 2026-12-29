@@ -98,6 +98,7 @@ interface SpendingViewProps {
   trendMonths: TrendWindowMonths;
   onChangeTrendMonths: (next: TrendWindowMonths) => void;
   refreshTick: number;
+  offline?: boolean;
 }
 
 const PERIOD_TITLES: Record<SpendingPeriod, string> = {
@@ -202,6 +203,7 @@ export function SpendingView({
   trendMonths,
   onChangeTrendMonths,
   refreshTick,
+  offline = false,
 }: SpendingViewProps) {
   const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
   const [budgetsDialogOpen, setBudgetsDialogOpen] = useState(false);
@@ -1057,6 +1059,8 @@ export function SpendingView({
                   type="button"
                   className="btn btn-sm"
                   aria-haspopup="dialog"
+                  disabled={offline}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => setBudgetsDialogOpen(true)}
                 >
                   Budgets
@@ -1065,6 +1069,8 @@ export function SpendingView({
                   type="button"
                   className="btn btn-sm"
                   aria-haspopup="dialog"
+                  disabled={offline}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => setExportDialogFormat('csv')}
                 >
                   Export CSV
@@ -1073,6 +1079,8 @@ export function SpendingView({
                   type="button"
                   className="btn btn-sm"
                   aria-haspopup="dialog"
+                  disabled={offline}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => setExportDialogFormat('json')}
                 >
                   Export JSON
@@ -1239,6 +1247,7 @@ export function SpendingView({
             groupCategoryIcons={groupCategoryIcons}
             onEdit={() => setBudgetsDialogOpen(true)}
             onSelectCategory={handleBarSelectCategory}
+            offline={offline}
           />
         )}
 
@@ -2044,6 +2053,7 @@ export function SpendingView({
             currency={budgetsStatus?.currency || groupCurrency || 'USD'}
             status={budgetsStatus?.group_id === groupId ? budgetsStatus : null}
             availableCategories={availableCategories}
+            offline={offline}
             onClose={() => setBudgetsDialogOpen(false)}
             onSaved={(updated) => {
               if (updated.group_id === groupId && updated.month === month) {

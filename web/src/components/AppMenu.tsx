@@ -17,6 +17,7 @@ interface AppMenuProps {
   mcpEnabled?: boolean;
   onOpenConnectedApps?: () => void;
   onLogout: () => void;
+  offline?: boolean;
 }
 
 export function AppMenu({
@@ -34,6 +35,7 @@ export function AppMenu({
   mcpEnabled = false,
   onOpenConnectedApps,
   onLogout,
+  offline = false,
 }: AppMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -126,6 +128,8 @@ export function AppMenu({
                       type="button"
                       className="app-menu-item"
                       aria-current={isActive ? 'true' : undefined}
+                      disabled={offline && !isActive}
+                      title={offline && !isActive ? 'Requires an internet connection' : undefined}
                       onClick={() => {
                         onClose();
                         onSelectGroup(g.id);
@@ -152,6 +156,8 @@ export function AppMenu({
           <button
             type="button"
             className="app-menu-item app-menu-item-action"
+            disabled={offline}
+            title={offline ? 'Requires an internet connection' : undefined}
             onClick={() => {
               onClose();
               onNewGroup();
@@ -174,6 +180,8 @@ export function AppMenu({
                         type="button"
                         className="app-menu-item"
                         aria-pressed={isCurrent}
+                        disabled={offline}
+                        title={offline ? 'Requires an internet connection' : undefined}
                         onClick={() => {
                           onClose();
                           onDevSwitch(u.id);
@@ -203,6 +211,8 @@ export function AppMenu({
             <button
               type="button"
               className="app-menu-item app-menu-profile-btn"
+              disabled={offline}
+              title={offline ? 'Requires an internet connection' : undefined}
               onClick={() => {
                 onClose();
                 onOpenProfile();
@@ -221,6 +231,8 @@ export function AppMenu({
               <button
                 type="button"
                 className="app-menu-item"
+                disabled={offline}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => {
                   onClose();
                   onOpenConnectedApps();

@@ -83,6 +83,7 @@ interface ImportViewProps {
   onDraftsChanged: () => void;
   onCommitted: () => void;
   onViewLedger: () => void;
+  offline?: boolean;
 }
 
 interface ParentExpenseOption {
@@ -585,6 +586,7 @@ export function ImportView({
   onDraftsChanged,
   onCommitted,
   onViewLedger,
+  offline = false,
 }: ImportViewProps) {
   const fileInputId = useId();
   const headingId = useId();
@@ -1968,7 +1970,7 @@ export function ImportView({
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (globalBusy) {
+    if (offline || globalBusy) {
       return;
     }
     const file = e.dataTransfer.files?.[0];
@@ -2376,6 +2378,13 @@ export function ImportView({
         {statusMessage}
       </div>
 
+      {offline && (
+        <div className="alert alert-warn" role="status" aria-live="polite">
+          Offline — statement import requires an internet connection.
+        </div>
+      )}
+
+      <fieldset className="offline-fieldset stack-md" disabled={offline}>
       {/* Zero-retention Upload Card */}
       <section className="card stack-sm" aria-labelledby={headingId}>
         <div className="flex-between">
@@ -2531,6 +2540,7 @@ export function ImportView({
           </div>
         )}
       </section>
+      </fieldset>
 
       {/* Commit Success Banner */}
       {commitSuccess && (
@@ -2612,6 +2622,7 @@ export function ImportView({
 
       {/* Batch Draft Review Editor */}
       {activeDraft && draftStats && (
+        <fieldset className="offline-fieldset stack-md" disabled={offline}>
         <section
           className="card stack-md import-review-card"
           aria-labelledby={reviewHeadingId}
@@ -3689,6 +3700,7 @@ export function ImportView({
             </nav>
           )}
         </section>
+        </fieldset>
       )}
 
       {/* Discard Draft Confirmation Modal (Cancel focused by default; locked while deleting) */}
@@ -3726,7 +3738,8 @@ export function ImportView({
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={discarding}
+                disabled={offline || discarding}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => void handleConfirmDiscardDraft()}
               >
                 {discarding ? 'Discarding…' : 'Discard Draft'}
@@ -3770,7 +3783,8 @@ export function ImportView({
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={discardingRow}
+                disabled={offline || discardingRow}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => void handleConfirmDiscardRow()}
               >
                 {discardingRow ? 'Removing…' : 'Discard Row'}
@@ -3927,7 +3941,8 @@ export function ImportView({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={committing}
+                disabled={offline || committing}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => void handleCommitSelected(true)}
               >
                 {committing ? 'Committing…' : 'Confirm Commit'}

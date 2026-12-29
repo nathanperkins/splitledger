@@ -41,6 +41,7 @@ interface GroupSettingsViewProps {
   onGroupUpdated: (group: GroupDetailDTO) => void;
   onOpenInvite: () => void;
   onOpenAddMember: () => void;
+  offline?: boolean;
 }
 
 function canonicalSplitSignature(group: GroupDetailDTO): string {
@@ -79,6 +80,7 @@ export function GroupSettingsView({
   onGroupUpdated,
   onOpenInvite,
   onOpenAddMember,
+  offline = false,
 }: GroupSettingsViewProps) {
   const isOwner = group.members.some((m) => m.id === currentUserId && m.role === 'owner');
   const realMembers = group.members.filter((m) => !m.is_stub);
@@ -86,19 +88,28 @@ export function GroupSettingsView({
 
   return (
     <section className="stack-md" aria-label="Group settings">
+      {offline && (
+        <div className="alert alert-warn" role="status" aria-live="polite">
+          Offline — group settings require an internet connection to save changes.
+        </div>
+      )}
+      <fieldset className="offline-fieldset stack-md" disabled={offline}>
       <GeneralSettingsCard
         key={group.id}
         group={group}
         hasFinancialHistory={hasFinancialHistory || recurringRules.length > 0}
         onGroupUpdated={onGroupUpdated}
       />
+      </fieldset>
 
       <CategoriesSettingsCard
         key={`cats-${group.id}`}
         group={group}
         onGroupUpdated={onGroupUpdated}
+        offline={offline}
       />
 
+      <fieldset className="offline-fieldset stack-md" disabled={offline}>
       <DefaultSplitSettingsCard
         key={`split-${group.id}`}
         group={group}
@@ -185,12 +196,14 @@ export function GroupSettingsView({
       </section>
 
       <DataBackupsCard key={`backups-${group.id}`} group={group} />
+      </fieldset>
 
       {mergeStub && (
         <MergeStubMemberDialog
           group={group}
           stubMember={mergeStub}
           realMembers={realMembers}
+          offline={offline}
           onClose={() => setMergeStub(null)}
           onMerged={(updated) => {
             setMergeStub(null);
@@ -773,9 +786,11 @@ function hasControlChar(raw: string): boolean {
 function CategoriesSettingsCard({
   group,
   onGroupUpdated,
+  offline = false,
 }: {
   group: GroupDetailDTO;
   onGroupUpdated: (group: GroupDetailDTO) => void;
+  offline?: boolean;
 }) {
   const inputId = useId();
   const iconInputId = useId();
@@ -983,6 +998,7 @@ function CategoriesSettingsCard({
 
   return (
     <section className="card stack-md" aria-labelledby="settings-categories-heading">
+      <fieldset className="offline-fieldset stack-md" disabled={offline}>
       <div className="flex-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
         <div style={{ minWidth: 0 }}>
           <h2 id="settings-categories-heading" className="settings-heading">
@@ -1179,6 +1195,7 @@ function CategoriesSettingsCard({
           {savedMsg}
         </div>
       </form>
+      </fieldset>
 
       <ConfirmDialog
         open={pendingRemoveCategory !== null}
@@ -1195,6 +1212,8 @@ function CategoriesSettingsCard({
         confirmVariant="danger"
         busy={saving}
         busyLabel="Removing…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
         error={removeCategoryError}
         onConfirm={() => {
           if (pendingRemoveCategory) {
@@ -1214,6 +1233,7 @@ interface MergeStubMemberDialogProps {
   group: GroupDetailDTO;
   stubMember: GroupMemberDTO;
   realMembers: GroupMemberDTO[];
+  offline?: boolean;
   onClose: () => void;
   onMerged: (updated: GroupDetailDTO) => void;
 }
@@ -1222,6 +1242,7 @@ function MergeStubMemberDialog({
   group,
   stubMember,
   realMembers,
+  offline = false,
   onClose,
   onMerged,
 }: MergeStubMemberDialogProps) {
@@ -1263,6 +1284,10 @@ function MergeStubMemberDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setSubmitError("You're offline — reconnect to merge placeholder members.");
+      return;
+    }
     if (!targetUserId || submitting) {
       return;
     }
@@ -1373,7 +1398,12 @@ function MergeStubMemberDialog({
           <button type="button" className="btn" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting || !targetUserId}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={offline || submitting || !targetUserId}
+            title={offline ? 'Requires an internet connection' : undefined}
+          >
             {submitting ? 'Merging…' : 'Confirm Merge'}
           </button>
         </div>

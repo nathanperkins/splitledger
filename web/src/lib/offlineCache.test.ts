@@ -130,6 +130,8 @@ describe('offlineCache', () => {
 
   it('distinguishes network failures from HTTP errors', () => {
     assert.equal(isNetworkError(new TypeError('Failed to fetch')), true);
+    assert.equal(isNetworkError(new TypeError("You're offline — reconnect to continue.")), true);
+    assert.equal(isNetworkError(new TypeError('Network error — check your connection and try again.')), true);
     assert.equal(isNetworkError({ status: 401, message: 'unauthorized' }), false);
     assert.equal(isNetworkError({ status: 500, message: 'server error' }), false);
   });

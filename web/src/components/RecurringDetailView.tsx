@@ -70,6 +70,7 @@ interface RecurringDetailViewProps {
   onLoadedTitle?: (title: string) => void;
   refreshTick?: number;
   onEditingChange?: (editing: boolean) => void;
+  offline?: boolean;
 }
 
 function summarizeRuleSplit(
@@ -208,6 +209,7 @@ export function RecurringDetailView({
   onLoadedTitle,
   refreshTick = 0,
   onEditingChange,
+  offline = false,
 }: RecurringDetailViewProps) {
   const currency = normalizeCurrency(groupCurrency);
   const symbol = currencySymbol(currency);
@@ -500,6 +502,10 @@ export function RecurringDetailView({
 
   const handleConfirmDue = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setActionError("You're offline — reconnect to confirm recurring bills.");
+      return;
+    }
     if (!detail || !detail.rule.active || !detail.rule.is_due || busyRecurringIds.has(detail.rule.id)) {
       return;
     }
@@ -545,6 +551,10 @@ export function RecurringDetailView({
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
+    if (offline) {
+      setSaveError("You're offline — reconnect to save changes.");
+      return;
+    }
     if (!detail || saving) {
       return;
     }
@@ -1055,6 +1065,11 @@ export function RecurringDetailView({
         />
       </div>
 
+      {offline && (
+        <div className="alert alert-warn" role="status" aria-live="polite">
+          Offline — reconnect to modify recurring bills.
+        </div>
+      )}
       {(statusMsg || externalStatus) && (
         <div className="alert alert-ok" role="status" aria-live="polite">
           {statusMsg || externalStatus}
@@ -1124,7 +1139,8 @@ export function RecurringDetailView({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={busy}
+                  disabled={offline || busy}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={handleOpenEdit}
                 >
                   Edit Rule
@@ -1132,7 +1148,8 @@ export function RecurringDetailView({
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
-                  disabled={busy}
+                  disabled={offline || busy}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => onStopRecurring(rule)}
                 >
                   {busy ? 'Stopping…' : 'Stop repeating'}
@@ -1175,7 +1192,7 @@ export function RecurringDetailView({
                     step={amountStep}
                     min={amountStep}
                     required
-                    disabled={busy}
+                    disabled={offline || busy}
                     aria-invalid={dueError ? 'true' : undefined}
                     aria-describedby={dueError ? dueErrId : undefined}
                     className="input input-compact mono tabular recurring-due-amount-input"
@@ -1199,14 +1216,16 @@ export function RecurringDetailView({
                 <button
                   type="submit"
                   className="btn btn-primary btn-sm"
-                  disabled={busy}
+                  disabled={offline || busy}
+                  title={offline ? 'Requires an internet connection' : undefined}
                 >
                   {busy ? 'Saving…' : 'Confirm'}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={busy}
+                  disabled={offline || busy}
+                  title={offline ? 'Requires an internet connection' : undefined}
                   onClick={() => onSkipRecurring(rule)}
                 >
                   Skip
@@ -1436,7 +1455,8 @@ export function RecurringDetailView({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={saving}
+                disabled={offline || saving}
+                title={offline ? 'Requires an internet connection' : undefined}
               >
                 {saving ? 'Saving…' : 'Save Changes'}
               </button>
@@ -1539,6 +1559,8 @@ export function RecurringDetailView({
           <button
             type="button"
             className="btn btn-sm"
+            disabled={offline}
+            title={offline ? 'Requires an internet connection' : undefined}
             onClick={() => {
               setLinkError('');
               setLinkQuery('');
@@ -1564,7 +1586,7 @@ export function RecurringDetailView({
                   type="checkbox"
                   className="recurring-link-checkbox"
                   checked={allInstancesSelected}
-                  disabled={bulkUnlinking || unlinkingId !== null}
+                  disabled={offline || bulkUnlinking || unlinkingId !== null}
                   onChange={handleToggleSelectAllInstances}
                 />
                 <span>Select all ({instances.length})</span>
@@ -1586,7 +1608,8 @@ export function RecurringDetailView({
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    disabled={bulkUnlinking || unlinkingId !== null}
+                    disabled={offline || bulkUnlinking || unlinkingId !== null}
+                    title={offline ? 'Requires an internet connection' : undefined}
                     onClick={() => {
                       setBulkUnlinkError('');
                       setBulkUnlinkConfirmOpen(true);
@@ -1618,7 +1641,7 @@ export function RecurringDetailView({
                         type="checkbox"
                         className="recurring-link-checkbox"
                         checked={checked}
-                        disabled={bulkUnlinking || unlinking}
+                        disabled={offline || bulkUnlinking || unlinking}
                         onChange={() => handleToggleInstance(inst.id)}
                       />
                       <span className="visually-hidden">
@@ -1672,7 +1695,8 @@ export function RecurringDetailView({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm recurring-instance-unlink"
-                      disabled={unlinking || bulkUnlinking}
+                      disabled={offline || unlinking || bulkUnlinking}
+                      title={offline ? 'Requires an internet connection' : undefined}
                       aria-label={`Unlink ${instLabel} from ${fullTitle}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1844,7 +1868,8 @@ export function RecurringDetailView({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={selectedLinks.size === 0 || linking}
+                disabled={offline || selectedLinks.size === 0 || linking}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => void handleBulkAttach()}
               >
                 {linking
@@ -1926,7 +1951,8 @@ export function RecurringDetailView({
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
-                disabled={bulkUnlinking || selectedInstanceCount === 0}
+                disabled={offline || bulkUnlinking || selectedInstanceCount === 0}
+                title={offline ? 'Requires an internet connection' : undefined}
                 onClick={() => void handleBulkDetach()}
               >
                 {bulkUnlinking
@@ -1961,6 +1987,8 @@ export function RecurringDetailView({
         confirmVariant="danger"
         busy={unlinkTarget ? unlinkingId === unlinkTarget.id : false}
         busyLabel="Unlinking…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
         error={unlinkError}
         onConfirm={() => {
           if (unlinkTarget) {

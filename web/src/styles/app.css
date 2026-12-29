@@ -309,8 +309,13 @@ body {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.app-menu-item:hover {
+.app-menu-item:hover:not(:disabled) {
   background-color: var(--color-surface-subtle);
+}
+
+.app-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .app-menu-item[aria-current='true'],
@@ -590,9 +595,21 @@ body {
   white-space: nowrap;
 }
 
-.tab-btn:hover {
+.tab-btn:hover:not(:disabled) {
   color: var(--color-text);
   background-color: var(--color-surface-subtle);
+}
+
+.tab-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.offline-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
 }
 
 .tab-btn:focus-visible {
@@ -754,8 +771,13 @@ body {
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.ledger-view-toggle-btn:hover {
+.ledger-view-toggle-btn:hover:not(:disabled) {
   color: var(--color-text);
+}
+
+.ledger-view-toggle-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .ledger-view-toggle-btn:focus-visible {
