@@ -21,6 +21,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 	"github.com/nathanperkins/splitledger/internal/push"
 )
@@ -562,32 +563,19 @@ func lookupAdminUserIDsByEmail(ctx context.Context, sqlDB *sql.DB, normalizedEma
 	if len(normalizedEmails) == 0 {
 		return nil, nil
 	}
-	placeholders := make([]string, len(normalizedEmails))
-	args := make([]any, len(normalizedEmails))
-	for i, e := range normalizedEmails {
-		placeholders[i] = "?"
-		args[i] = e
+	wanted := make(map[string]struct{}, len(normalizedEmails))
+	for _, e := range normalizedEmails {
+		wanted[e] = struct{}{}
 	}
-	query := fmt.Sprintf(
-		`SELECT id FROM users WHERE is_stub = 0 AND LOWER(TRIM(email)) IN (%s) ORDER BY id ASC`,
-		strings.Join(placeholders, ", "),
-	)
-	rows, err := sqlDB.QueryContext(ctx, query, args...)
+	rows, err := sqlc.New(sqlDB).ListNonStubUserEmails(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
 	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+	for _, row := range rows {
+		if _, ok := wanted[strings.ToLower(strings.TrimSpace(row.Email))]; ok {
+			ids = append(ids, row.ID)
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return ids, nil
 }
@@ -626,37 +614,31 @@ func persistReconciliationRun(
 		}
 	}()
 
-	existing := make(map[string]storedReconciliationFinding)
-	rows, err := conn.QueryContext(stateCtx, `SELECT fingerprint, check_name, severity, first_seen_at, last_seen_at, COALESCE(alerted_severity, '') FROM reconciliation_findings`)
+	qtx := sqlc.New(conn)
+
+	existingRows, err := qtx.ListReconciliationFindingStates(stateCtx)
 	if err != nil {
 		return nil, fmt.Errorf("query existing reconciliation findings: %w", err)
 	}
-	for rows.Next() {
-		var sf storedReconciliationFinding
-		if scanErr := rows.Scan(&sf.fingerprint, &sf.check, &sf.severity, &sf.firstSeenAt, &sf.lastSeenAt, &sf.alertedSeverity); scanErr != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan existing reconciliation finding: %w", scanErr)
+	existing := make(map[string]storedReconciliationFinding, len(existingRows))
+	for _, row := range existingRows {
+		existing[row.Fingerprint] = storedReconciliationFinding{
+			fingerprint:     row.Fingerprint,
+			check:           row.CheckName,
+			severity:        row.Severity,
+			firstSeenAt:     row.FirstSeenAt,
+			lastSeenAt:      row.LastSeenAt,
+			alertedSeverity: row.AlertedSeverity,
 		}
-		existing[sf.fingerprint] = sf
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate existing reconciliation findings: %w", err)
-	}
-	_ = rows.Close()
 
-	if _, err := conn.ExecContext(
-		stateCtx,
-		`INSERT INTO reconciliation_state (id, last_run_at, duration_ms, status, checks_json, total_findings)
-		 VALUES (1, ?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET
-		     last_run_at = excluded.last_run_at,
-		     duration_ms = excluded.duration_ms,
-		     status = excluded.status,
-		     checks_json = excluded.checks_json,
-		     total_findings = excluded.total_findings`,
-		nowStr, durationMS, statusStr, string(checksJSONBytes), totalFindings,
-	); err != nil {
+	if err := qtx.UpsertReconciliationState(stateCtx, sqlc.UpsertReconciliationStateParams{
+		LastRunAt:     sql.NullString{String: nowStr, Valid: true},
+		DurationMs:    durationMS,
+		Status:        statusStr,
+		ChecksJson:    string(checksJSONBytes),
+		TotalFindings: int64(totalFindings),
+	}); err != nil {
 		return nil, fmt.Errorf("upsert reconciliation state: %w", err)
 	}
 
@@ -694,25 +676,19 @@ func persistReconciliationRun(
 			actualMinor = sql.NullInt64{Int64: *f.actualMinor, Valid: true}
 		}
 
-		if _, err := conn.ExecContext(
-			stateCtx,
-			`INSERT INTO reconciliation_findings (
-				fingerprint, check_name, severity, group_id, entity_id,
-				summary, expected_minor, actual_minor, first_seen_at, last_seen_at, alerted_severity
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(fingerprint) DO UPDATE SET
-				check_name = excluded.check_name,
-				severity = excluded.severity,
-				group_id = excluded.group_id,
-				entity_id = excluded.entity_id,
-				summary = excluded.summary,
-				expected_minor = excluded.expected_minor,
-				actual_minor = excluded.actual_minor,
-				last_seen_at = excluded.last_seen_at,
-				alerted_severity = COALESCE(reconciliation_findings.alerted_severity, excluded.alerted_severity)`,
-			f.fingerprint, f.check, f.severity, groupID, entityID,
-			f.summary, expectedMinor, actualMinor, firstSeen, nowStr, alertedSev,
-		); err != nil {
+		if err := qtx.UpsertReconciliationFinding(stateCtx, sqlc.UpsertReconciliationFindingParams{
+			Fingerprint:     f.fingerprint,
+			CheckName:       f.check,
+			Severity:        f.severity,
+			GroupID:         groupID,
+			EntityID:        entityID,
+			Summary:         f.summary,
+			ExpectedMinor:   expectedMinor,
+			ActualMinor:     actualMinor,
+			FirstSeenAt:     firstSeen,
+			LastSeenAt:      nowStr,
+			AlertedSeverity: alertedSev,
+		}); err != nil {
 			return nil, fmt.Errorf("upsert reconciliation finding: %w", err)
 		}
 	}
@@ -722,7 +698,7 @@ func persistReconciliationRun(
 		if _, stillActive := activeSet[fp]; stillActive {
 			continue
 		}
-		if _, err := conn.ExecContext(stateCtx, `DELETE FROM reconciliation_findings WHERE fingerprint = ?`, fp); err != nil {
+		if err := qtx.DeleteReconciliationFinding(stateCtx, fp); err != nil {
 			return nil, fmt.Errorf("delete resolved reconciliation finding: %w", err)
 		}
 	}
@@ -757,25 +733,16 @@ func markReconciliationFindingsAlerted(ctx context.Context, sqlDB *sql.DB, nowSt
 		}
 	}()
 
+	qtx := sqlc.New(conn)
 	for _, f := range alerted {
-		if _, err := conn.ExecContext(
-			markCtx,
-			`UPDATE reconciliation_findings
-			 SET alerted_severity = CASE
-			     WHEN alerted_severity = 'error' OR ? = 'error' THEN 'error'
-			     ELSE ?
-			 END
-			 WHERE fingerprint = ?`,
-			f.severity, f.severity, f.fingerprint,
-		); err != nil {
+		if err := qtx.MarkReconciliationFindingAlerted(markCtx, sqlc.MarkReconciliationFindingAlertedParams{
+			Severity:    f.severity,
+			Fingerprint: f.fingerprint,
+		}); err != nil {
 			return err
 		}
 	}
-	if _, err := conn.ExecContext(
-		markCtx,
-		`UPDATE reconciliation_state SET last_alert_at = ? WHERE id = 1`,
-		nowStr,
-	); err != nil {
+	if err := qtx.UpdateReconciliationLastAlertAt(markCtx, sql.NullString{String: nowStr, Valid: true}); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(markCtx, "COMMIT"); err != nil {
@@ -792,19 +759,8 @@ func loadReconciliationStatus(ctx context.Context, sqlDB *sql.DB) (Reconciliatio
 		Findings: []ReconciliationFindingDTO{},
 	}
 
-	var (
-		lastRunAt   sql.NullString
-		durationMS  int64
-		status      string
-		checksJSON  string
-		total       int
-		lastAlertAt sql.NullString
-	)
-	err := sqlDB.QueryRowContext(
-		ctx,
-		`SELECT last_run_at, duration_ms, status, checks_json, total_findings, last_alert_at
-		 FROM reconciliation_state WHERE id = 1`,
-	).Scan(&lastRunAt, &durationMS, &status, &checksJSON, &total, &lastAlertAt)
+	q := sqlc.New(sqlDB)
+	state, err := q.GetReconciliationState(ctx)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, nil
@@ -812,70 +768,54 @@ func loadReconciliationStatus(ctx context.Context, sqlDB *sql.DB) (Reconciliatio
 		return out, err
 	}
 
-	if lastRunAt.Valid && lastRunAt.String != "" {
-		v := lastRunAt.String
+	if state.LastRunAt.Valid && state.LastRunAt.String != "" {
+		v := state.LastRunAt.String
 		out.LastRunAt = &v
 	}
-	out.DurationMS = durationMS
-	out.Status = status
-	out.TotalFindings = total
-	if lastAlertAt.Valid && lastAlertAt.String != "" {
-		v := lastAlertAt.String
+	out.DurationMS = state.DurationMs
+	out.Status = state.Status
+	out.TotalFindings = int(state.TotalFindings)
+	if state.LastAlertAt.Valid && state.LastAlertAt.String != "" {
+		v := state.LastAlertAt.String
 		out.LastAlertAt = &v
 	}
-	if strings.TrimSpace(checksJSON) != "" {
+	if strings.TrimSpace(state.ChecksJson) != "" {
 		var checks []ReconciliationCheckResultDTO
-		if err := json.Unmarshal([]byte(checksJSON), &checks); err == nil && checks != nil {
+		if err := json.Unmarshal([]byte(state.ChecksJson), &checks); err == nil && checks != nil {
 			out.Checks = checks
 		}
 	}
 
-	rows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT fingerprint, check_name, severity, group_id, entity_id,
-		        summary, expected_minor, actual_minor, first_seen_at, last_seen_at
-		 FROM reconciliation_findings
-		 ORDER BY check_name ASC, fingerprint ASC`,
-	)
+	rows, err := q.ListReconciliationFindings(ctx)
 	if err != nil {
 		return out, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var (
-			f        ReconciliationFindingDTO
-			groupID  sql.NullString
-			entityID sql.NullString
-			expected sql.NullInt64
-			actual   sql.NullInt64
-		)
-		if err := rows.Scan(
-			&f.Fingerprint, &f.Check, &f.Severity, &groupID, &entityID,
-			&f.Summary, &expected, &actual, &f.FirstSeenAt, &f.LastSeenAt,
-		); err != nil {
-			return out, err
+	for _, row := range rows {
+		f := ReconciliationFindingDTO{
+			Fingerprint: row.Fingerprint,
+			Check:       row.CheckName,
+			Severity:    row.Severity,
+			Summary:     row.Summary,
+			FirstSeenAt: row.FirstSeenAt,
+			LastSeenAt:  row.LastSeenAt,
 		}
-		if groupID.Valid && groupID.String != "" {
-			v := groupID.String
+		if row.GroupID.Valid && row.GroupID.String != "" {
+			v := row.GroupID.String
 			f.GroupID = &v
 		}
-		if entityID.Valid && entityID.String != "" {
-			v := entityID.String
+		if row.EntityID.Valid && row.EntityID.String != "" {
+			v := row.EntityID.String
 			f.EntityID = &v
 		}
-		if expected.Valid {
-			v := expected.Int64
+		if row.ExpectedMinor.Valid {
+			v := row.ExpectedMinor.Int64
 			f.ExpectedMinor = &v
 		}
-		if actual.Valid {
-			v := actual.Int64
+		if row.ActualMinor.Valid {
+			v := row.ActualMinor.Int64
 			f.ActualMinor = &v
 		}
 		out.Findings = append(out.Findings, f)
-	}
-	if err := rows.Err(); err != nil {
-		return out, err
 	}
 	return out, nil
 }
@@ -886,18 +826,10 @@ func checkExpenseSplitsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationCh
 	start := time.Now()
 	acc := newCheckAccumulator("expense_splits_sum")
 
-	rows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT e.id, e.group_id, e.amount_minor, sp.id, sp.owed_minor
-		 FROM expenses e
-		 LEFT JOIN expense_splits sp ON sp.expense_id = e.id
-		 WHERE e.deleted_at IS NULL
-		 ORDER BY e.id ASC, sp.id ASC`,
-	)
+	rows, err := sqlc.New(sqlDB).ListActiveExpensesWithSplitsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
 	var (
 		curExpID   string
@@ -952,43 +884,30 @@ func checkExpenseSplitsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationCh
 		}
 	}
 
-	for rows.Next() {
-		var (
-			expID   string
-			groupID string
-			amount  int64
-			splitID sql.NullString
-			owed    sql.NullInt64
-		)
-		if err := rows.Scan(&expID, &groupID, &amount, &splitID, &owed); err != nil {
-			return ReconciliationCheckResultDTO{}, nil, err
-		}
-		if !hasCur || expID != curExpID {
+	for _, row := range rows {
+		if !hasCur || row.ID != curExpID {
 			flush()
-			curExpID = expID
-			curGroupID = groupID
-			curAmount = amount
+			curExpID = row.ID
+			curGroupID = row.GroupID
+			curAmount = row.AmountMinor
 			curSum.SetInt64(0)
 			curCount = 0
 			hasCur = true
 		}
-		if splitID.Valid && owed.Valid {
+		if row.SplitID.Valid && row.OwedMinor.Valid {
 			curCount++
-			if owed.Int64 < 0 {
+			if row.OwedMinor.Int64 < 0 {
 				acc.add(reconciliationFinding{
-					fingerprint: "expense_splits_sum:negative_split:" + splitID.String,
+					fingerprint: "expense_splits_sum:negative_split:" + row.SplitID.String,
 					severity:    ReconciliationSeverityError,
-					groupID:     strPtr(groupID),
-					entityID:    strPtr(expID),
-					summary:     fmt.Sprintf("expense %s split %s has negative owed_minor=%d", expID, splitID.String, owed.Int64),
-					actualMinor: int64Ptr(owed.Int64),
+					groupID:     strPtr(row.GroupID),
+					entityID:    strPtr(row.ID),
+					summary:     fmt.Sprintf("expense %s split %s has negative owed_minor=%d", row.ID, row.SplitID.String, row.OwedMinor.Int64),
+					actualMinor: int64Ptr(row.OwedMinor.Int64),
 				})
 			}
-			curSum.Add(curSum, big.NewInt(owed.Int64))
+			curSum.Add(curSum, big.NewInt(row.OwedMinor.Int64))
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return ReconciliationCheckResultDTO{}, nil, err
 	}
 	flush()
 
@@ -1002,19 +921,10 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 	start := time.Now()
 	acc := newCheckAccumulator("expense_items_sum")
 
-	rows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT e.id, e.group_id, e.split_mode, e.amount_minor, e.tax_minor, e.tip_minor,
-		        i.id, i.amount_minor, i.quantity, i.allocation_mode, i.assigned_user_ids_json, i.category
-		 FROM expenses e
-		 INNER JOIN expense_items i ON i.expense_id = e.id
-		 WHERE e.deleted_at IS NULL
-		 ORDER BY e.id ASC, i.id ASC`,
-	)
+	rows, err := sqlc.New(sqlDB).ListActiveExpensesWithItemsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
 	var (
 		curExpID   string
@@ -1075,95 +985,83 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 		}
 	}
 
-	for rows.Next() {
-		var (
-			expID, groupID, mode, itemID        string
-			allocModeRaw, assignedJSON, itemCat string
-			amount, tax, tip, itemAmt           int64
-			itemQty                             int64
-		)
-		if err := rows.Scan(&expID, &groupID, &mode, &amount, &tax, &tip, &itemID, &itemAmt, &itemQty, &allocModeRaw, &assignedJSON, &itemCat); err != nil {
-			return ReconciliationCheckResultDTO{}, nil, err
-		}
-		if !hasCur || expID != curExpID {
+	for _, row := range rows {
+		if !hasCur || row.ID != curExpID {
 			flush()
-			curExpID = expID
-			curGroupID = groupID
-			curMode = mode
-			curAmount = amount
-			curTax = tax
-			curTip = tip
+			curExpID = row.ID
+			curGroupID = row.GroupID
+			curMode = row.SplitMode
+			curAmount = row.AmountMinor
+			curTax = row.TaxMinor
+			curTip = row.TipMinor
 			curItems = curItems[:0]
 			hasCur = true
 			hasNeg = false
 			hasProp = false
 			assignedOK = false
 		}
-		rawAllocMode := ledger.ItemAllocationMode(allocModeRaw)
-		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(allocModeRaw)))
-		if itemAmt < 0 && rawAllocMode != ledger.ItemAllocationProportional {
+		rawAllocMode := ledger.ItemAllocationMode(row.AllocationMode)
+		allocMode := ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(row.AllocationMode)))
+		if row.ItemAmountMinor < 0 && rawAllocMode != ledger.ItemAllocationProportional {
 			hasNeg = true
 			acc.add(reconciliationFinding{
-				fingerprint: "expense_items_sum:negative_item:" + itemID,
+				fingerprint: "expense_items_sum:negative_item:" + row.ItemID,
 				severity:    ReconciliationSeverityError,
-				groupID:     strPtr(groupID),
-				entityID:    strPtr(expID),
-				summary:     fmt.Sprintf("expense %s item %s has negative amount_minor=%d", expID, itemID, itemAmt),
-				actualMinor: int64Ptr(itemAmt),
+				groupID:     strPtr(row.GroupID),
+				entityID:    strPtr(row.ID),
+				summary:     fmt.Sprintf("expense %s item %s has negative amount_minor=%d", row.ID, row.ItemID, row.ItemAmountMinor),
+				actualMinor: int64Ptr(row.ItemAmountMinor),
 			})
 		}
-		if itemQty < 1 {
+		if row.Quantity < 1 {
 			acc.add(reconciliationFinding{
-				fingerprint: "expense_items_sum:invalid_qty:" + itemID,
+				fingerprint: "expense_items_sum:invalid_qty:" + row.ItemID,
 				severity:    ReconciliationSeverityError,
-				groupID:     strPtr(groupID),
-				entityID:    strPtr(expID),
-				summary:     fmt.Sprintf("expense %s item %s has invalid quantity=%d", expID, itemID, itemQty),
-				actualMinor: int64Ptr(itemQty),
+				groupID:     strPtr(row.GroupID),
+				entityID:    strPtr(row.ID),
+				summary:     fmt.Sprintf("expense %s item %s has invalid quantity=%d", row.ID, row.ItemID, row.Quantity),
+				actualMinor: int64Ptr(row.Quantity),
 			})
 		}
 		if !rawAllocMode.Valid() {
 			acc.add(reconciliationFinding{
-				fingerprint: "expense_items_sum:invalid_alloc_mode:" + itemID,
+				fingerprint: "expense_items_sum:invalid_alloc_mode:" + row.ItemID,
 				severity:    ReconciliationSeverityError,
-				groupID:     strPtr(groupID),
-				entityID:    strPtr(expID),
-				summary:     fmt.Sprintf("expense %s item %s has invalid allocation_mode=%q", expID, itemID, allocModeRaw),
+				groupID:     strPtr(row.GroupID),
+				entityID:    strPtr(row.ID),
+				summary:     fmt.Sprintf("expense %s item %s has invalid allocation_mode=%q", row.ID, row.ItemID, row.AllocationMode),
 			})
 		} else if rawAllocMode == ledger.ItemAllocationProportional {
 			hasProp = true
-			if len(parseStringSliceJSON(assignedJSON)) > 0 {
+			if len(parseStringSliceJSON(row.AssignedUserIdsJson)) > 0 {
 				acc.add(reconciliationFinding{
-					fingerprint: "expense_items_sum:prop_assigned:" + itemID,
+					fingerprint: "expense_items_sum:prop_assigned:" + row.ItemID,
 					severity:    ReconciliationSeverityError,
-					groupID:     strPtr(groupID),
-					entityID:    strPtr(expID),
-					summary:     fmt.Sprintf("expense %s proportional item %s has non-empty assigned_user_ids", expID, itemID),
+					groupID:     strPtr(row.GroupID),
+					entityID:    strPtr(row.ID),
+					summary:     fmt.Sprintf("expense %s proportional item %s has non-empty assigned_user_ids", row.ID, row.ItemID),
 				})
 			}
-			if itemAmt < 0 && strings.TrimSpace(itemCat) != "" {
-				catHash := shortHash(strings.ToLower(strings.TrimSpace(itemCat)))
+			if row.ItemAmountMinor < 0 && strings.TrimSpace(row.Category) != "" {
+				catHash := shortHash(strings.ToLower(strings.TrimSpace(row.Category)))
 				acc.add(reconciliationFinding{
-					fingerprint: "expense_items_sum:neg_prop_category:" + itemID,
+					fingerprint: "expense_items_sum:neg_prop_category:" + row.ItemID,
 					severity:    ReconciliationSeverityError,
-					groupID:     strPtr(groupID),
-					entityID:    strPtr(expID),
-					summary:     fmt.Sprintf("expense %s negative proportional item %s has non-empty category (hash=%s)", expID, itemID, catHash),
+					groupID:     strPtr(row.GroupID),
+					entityID:    strPtr(row.ID),
+					summary:     fmt.Sprintf("expense %s negative proportional item %s has non-empty category (hash=%s)", row.ID, row.ItemID, catHash),
 				})
 			}
-		} else if itemAmt > 0 {
+		} else if row.ItemAmountMinor > 0 {
 			assignedOK = true
 		}
 		curItems = append(curItems, ledger.ExpenseItem{
-			ID:             itemID,
-			AmountMinor:    itemAmt,
-			Quantity:       int(itemQty),
-			Category:       itemCat,
+			ID:             row.ItemID,
+			AmountMinor:    row.ItemAmountMinor,
+			Quantity:       int(row.Quantity),
+			Category:       row.Category,
 			AllocationMode: allocMode,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return ReconciliationCheckResultDTO{}, nil, err
 	}
 	flush()
 
@@ -1176,54 +1074,33 @@ func checkExpenseItemsSum(ctx context.Context, sqlDB *sql.DB) (ReconciliationChe
 func checkRefundsIntegrity(ctx context.Context, sqlDB *sql.DB) (ReconciliationCheckResultDTO, []reconciliationFinding, error) {
 	start := time.Now()
 	acc := newCheckAccumulator("refunds_integrity")
+	q := sqlc.New(sqlDB)
 
 	type parentExp struct {
 		groupID     string
 		amountMinor int64
 	}
-	parents := make(map[string]parentExp)
-	expRows, err := sqlDB.QueryContext(ctx, `SELECT id, group_id, amount_minor FROM expenses`)
+	expRows, err := q.ListExpenseParentsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for expRows.Next() {
-		var id string
-		var p parentExp
-		if scanErr := expRows.Scan(&id, &p.groupID, &p.amountMinor); scanErr != nil {
-			_ = expRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
-		parents[id] = p
+	parents := make(map[string]parentExp, len(expRows))
+	for _, row := range expRows {
+		parents[row.ID] = parentExp{groupID: row.GroupID, amountMinor: row.AmountMinor}
 	}
-	if err := expRows.Err(); err != nil {
-		_ = expRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = expRows.Close()
 
 	type itemMeta struct {
 		expenseID      string
 		allocationMode string
 	}
-	itemByID := make(map[string]itemMeta)
-	itemRows, err := sqlDB.QueryContext(ctx, `SELECT id, expense_id, allocation_mode FROM expense_items`)
+	itemRows, err := q.ListExpenseItemMetaForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for itemRows.Next() {
-		var itemID string
-		var meta itemMeta
-		if scanErr := itemRows.Scan(&itemID, &meta.expenseID, &meta.allocationMode); scanErr != nil {
-			_ = itemRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
-		itemByID[itemID] = meta
+	itemByID := make(map[string]itemMeta, len(itemRows))
+	for _, row := range itemRows {
+		itemByID[row.ID] = itemMeta{expenseID: row.ExpenseID, allocationMode: row.AllocationMode}
 	}
-	if err := itemRows.Err(); err != nil {
-		_ = itemRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = itemRows.Close()
 
 	type refundRow struct {
 		id                string
@@ -1234,30 +1111,22 @@ func checkRefundsIntegrity(ctx context.Context, sqlDB *sql.DB) (ReconciliationCh
 		refundedItemsJSON string
 		splitsJSON        string
 	}
-	var refunds []refundRow
-	rRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT id, group_id, expense_id, amount_minor, mode, refunded_items_json, splits_json
-		 FROM refunds
-		 WHERE deleted_at IS NULL
-		 ORDER BY id ASC`,
-	)
+	rRows, err := q.ListActiveRefundsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for rRows.Next() {
-		var r refundRow
-		if scanErr := rRows.Scan(&r.id, &r.groupID, &r.expenseID, &r.amountMinor, &r.mode, &r.refundedItemsJSON, &r.splitsJSON); scanErr != nil {
-			_ = rRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
-		refunds = append(refunds, r)
+	refunds := make([]refundRow, 0, len(rRows))
+	for _, row := range rRows {
+		refunds = append(refunds, refundRow{
+			id:                row.ID,
+			groupID:           row.GroupID,
+			expenseID:         row.ExpenseID,
+			amountMinor:       row.AmountMinor,
+			mode:              row.Mode,
+			refundedItemsJSON: row.RefundedItemsJson,
+			splitsJSON:        row.SplitsJson,
+		})
 	}
-	if err := rRows.Err(); err != nil {
-		_ = rRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = rRows.Close()
 
 	cumulativeByExp := make(map[string]*big.Int)
 	for _, r := range refunds {
@@ -1455,17 +1324,13 @@ func checkCategoryIconsCoverage(ctx context.Context, sqlDB *sql.DB) (Reconciliat
 	start := time.Now()
 	acc := newCheckAccumulator("category_icons_coverage")
 
-	rows, err := sqlDB.QueryContext(ctx, `SELECT id, categories_json, category_icons_json FROM groups ORDER BY id ASC`)
+	rows, err := sqlc.New(sqlDB).ListGroupCategoriesForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	defer func() { _ = rows.Close() }()
 
-	for rows.Next() {
-		var groupID, catsJSON, iconsJSON string
-		if err := rows.Scan(&groupID, &catsJSON, &iconsJSON); err != nil {
-			return ReconciliationCheckResultDTO{}, nil, err
-		}
+	for _, row := range rows {
+		groupID, catsJSON, iconsJSON := row.ID, row.CategoriesJson, row.CategoryIconsJson
 
 		var cats []string
 		if strings.TrimSpace(catsJSON) == "" {
@@ -1544,10 +1409,6 @@ func checkCategoryIconsCoverage(ctx context.Context, sqlDB *sql.DB) (Reconciliat
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-
 	res, findings := acc.finalize(time.Since(start))
 	return res, findings, nil
 }
@@ -1557,164 +1418,71 @@ func checkCategoryIconsCoverage(ctx context.Context, sqlDB *sql.DB) (Reconciliat
 func checkBalancesAndCheckpoints(ctx context.Context, sqlDB *sql.DB) (ReconciliationCheckResultDTO, []reconciliationFinding, error) {
 	start := time.Now()
 	acc := newCheckAccumulator("balances_and_checkpoints")
+	q := sqlc.New(sqlDB)
 
 	// 1. Orphaned or cross-group-mismatched adjustments.
-	adjOrphanRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT a.id, a.group_id, a.expense_id, a.delta_minor,
-		        CASE WHEN e.id IS NULL OR e.group_id <> a.group_id THEN 1 ELSE 0 END AS bad_exp,
-		        CASE WHEN bc.id IS NULL OR bc.group_id <> a.group_id OR bc.user_id <> a.affected_user_id THEN 1 ELSE 0 END AS bad_base,
-		        CASE WHEN a.settled_checkpoint_id IS NOT NULL AND (sc.id IS NULL OR sc.group_id <> a.group_id OR sc.user_id <> a.affected_user_id) THEN 1 ELSE 0 END AS bad_settled
-		 FROM adjustments a
-		 LEFT JOIN expenses e ON e.id = a.expense_id
-		 LEFT JOIN user_checkpoints bc ON bc.id = a.baseline_checkpoint_id
-		 LEFT JOIN user_checkpoints sc ON sc.id = a.settled_checkpoint_id
-		 WHERE e.id IS NULL
-		    OR e.group_id <> a.group_id
-		    OR bc.id IS NULL
-		    OR bc.group_id <> a.group_id
-		    OR bc.user_id <> a.affected_user_id
-		    OR (a.settled_checkpoint_id IS NOT NULL AND (sc.id IS NULL OR sc.group_id <> a.group_id OR sc.user_id <> a.affected_user_id))
-		    OR a.delta_minor = 0
-		 ORDER BY a.id ASC`,
-	)
+	adjOrphanRows, err := q.ListOrphanAdjustmentsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for adjOrphanRows.Next() {
-		var adjID, groupID, expID string
-		var delta int64
-		var badExp, badBase, badSettled int
-		if scanErr := adjOrphanRows.Scan(&adjID, &groupID, &expID, &delta, &badExp, &badBase, &badSettled); scanErr != nil {
-			_ = adjOrphanRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
+	for _, row := range adjOrphanRows {
 		acc.add(reconciliationFinding{
-			fingerprint: "balances_and_checkpoints:orphan_adjustment:" + adjID,
+			fingerprint: "balances_and_checkpoints:orphan_adjustment:" + row.ID,
 			severity:    ReconciliationSeverityError,
-			groupID:     strPtr(groupID),
-			entityID:    strPtr(adjID),
-			summary:     fmt.Sprintf("adjustment %s integrity failure (exp=%d base=%d settled=%d delta=%d)", adjID, badExp, badBase, badSettled, delta),
-			actualMinor: int64Ptr(delta),
+			groupID:     strPtr(row.GroupID),
+			entityID:    strPtr(row.ID),
+			summary:     fmt.Sprintf("adjustment %s integrity failure (exp=%d base=%d settled=%d delta=%d)", row.ID, row.BadExp, row.BadBase, row.BadSettled, row.DeltaMinor),
+			actualMinor: int64Ptr(row.DeltaMinor),
 		})
 	}
-	if err := adjOrphanRows.Err(); err != nil {
-		_ = adjOrphanRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = adjOrphanRows.Close()
 
 	// 2. Orphaned or mismatched expense_user_snapshots.
-	snapOrphanRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT s.id, COALESCE(uc.group_id, e.group_id, ''), s.expense_id, s.user_checkpoint_id
-		 FROM expense_user_snapshots s
-		 LEFT JOIN expenses e ON e.id = s.expense_id
-		 LEFT JOIN user_checkpoints uc ON uc.id = s.user_checkpoint_id
-		 WHERE e.id IS NULL
-		    OR uc.id IS NULL
-		    OR e.group_id <> uc.group_id
-		    OR s.user_id <> uc.user_id
-		 ORDER BY s.id ASC`,
-	)
+	snapOrphanRows, err := q.ListOrphanExpenseSnapshotsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for snapOrphanRows.Next() {
-		var snapID, groupID, expID, cpID string
-		if scanErr := snapOrphanRows.Scan(&snapID, &groupID, &expID, &cpID); scanErr != nil {
-			_ = snapOrphanRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
+	for _, row := range snapOrphanRows {
 		acc.add(reconciliationFinding{
-			fingerprint: "balances_and_checkpoints:orphan_expense_snapshot:" + snapID,
+			fingerprint: "balances_and_checkpoints:orphan_expense_snapshot:" + row.ID,
 			severity:    ReconciliationSeverityError,
-			groupID:     strPtr(groupID),
-			entityID:    strPtr(snapID),
-			summary:     fmt.Sprintf("expense_user_snapshot %s references invalid expense %s or checkpoint %s", snapID, expID, cpID),
+			groupID:     strPtr(row.GroupID),
+			entityID:    strPtr(row.ID),
+			summary:     fmt.Sprintf("expense_user_snapshot %s references invalid expense %s or checkpoint %s", row.ID, row.ExpenseID, row.UserCheckpointID),
 		})
 	}
-	if err := snapOrphanRows.Err(); err != nil {
-		_ = snapOrphanRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = snapOrphanRows.Close()
 
 	// 3. Orphaned or mismatched refund_user_snapshots.
-	rSnapOrphanRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT rs.id, COALESCE(uc.group_id, r.group_id, ''), rs.refund_id, rs.user_checkpoint_id
-		 FROM refund_user_snapshots rs
-		 LEFT JOIN refunds r ON r.id = rs.refund_id
-		 LEFT JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
-		 WHERE r.id IS NULL
-		    OR rs.expense_id <> r.expense_id
-		    OR uc.id IS NULL
-		    OR r.group_id <> uc.group_id
-		    OR rs.user_id <> uc.user_id
-		 ORDER BY rs.id ASC`,
-	)
+	rSnapOrphanRows, err := q.ListOrphanRefundSnapshotsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for rSnapOrphanRows.Next() {
-		var snapID, groupID, refID, cpID string
-		if scanErr := rSnapOrphanRows.Scan(&snapID, &groupID, &refID, &cpID); scanErr != nil {
-			_ = rSnapOrphanRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
+	for _, row := range rSnapOrphanRows {
 		acc.add(reconciliationFinding{
-			fingerprint: "balances_and_checkpoints:orphan_refund_snapshot:" + snapID,
+			fingerprint: "balances_and_checkpoints:orphan_refund_snapshot:" + row.ID,
 			severity:    ReconciliationSeverityError,
-			groupID:     strPtr(groupID),
-			entityID:    strPtr(snapID),
-			summary:     fmt.Sprintf("refund_user_snapshot %s references invalid refund %s or checkpoint %s", snapID, refID, cpID),
+			groupID:     strPtr(row.GroupID),
+			entityID:    strPtr(row.ID),
+			summary:     fmt.Sprintf("refund_user_snapshot %s references invalid refund %s or checkpoint %s", row.ID, row.RefundID, row.UserCheckpointID),
 		})
 	}
-	if err := rSnapOrphanRows.Err(); err != nil {
-		_ = rSnapOrphanRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = rSnapOrphanRows.Close()
 
 	// 4. Orphaned or mismatched settlement_user_checkpoints.
-	sucOrphanRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT suc.settlement_id, suc.user_id, suc.user_checkpoint_id, COALESCE(uc.group_id, st.group_id, '')
-		 FROM settlement_user_checkpoints suc
-		 LEFT JOIN settlements st ON st.id = suc.settlement_id
-		 LEFT JOIN user_checkpoints uc ON uc.id = suc.user_checkpoint_id
-		 WHERE st.id IS NULL
-		    OR uc.id IS NULL
-		    OR st.group_id <> uc.group_id
-		    OR suc.user_id <> uc.user_id
-		 ORDER BY suc.settlement_id ASC, suc.user_id ASC`,
-	)
+	sucOrphanRows, err := q.ListOrphanSettlementCheckpointsForReconciliation(ctx)
 	if err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
-	for sucOrphanRows.Next() {
-		var stID, userID, cpID, groupID string
-		if scanErr := sucOrphanRows.Scan(&stID, &userID, &cpID, &groupID); scanErr != nil {
-			_ = sucOrphanRows.Close()
-			return ReconciliationCheckResultDTO{}, nil, scanErr
-		}
+	for _, row := range sucOrphanRows {
 		acc.add(reconciliationFinding{
-			fingerprint: fmt.Sprintf("balances_and_checkpoints:orphan_settlement_checkpoint:%s:%s", stID, userID),
+			fingerprint: fmt.Sprintf("balances_and_checkpoints:orphan_settlement_checkpoint:%s:%s", row.SettlementID, row.UserID),
 			severity:    ReconciliationSeverityError,
-			groupID:     strPtr(groupID),
-			entityID:    strPtr(stID),
-			summary:     fmt.Sprintf("settlement_user_checkpoint (%s, %s) references invalid settlement or checkpoint %s", stID, userID, cpID),
+			groupID:     strPtr(row.GroupID),
+			entityID:    strPtr(row.SettlementID),
+			summary:     fmt.Sprintf("settlement_user_checkpoint (%s, %s) references invalid settlement or checkpoint %s", row.SettlementID, row.UserID, row.UserCheckpointID),
 		})
 	}
-	if err := sucOrphanRows.Err(); err != nil {
-		_ = sucOrphanRows.Close()
-		return ReconciliationCheckResultDTO{}, nil, err
-	}
-	_ = sucOrphanRows.Close()
 
 	// 5. OpenCycleNet == LifetimeNet per group member and sum(LifetimeNet) == 0 per group.
-	if err := checkGroupBalanceInvariants(ctx, sqlDB, acc); err != nil {
+	if err := checkGroupBalanceInvariants(ctx, q, acc); err != nil {
 		return ReconciliationCheckResultDTO{}, nil, err
 	}
 
@@ -1722,26 +1490,11 @@ func checkBalancesAndCheckpoints(ctx context.Context, sqlDB *sql.DB) (Reconcilia
 	return res, findings, nil
 }
 
-func checkGroupBalanceInvariants(ctx context.Context, sqlDB *sql.DB, acc *checkAccumulator) error {
-	groupIDs := make([]string, 0)
-	gRows, err := sqlDB.QueryContext(ctx, `SELECT id FROM groups ORDER BY id ASC`)
+func checkGroupBalanceInvariants(ctx context.Context, q *sqlc.Queries, acc *checkAccumulator) error {
+	groupIDs, err := q.ListGroupIDsForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for gRows.Next() {
-		var id string
-		if scanErr := gRows.Scan(&id); scanErr != nil {
-			_ = gRows.Close()
-			return scanErr
-		}
-		groupIDs = append(groupIDs, id)
-	}
-	if err := gRows.Err(); err != nil {
-		_ = gRows.Close()
-		return err
-	}
-	_ = gRows.Close()
-
 	if len(groupIDs) == 0 {
 		return nil
 	}
@@ -1775,235 +1528,130 @@ func checkGroupBalanceInvariants(ctx context.Context, sqlDB *sql.DB, acc *checkA
 
 	// Track which (user, expense/refund/settlement) items are already snapped under a checkpoint.
 	expSnaps := make(map[string]map[string]struct{})
-	esRows, err := sqlDB.QueryContext(ctx, `SELECT user_id, expense_id FROM expense_user_snapshots`)
+	esRows, err := q.ListExpenseSnapshotKeysForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for esRows.Next() {
-		var uid, expID string
-		if scanErr := esRows.Scan(&uid, &expID); scanErr != nil {
-			_ = esRows.Close()
-			return scanErr
-		}
-		m := expSnaps[uid]
+	for _, row := range esRows {
+		m := expSnaps[row.UserID]
 		if m == nil {
 			m = make(map[string]struct{})
-			expSnaps[uid] = m
+			expSnaps[row.UserID] = m
 		}
-		m[expID] = struct{}{}
+		m[row.ExpenseID] = struct{}{}
 	}
-	if err := esRows.Err(); err != nil {
-		_ = esRows.Close()
-		return err
-	}
-	_ = esRows.Close()
 
 	refSnaps := make(map[string]map[string]struct{})
-	rsRows, err := sqlDB.QueryContext(ctx, `SELECT user_id, refund_id FROM refund_user_snapshots`)
+	rsRows, err := q.ListRefundSnapshotKeysForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for rsRows.Next() {
-		var uid, refID string
-		if scanErr := rsRows.Scan(&uid, &refID); scanErr != nil {
-			_ = rsRows.Close()
-			return scanErr
-		}
-		m := refSnaps[uid]
+	for _, row := range rsRows {
+		m := refSnaps[row.UserID]
 		if m == nil {
 			m = make(map[string]struct{})
-			refSnaps[uid] = m
+			refSnaps[row.UserID] = m
 		}
-		m[refID] = struct{}{}
+		m[row.RefundID] = struct{}{}
 	}
-	if err := rsRows.Err(); err != nil {
-		_ = rsRows.Close()
-		return err
-	}
-	_ = rsRows.Close()
 
 	stSnaps := make(map[string]map[string]struct{})
-	ssRows, err := sqlDB.QueryContext(ctx, `SELECT user_id, settlement_id FROM settlement_user_checkpoints`)
+	ssRows, err := q.ListSettlementCheckpointKeysForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for ssRows.Next() {
-		var uid, stID string
-		if scanErr := ssRows.Scan(&uid, &stID); scanErr != nil {
-			_ = ssRows.Close()
-			return scanErr
-		}
-		m := stSnaps[uid]
+	for _, row := range ssRows {
+		m := stSnaps[row.UserID]
 		if m == nil {
 			m = make(map[string]struct{})
-			stSnaps[uid] = m
+			stSnaps[row.UserID] = m
 		}
-		m[stID] = struct{}{}
+		m[row.SettlementID] = struct{}{}
 	}
-	if err := ssRows.Err(); err != nil {
-		_ = ssRows.Close()
-		return err
-	}
-	_ = ssRows.Close()
 
 	// Seed group members.
-	gmRows, err := sqlDB.QueryContext(ctx, `SELECT group_id, user_id FROM group_members`)
+	gmRows, err := q.ListGroupMemberKeysForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for gmRows.Next() {
-		var gid, uid string
-		if scanErr := gmRows.Scan(&gid, &uid); scanErr != nil {
-			_ = gmRows.Close()
-			return scanErr
-		}
-		ensureUser(gid, uid)
+	for _, row := range gmRows {
+		ensureUser(row.GroupID, row.UserID)
 	}
-	if err := gmRows.Err(); err != nil {
-		_ = gmRows.Close()
-		return err
-	}
-	_ = gmRows.Close()
 
 	// Active expenses: lifetime adds paid-owed; open adds paid-owed when user has no snapshot.
-	expRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT e.id, e.group_id, e.paid_by_user_id, e.amount_minor, sp.user_id, sp.owed_minor
-		 FROM expenses e
-		 LEFT JOIN expense_splits sp ON sp.expense_id = e.id
-		 WHERE e.deleted_at IS NULL
-		 ORDER BY e.id ASC, sp.id ASC`,
-	)
+	expRows, err := q.ListActiveExpenseBalanceRowsForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
 	var lastExpID string
-	for expRows.Next() {
-		var (
-			expID, gid, payerID string
-			amount              int64
-			splitUserID         sql.NullString
-			owed                sql.NullInt64
-		)
-		if scanErr := expRows.Scan(&expID, &gid, &payerID, &amount, &splitUserID, &owed); scanErr != nil {
-			_ = expRows.Close()
-			return scanErr
-		}
-		if expID != lastExpID {
-			lastExpID = expID
-			lf, op := ensureUser(gid, payerID)
-			lf.Add(lf, big.NewInt(amount))
-			if _, snapped := expSnaps[payerID][expID]; !snapped {
-				op.Add(op, big.NewInt(amount))
+	for _, row := range expRows {
+		if row.ID != lastExpID {
+			lastExpID = row.ID
+			lf, op := ensureUser(row.GroupID, row.PaidByUserID)
+			lf.Add(lf, big.NewInt(row.AmountMinor))
+			if _, snapped := expSnaps[row.PaidByUserID][row.ID]; !snapped {
+				op.Add(op, big.NewInt(row.AmountMinor))
 			}
 		}
-		if splitUserID.Valid && owed.Valid {
-			lf, op := ensureUser(gid, splitUserID.String)
-			lf.Sub(lf, big.NewInt(owed.Int64))
-			if _, snapped := expSnaps[splitUserID.String][expID]; !snapped {
-				op.Sub(op, big.NewInt(owed.Int64))
+		if row.SplitUserID.Valid && row.OwedMinor.Valid {
+			lf, op := ensureUser(row.GroupID, row.SplitUserID.String)
+			lf.Sub(lf, big.NewInt(row.OwedMinor.Int64))
+			if _, snapped := expSnaps[row.SplitUserID.String][row.ID]; !snapped {
+				op.Sub(op, big.NewInt(row.OwedMinor.Int64))
 			}
 		}
 	}
-	if err := expRows.Err(); err != nil {
-		_ = expRows.Close()
-		return err
-	}
-	_ = expRows.Close()
 
 	// Confirmed active refunds: lifetime and unsnapshotted open add credited-received.
-	refRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT id, group_id, received_by_user_id, amount_minor, splits_json
-		 FROM refunds
-		 WHERE deleted_at IS NULL AND status = 'confirmed'`,
-	)
+	refRows, err := q.ListConfirmedActiveRefundsForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for refRows.Next() {
-		var refID, gid, recvID, splitsJSON string
-		var amount int64
-		if scanErr := refRows.Scan(&refID, &gid, &recvID, &amount, &splitsJSON); scanErr != nil {
-			_ = refRows.Close()
-			return scanErr
-		}
-		lf, op := ensureUser(gid, recvID)
-		lf.Sub(lf, big.NewInt(amount))
-		if _, snapped := refSnaps[recvID][refID]; !snapped {
-			op.Sub(op, big.NewInt(amount))
+	for _, row := range refRows {
+		lf, op := ensureUser(row.GroupID, row.ReceivedByUserID)
+		lf.Sub(lf, big.NewInt(row.AmountMinor))
+		if _, snapped := refSnaps[row.ReceivedByUserID][row.ID]; !snapped {
+			op.Sub(op, big.NewInt(row.AmountMinor))
 		}
 		var splits map[string]int64
-		if json.Unmarshal([]byte(splitsJSON), &splits) == nil {
+		if json.Unmarshal([]byte(row.SplitsJson), &splits) == nil {
 			for uid, credited := range splits {
-				ulf, uop := ensureUser(gid, uid)
+				ulf, uop := ensureUser(row.GroupID, uid)
 				ulf.Add(ulf, big.NewInt(credited))
-				if _, snapped := refSnaps[uid][refID]; !snapped {
+				if _, snapped := refSnaps[uid][row.ID]; !snapped {
 					uop.Add(uop, big.NewInt(credited))
 				}
 			}
 		}
 	}
-	if err := refRows.Err(); err != nil {
-		_ = refRows.Close()
-		return err
-	}
-	_ = refRows.Close()
 
 	// Settlements: from +amount, to -amount.
-	stRows, err := sqlDB.QueryContext(ctx, `SELECT id, group_id, from_user_id, to_user_id, amount_minor FROM settlements`)
+	stRows, err := q.ListSettlementsForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for stRows.Next() {
-		var stID, gid, fromID, toID string
-		var amount int64
-		if scanErr := stRows.Scan(&stID, &gid, &fromID, &toID, &amount); scanErr != nil {
-			_ = stRows.Close()
-			return scanErr
+	for _, row := range stRows {
+		flf, fop := ensureUser(row.GroupID, row.FromUserID)
+		flf.Add(flf, big.NewInt(row.AmountMinor))
+		if _, snapped := stSnaps[row.FromUserID][row.ID]; !snapped {
+			fop.Add(fop, big.NewInt(row.AmountMinor))
 		}
-		flf, fop := ensureUser(gid, fromID)
-		flf.Add(flf, big.NewInt(amount))
-		if _, snapped := stSnaps[fromID][stID]; !snapped {
-			fop.Add(fop, big.NewInt(amount))
-		}
-		tlf, top := ensureUser(gid, toID)
-		tlf.Sub(tlf, big.NewInt(amount))
-		if _, snapped := stSnaps[toID][stID]; !snapped {
-			top.Sub(top, big.NewInt(amount))
+		tlf, top := ensureUser(row.GroupID, row.ToUserID)
+		tlf.Sub(tlf, big.NewInt(row.AmountMinor))
+		if _, snapped := stSnaps[row.ToUserID][row.ID]; !snapped {
+			top.Sub(top, big.NewInt(row.AmountMinor))
 		}
 	}
-	if err := stRows.Err(); err != nil {
-		_ = stRows.Close()
-		return err
-	}
-	_ = stRows.Close()
 
 	// Open adjustments contribute delta_minor to open cycle net.
-	adjRows, err := sqlDB.QueryContext(
-		ctx,
-		`SELECT group_id, affected_user_id, delta_minor
-		 FROM adjustments
-		 WHERE settled_checkpoint_id IS NULL`,
-	)
+	adjRows, err := q.ListOpenAdjustmentsForReconciliation(ctx)
 	if err != nil {
 		return err
 	}
-	for adjRows.Next() {
-		var gid, uid string
-		var delta int64
-		if scanErr := adjRows.Scan(&gid, &uid, &delta); scanErr != nil {
-			_ = adjRows.Close()
-			return scanErr
-		}
-		_, op := ensureUser(gid, uid)
-		op.Add(op, big.NewInt(delta))
+	for _, row := range adjRows {
+		_, op := ensureUser(row.GroupID, row.AffectedUserID)
+		op.Add(op, big.NewInt(row.DeltaMinor))
 	}
-	if err := adjRows.Err(); err != nil {
-		_ = adjRows.Close()
-		return err
-	}
-	_ = adjRows.Close()
 
 	for _, gid := range groupIDs {
 		gs := states[gid]

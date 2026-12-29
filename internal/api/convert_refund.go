@@ -389,11 +389,11 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 
 		// Capture BEFORE invariants inside the write transaction.
 		beforeBalances := computeConvertGroupBalances(st)
-		beforeCPSums, err := queryCheckpointNetSums(ctx, conn, group.ID)
+		beforeCPSums, err := queryCheckpointNetSums(ctx, q, group.ID)
 		if err != nil {
 			return err
 		}
-		beforeAdjTotal, err := queryGroupAdjustmentCount(ctx, conn, group.ID)
+		beforeAdjTotal, err := queryGroupAdjustmentCount(ctx, q, group.ID)
 		if err != nil {
 			return err
 		}
@@ -450,7 +450,7 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 					return fmt.Errorf("insert refund_user_snapshot cp=%s user=%s: %w", sn.UserCheckpointID, sn.UserID, err)
 				}
 			}
-			if _, err := conn.ExecContext(ctx, `DELETE FROM expense_user_snapshots WHERE expense_id = ?`, rev.ID); err != nil {
+			if err := q.DeleteExpenseSnapshotsByExpense(ctx, rev.ID); err != nil {
 				return fmt.Errorf("delete expense_user_snapshots: %w", err)
 			}
 		}
@@ -460,17 +460,15 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 		if err != nil {
 			return fmt.Errorf("stamp conversion metadata: %w", err)
 		}
-		res, err := conn.ExecContext(ctx, `
-			UPDATE expenses
-			SET metadata_json = ?, deleted_at = ?, updated_at = ?
-			WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-		`, updatedMetaJSON, now, now, rev.ID, group.ID)
+		affected, err := q.SoftDeleteExpenseWithMetadata(ctx, sqlc.SoftDeleteExpenseWithMetadataParams{
+			MetadataJson: updatedMetaJSON,
+			DeletedAt:    sql.NullString{String: now, Valid: true},
+			UpdatedAt:    now,
+			ID:           rev.ID,
+			GroupID:      group.ID,
+		})
 		if err != nil {
 			return fmt.Errorf("soft-delete reverse expense: %w", err)
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("rows affected for reverse expense: %w", err)
 		}
 		if affected != 1 {
 			return huma.Error409Conflict("reverse expense was already modified or deleted")
@@ -533,14 +531,14 @@ func (s *server) handleConvertExpenseToRefund(ctx context.Context, in *convertEx
 		if err := assertConvertBalancesEqual(beforeBalances, afterBalances, st.currency); err != nil {
 			return fmt.Errorf("lifetime balance invariance failed: %w", err)
 		}
-		afterCPSums, err := queryCheckpointNetSums(ctx, conn, group.ID)
+		afterCPSums, err := queryCheckpointNetSums(ctx, q, group.ID)
 		if err != nil {
 			return err
 		}
 		if err := assertConvertCheckpointSumsEqual(beforeCPSums, afterCPSums, st.currency); err != nil {
 			return fmt.Errorf("checkpoint net sum invariance failed: %w", err)
 		}
-		afterAdjTotal, err := queryGroupAdjustmentCount(ctx, conn, group.ID)
+		afterAdjTotal, err := queryGroupAdjustmentCount(ctx, q, group.ID)
 		if err != nil {
 			return err
 		}
@@ -654,24 +652,18 @@ func loadConvertGroupState(ctx context.Context, conn *sql.Conn, q *sqlc.Queries,
 		return nil, err
 	}
 
-	cpRows, err := conn.QueryContext(ctx, `SELECT id, group_id, user_id FROM user_checkpoints WHERE group_id = ? ORDER BY id ASC`, group.ID)
+	cpRows, err := q.ListGroupCheckpoints(ctx, group.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load user checkpoints: %w", err)
 	}
-	checkpointsByID := make(map[string]convertCheckpointRef)
-	for cpRows.Next() {
-		var cp convertCheckpointRef
-		if err := cpRows.Scan(&cp.id, &cp.groupID, &cp.userID); err != nil {
-			_ = cpRows.Close()
-			return nil, fmt.Errorf("scan user checkpoint: %w", err)
+	checkpointsByID := make(map[string]convertCheckpointRef, len(cpRows))
+	for _, cp := range cpRows {
+		checkpointsByID[cp.ID] = convertCheckpointRef{
+			id:      cp.ID,
+			groupID: cp.GroupID,
+			userID:  cp.UserID,
 		}
-		checkpointsByID[cp.id] = cp
 	}
-	if err := cpRows.Err(); err != nil {
-		_ = cpRows.Close()
-		return nil, err
-	}
-	_ = cpRows.Close()
 
 	snapRows, err := q.ListGroupExpenseSnapshots(ctx, group.ID)
 	if err != nil {
@@ -1690,42 +1682,21 @@ func computeConvertGroupBalances(st *convertGroupState) map[string]int64 {
 	return ledger.ComputeLifetimeBalancesWithRefunds(st.members.IDs, exps, refs, sts)
 }
 
-func queryCheckpointNetSums(ctx context.Context, conn *sql.Conn, groupID string) (map[convertCheckpointUserKey]int64, error) {
-	sums := make(map[convertCheckpointUserKey]int64)
-	rows, err := conn.QueryContext(ctx, `
-		SELECT user_checkpoint_id, user_id, SUM(net_minor)
-		FROM (
-			SELECT es.user_checkpoint_id, es.user_id, es.user_net_minor AS net_minor
-			FROM expense_user_snapshots es
-			JOIN user_checkpoints uc ON uc.id = es.user_checkpoint_id
-			WHERE uc.group_id = ?
-			UNION ALL
-			SELECT rs.user_checkpoint_id, rs.user_id, rs.user_net_minor AS net_minor
-			FROM refund_user_snapshots rs
-			JOIN user_checkpoints uc ON uc.id = rs.user_checkpoint_id
-			WHERE uc.group_id = ?
-		)
-		GROUP BY user_checkpoint_id, user_id
-	`, groupID, groupID)
+func queryCheckpointNetSums(ctx context.Context, q *sqlc.Queries, groupID string) (map[convertCheckpointUserKey]int64, error) {
+	rows, err := q.ListGroupCheckpointNetSums(ctx, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("query checkpoint net sums: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var k convertCheckpointUserKey
-		var sum int64
-		if err := rows.Scan(&k.checkpointID, &k.userID, &sum); err != nil {
-			return nil, fmt.Errorf("scan checkpoint net sum: %w", err)
-		}
-		sums[k] = sum
+	sums := make(map[convertCheckpointUserKey]int64, len(rows))
+	for _, row := range rows {
+		sums[convertCheckpointUserKey{checkpointID: row.UserCheckpointID, userID: row.UserID}] = row.NetMinor
 	}
-	return sums, rows.Err()
+	return sums, nil
 }
 
-func queryGroupAdjustmentCount(ctx context.Context, conn *sql.Conn, groupID string) (int, error) {
-	var cnt int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM adjustments WHERE group_id = ?`, groupID).Scan(&cnt); err != nil {
+func queryGroupAdjustmentCount(ctx context.Context, q *sqlc.Queries, groupID string) (int64, error) {
+	cnt, err := q.CountGroupAdjustments(ctx, groupID)
+	if err != nil {
 		return 0, fmt.Errorf("query adjustment count: %w", err)
 	}
 	return cnt, nil

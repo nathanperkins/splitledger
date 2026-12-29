@@ -50,6 +50,10 @@ SELECT EXISTS(
     WHERE group_id = ? AND user_id = ?
 ) AS is_member;
 
+-- name: GetGroupMemberRole :one
+SELECT role FROM group_members
+WHERE group_id = ? AND user_id = ?;
+
 -- name: ListGroupMembers :many
 SELECT u.id, u.email, u.name, u.avatar_url, u.avatar_emoji, u.avatar_color, u.avatar_uri, u.venmo_handle, u.is_stub, gm.role, gm.joined_at
 FROM group_members gm

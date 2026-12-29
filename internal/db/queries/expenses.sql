@@ -71,6 +71,13 @@ SET deleted_at = ?,
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
+-- name: SoftDeleteExpenseWithMetadata :execrows
+UPDATE expenses
+SET metadata_json = ?,
+    deleted_at = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL;
+
 -- name: RestoreExpense :one
 UPDATE expenses
 SET deleted_at = NULL,

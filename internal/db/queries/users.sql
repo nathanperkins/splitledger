@@ -63,6 +63,12 @@ SELECT * FROM users ORDER BY name ASC, email ASC;
 -- name: ListNonStubUsers :many
 SELECT * FROM users WHERE is_stub = 0 ORDER BY name ASC, email ASC;
 
+-- name: ListNonStubUserEmails :many
+SELECT id, email
+FROM users
+WHERE is_stub = 0
+ORDER BY id ASC;
+
 -- name: CreateStubUser :one
 INSERT INTO users (id, email, name, avatar_url, avatar_emoji, avatar_color, avatar_uri, venmo_handle, google_sub, is_stub, created_at)
 VALUES (?, ?, ?, '', '👤', '', NULL, '', NULL, 1, ?)
