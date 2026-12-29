@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   type SpendingItemDTO,
@@ -75,13 +75,20 @@ export function SpendingTagsView({
     setSelectedCategory('');
   }, [groupId, scope, activeTag, activeUntagged]);
 
+  const lastTagsQueryKeyRef = useRef('');
+
   useEffect(() => {
     if (!groupId) {
       return;
     }
+    const requestKey = JSON.stringify([groupId, scope, activeTag, activeUntagged]);
+    const isSilentRefresh = data !== null && lastTagsQueryKeyRef.current === requestKey;
+    lastTagsQueryKeyRef.current = requestKey;
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setError('');
+    }
     const normalizedTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
     api
       .getSpendingTags(
@@ -106,7 +113,7 @@ export function SpendingTagsView({
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isSilentRefresh) {
           setError(
             err instanceof Error ? err.message : 'Failed to load tag summaries.',
           );

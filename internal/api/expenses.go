@@ -819,6 +819,7 @@ func (s *server) createExpenseWithFX(ctx context.Context, in *createExpenseInput
 		return nil, huma.Error500InternalServerError("failed to create expense")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
@@ -2042,6 +2043,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 	}
 
 	if !res.NoOp {
+		s.notifyGroupChanged(in.GroupID)
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  res.PushBody,
@@ -2218,6 +2220,7 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 		return nil, huma.Error500InternalServerError("failed to delete expense")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -2370,6 +2373,7 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 		return nil, huma.Error500InternalServerError("failed to restore expense")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -2476,6 +2480,7 @@ func (s *server) createCommentWithGuard(ctx context.Context, in *createCommentIn
 		return nil, huma.Error500InternalServerError("failed to add comment")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	s.notifyGroup(ctx, in.GroupID, callerID, push.Message{
 		Title: groupName,
 		Body:  fmt.Sprintf("%s commented on %s: %s", callerName, expDesc, truncateRunes(body, 120)),
@@ -2599,6 +2604,7 @@ func (s *server) handleAddReaction(ctx context.Context, in *reactionInput) (*rea
 	}
 
 	if reactionAdded {
+		s.notifyGroupChanged(in.GroupID)
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
 			Body:  fmt.Sprintf("%s reacted %s to %s", actorName, emoji, targetLabel),
@@ -2626,7 +2632,8 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 	}
 
 	var reactions []ReactionGroupDTO
-	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+	var reactionDeleted bool
+	err := s.runWriteConnTx(ctx, func(ctx context.Context, conn *sql.Conn, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
@@ -2634,14 +2641,20 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 		if _, _, err := verifyReactionTargetInGroup(ctx, q, group.ID, entityType, entityID); err != nil {
 			return err
 		}
-		if err := q.DeleteReaction(ctx, sqlc.DeleteReactionParams{
-			GroupID:    group.ID,
-			EntityType: entityType,
-			EntityID:   entityID,
-			UserID:     caller.ID,
-			Emoji:      emoji,
-		}); err != nil {
+		res, err := conn.ExecContext(
+			ctx,
+			`DELETE FROM reactions WHERE group_id = ? AND entity_type = ? AND entity_id = ? AND user_id = ? AND emoji = ?`,
+			group.ID,
+			entityType,
+			entityID,
+			caller.ID,
+			emoji,
+		)
+		if err != nil {
 			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			reactionDeleted = true
 		}
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
@@ -2667,6 +2680,9 @@ func (s *server) handleDeleteReaction(ctx context.Context, in *reactionInput) (*
 		return nil, huma.Error500InternalServerError("failed to remove reaction")
 	}
 
+	if reactionDeleted {
+		s.notifyGroupChanged(in.GroupID)
+	}
 	out := &reactionOutput{}
 	out.Body.EntityType = entityType
 	out.Body.EntityID = entityID

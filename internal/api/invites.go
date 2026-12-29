@@ -393,6 +393,7 @@ func (s *server) handleAcceptInvite(ctx context.Context, in *inviteTokenPathInpu
 		return nil, huma.Error500InternalServerError("failed to accept invite link")
 	}
 
+	s.notifyGroupChanged(groupID)
 	if pushBody != "" {
 		s.notifyGroupImmediate(ctx, groupID, actorID, push.Message{
 			Title: groupName,

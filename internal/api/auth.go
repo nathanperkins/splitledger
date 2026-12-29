@@ -529,6 +529,7 @@ func (s *server) handleUpdateMe(ctx context.Context, in *updateMeInput) (*userOu
 			log.Printf("cleanup cleared avatar %q failed: %s", deleteOldURI, truncateForLog(delErr.Error()))
 		}
 	}
+	s.notifyUserGroupsChanged(ctx, updated.ID)
 	return &userOutput{Body: s.userDTO(updated)}, nil
 }
 

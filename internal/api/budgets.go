@@ -405,6 +405,7 @@ func (s *server) handlePutGroupBudgets(ctx context.Context, in *putGroupBudgetsI
 		log.Printf("update group budgets failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to update group budgets")
 	}
+	s.notifyGroupChanged(in.GroupID)
 	return &groupBudgetsOutput{Body: dto}, nil
 }
 
@@ -429,6 +430,7 @@ func (s *server) handleDeleteGroupBudgets(ctx context.Context, in *deleteGroupBu
 		log.Printf("delete group budgets failed: %v", err)
 		return nil, huma.Error500InternalServerError("failed to clear group budgets")
 	}
+	s.notifyGroupChanged(in.GroupID)
 	out := &okOutput{}
 	out.Body.OK = true
 	return out, nil

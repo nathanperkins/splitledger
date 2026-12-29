@@ -1053,6 +1053,7 @@ func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *update
 		return nil, huma.Error500InternalServerError("failed to update recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &recurringRuleWrappedOutput{}
 	out.Body.Rule = updatedRule
 	return out, nil
@@ -1363,6 +1364,7 @@ func (s *server) handleAttachExpenseToRecurring(ctx context.Context, in *attachE
 		return nil, huma.Error500InternalServerError("failed to link expense to recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &recurringExpenseLinkOutput{}
 	out.Body.Expense = expenseDetail
 	out.Body.Rule = ruleDTO
@@ -1616,6 +1618,7 @@ func (s *server) bulkAttachExpensesToRecurringWithGuard(ctx context.Context, in 
 		return nil, huma.Error500InternalServerError("failed to link expenses to recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &bulkAttachExpensesToRecurringOutput{}
 	out.Body.Rule = ruleDTO
 	out.Body.LinkedCount = len(linkedIDs)
@@ -1729,6 +1732,7 @@ func (s *server) handleDetachExpenseFromRecurring(ctx context.Context, in *detac
 		return nil, huma.Error500InternalServerError("failed to unlink expense from recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &recurringExpenseLinkOutput{}
 	out.Body.Expense = expenseDetail
 	out.Body.Rule = ruleDTO
@@ -1903,6 +1907,7 @@ func (s *server) bulkDetachExpensesFromRecurringWithGuard(ctx context.Context, i
 		return nil, huma.Error500InternalServerError("failed to unlink expenses from recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &bulkDetachExpensesFromRecurringOutput{}
 	out.Body.Rule = ruleDTO
 	out.Body.UnlinkedCount = len(unlinkedIDs)
@@ -2126,6 +2131,7 @@ func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurri
 		return nil, nil, 0, huma.Error500InternalServerError("failed to create recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	return &recurringRuleOutput{Body: dto}, linkedIDs, reassignedCount, nil
 }
 
@@ -2361,6 +2367,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 		return nil, huma.Error500InternalServerError("failed to confirm recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
@@ -2465,6 +2472,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 		return nil, huma.Error500InternalServerError("failed to skip recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &recurringRuleWrappedOutput{}
 	out.Body.Rule = updatedRule
 	return out, nil
@@ -2545,6 +2553,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 		return nil, huma.Error500InternalServerError("failed to stop recurring bill")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	out := &recurringRuleWrappedOutput{}
 	out.Body.Rule = updatedRule
 	return out, nil

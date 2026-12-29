@@ -85,6 +85,8 @@ interface ItemDetailViewProps {
   onOpenRecurring?: (ruleId: string) => void;
   onConvertedToRefund?: (parentExpenseId: string, refundId?: string) => void;
   onMutated: () => void;
+  refreshTick?: number;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 function buildEditPayload(
@@ -352,11 +354,17 @@ export function ItemDetailView({
   onOpenRecurring,
   onConvertedToRefund,
   onMutated,
+  refreshTick = 0,
+  onEditingChange,
 }: ItemDetailViewProps) {
   const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
+  const detailLoadedRef = useRef(false);
+  const isEditingRef = useRef(false);
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
 
   const lastScrolledRefundRef = useRef<string | null>(null);
 
@@ -482,10 +490,12 @@ export function ItemDetailView({
     setFailedAttachmentIds({});
     setActionError('');
     setCommentText('');
+    detailLoadedRef.current = false;
     api
       .getExpense(groupId, expenseId, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted && activeKeyRef.current === mountedKey) {
+          detailLoadedRef.current = true;
           setDetail(res);
           setLoading(false);
         }
@@ -502,6 +512,41 @@ export function ItemDetailView({
       controller.abort();
     };
   }, [groupId, expenseId]);
+
+  useEffect(() => {
+    isEditingRef.current = isEditing;
+    onEditingChangeRef.current?.(isEditing);
+    return () => {
+      if (isEditing) {
+        onEditingChangeRef.current?.(false);
+      }
+    };
+  }, [isEditing]);
+
+  useEffect(() => {
+    if (refreshTick <= 0 || !detailLoadedRef.current || isEditingRef.current) {
+      return;
+    }
+    const mountedKey = `${groupId}:${expenseId}`;
+    const seq = ++refreshSeqRef.current;
+    const controller = new AbortController();
+    api
+      .getExpense(groupId, expenseId, controller.signal)
+      .then((res) => {
+        if (
+          !controller.signal.aborted &&
+          activeKeyRef.current === mountedKey &&
+          refreshSeqRef.current === seq &&
+          !isEditingRef.current
+        ) {
+          setDetail(res);
+        }
+      })
+      .catch(() => {
+        // Leave existing detail intact during silent live refreshes.
+      });
+    return () => controller.abort();
+  }, [groupId, expenseId, refreshTick]);
 
   useEffect(() => {
     setFailedAttachmentIds({});

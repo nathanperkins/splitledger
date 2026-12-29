@@ -910,6 +910,7 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		return nil, huma.Error500InternalServerError("failed to create refund")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 		Title: groupName,
 		Body:  pushBody,
@@ -1102,6 +1103,7 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		return nil, huma.Error500InternalServerError("failed to update refund")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -1247,6 +1249,7 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 		return nil, huma.Error500InternalServerError("failed to delete refund")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	if pushBody != "" {
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
@@ -1405,6 +1408,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		return nil, huma.Error500InternalServerError("failed to restore refund")
 	}
 
+	s.notifyGroupChanged(in.GroupID)
 	return &refundOutput{Body: dto}, nil
 }
 

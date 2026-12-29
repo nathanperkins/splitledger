@@ -69,6 +69,7 @@ interface RecurringDetailViewProps {
   onMutated: () => void;
   onLoadedTitle?: (title: string) => void;
   refreshTick?: number;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 function summarizeRuleSplit(
@@ -206,6 +207,7 @@ export function RecurringDetailView({
   onMutated,
   onLoadedTitle,
   refreshTick = 0,
+  onEditingChange,
 }: RecurringDetailViewProps) {
   const currency = normalizeCurrency(groupCurrency);
   const symbol = currencySymbol(currency);
@@ -216,6 +218,10 @@ export function RecurringDetailView({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
+  const lastLoadedKeyRef = useRef('');
+  const isEditingRef = useRef(false);
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
   const [statusMsg, setStatusMsg] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
   const loadSeqRef = useRef(0);
@@ -380,16 +386,38 @@ export function RecurringDetailView({
   };
 
   useEffect(() => {
+    isEditingRef.current = isEditing;
+    onEditingChangeRef.current?.(isEditing);
+    return () => {
+      if (isEditing) {
+        onEditingChangeRef.current?.(false);
+      }
+    };
+  }, [isEditing]);
+
+  useEffect(() => {
+    const requestKey = `${groupId}:${ruleId}`;
+    const isSilentRefresh =
+      lastLoadedKeyRef.current === requestKey && detail !== null;
+    if (isSilentRefresh && isEditingRef.current) {
+      return;
+    }
     const seq = ++loadSeqRef.current;
     const controller = new AbortController();
-    setLoading(true);
-    setLoadError('');
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setLoadError('');
+    }
     api
       .getRecurringRule(groupId, ruleId, controller.signal)
       .then((res) => {
         if (controller.signal.aborted || seq !== loadSeqRef.current) {
           return;
         }
+        if (isSilentRefresh && isEditingRef.current) {
+          return;
+        }
+        lastLoadedKeyRef.current = requestKey;
         setDetail(res);
         setLoading(false);
         onLoadedTitle?.(formatExpenseTitle(res.rule.payee, res.rule.description));
@@ -403,6 +431,9 @@ export function RecurringDetailView({
       })
       .catch((err) => {
         if (controller.signal.aborted || seq !== loadSeqRef.current) {
+          return;
+        }
+        if (isSilentRefresh) {
           return;
         }
         setLoadError(

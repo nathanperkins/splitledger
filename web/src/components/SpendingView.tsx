@@ -241,7 +241,6 @@ export function SpendingView({
     activeCategory.toLowerCase(),
     activeTag,
     activeUntagged,
-    refreshTick,
   ]);
 
   useEffect(() => {
@@ -377,20 +376,41 @@ export function SpendingView({
     summaryMatchesFilters &&
     !summaryHasItems;
 
+  const lastMerchantFetchRef = useRef<{ key: string; refreshTick: number; retryTick: number } | null>(null);
+
   useEffect(() => {
     if (!needMerchantItemsFetch || !groupId) {
       setMerchantItemsLoading(false);
       setMerchantItemsError('');
       return;
     }
-    if (merchantItemsState?.key === merchantFetchKey) {
+    const prev = lastMerchantFetchRef.current;
+    const sameKey = prev !== null && prev.key === merchantFetchKey;
+    const isSilentRefresh =
+      sameKey &&
+      prev.refreshTick !== refreshTick &&
+      prev.retryTick === merchantFetchRetryTick &&
+      merchantItemsState?.key === merchantFetchKey;
+    if (
+      sameKey &&
+      prev.refreshTick === refreshTick &&
+      prev.retryTick === merchantFetchRetryTick &&
+      merchantItemsState?.key === merchantFetchKey
+    ) {
       setMerchantItemsLoading(false);
       setMerchantItemsError('');
       return;
     }
+    lastMerchantFetchRef.current = {
+      key: merchantFetchKey,
+      refreshTick,
+      retryTick: merchantFetchRetryTick,
+    };
     const controller = new AbortController();
-    setMerchantItemsLoading(true);
-    setMerchantItemsError('');
+    if (!isSilentRefresh) {
+      setMerchantItemsLoading(true);
+      setMerchantItemsError('');
+    }
     api
       .getSpending(
         groupId,
@@ -419,7 +439,7 @@ export function SpendingView({
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isSilentRefresh) {
           setMerchantItemsError(
             err instanceof Error ? err.message : 'Failed to load filtered items.',
           );
@@ -432,6 +452,7 @@ export function SpendingView({
     groupId,
     merchantItemsState?.key,
     merchantFetchKey,
+    refreshTick,
     merchantFetchRetryTick,
     month,
     period,

@@ -284,12 +284,60 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+function isValidGroupIdSegment(id) {
+  if (!id || id === '.' || id === '..') {
+    return false;
+  }
+  return !id.includes('/') && !id.includes('\\');
+}
+
+function extractGroupIdFromUrl(rawUrl) {
+  const safe = safeRelativeUrl(rawUrl);
+  const match = /^\/groups\/([^/?#]+)/.exec(safe);
+  if (!match || !match[1]) {
+    return undefined;
+  }
+  try {
+    const decoded = decodeURIComponent(match[1]).trim();
+    return isValidGroupIdSegment(decoded) ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function notifyOpenClientsForPush(message) {
+  return self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((clientList) => {
+      for (const client of clientList) {
+        let sameOrigin = false;
+        try {
+          sameOrigin = new URL(client.url).origin === self.location.origin;
+        } catch {
+          sameOrigin = false;
+        }
+        if (!sameOrigin || typeof client.postMessage !== 'function') {
+          continue;
+        }
+        try {
+          client.postMessage(message);
+        } catch {
+          // Ignore individual client postMessage failures.
+        }
+      }
+    })
+    .catch(() => {
+      // Never block notification display if client enumeration fails.
+    });
+}
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'SplitLedger',
     body: 'New activity in your group.',
     url: '/',
     tag: 'splitledger-update',
+    groupId: undefined,
   };
   if (event.data) {
     try {
@@ -305,23 +353,49 @@ self.addEventListener('push', (event) => {
         if (typeof parsed.tag === 'string' && parsed.tag.trim()) {
           payload.tag = parsed.tag.trim();
         }
+        const explicitGroupId =
+          typeof parsed.group_id === 'string' && parsed.group_id.trim()
+            ? parsed.group_id.trim()
+            : typeof parsed.groupId === 'string' && parsed.groupId.trim()
+              ? parsed.groupId.trim()
+              : undefined;
+        payload.groupId =
+          explicitGroupId && isValidGroupIdSegment(explicitGroupId)
+            ? explicitGroupId
+            : undefined;
       }
     } catch {
-      const text = event.data.text();
-      if (text && text.trim()) {
-        payload.body = text.trim();
+      try {
+        const text = event.data.text();
+        if (text && text.trim()) {
+          payload.body = text.trim();
+        }
+      } catch {
+        // Leave default body when push payload cannot be read as text.
       }
     }
   }
 
+  const safeUrl = safeRelativeUrl(payload.url);
+  const groupId = payload.groupId || extractGroupIdFromUrl(safeUrl);
+  const refreshMsg = {
+    type: 'splitledger:push-refresh',
+    url: safeUrl,
+    tag: payload.tag,
+    ...(groupId ? { groupId } : {}),
+  };
+
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icon-192.png',
-      badge: '/badge-96.png',
-      tag: payload.tag,
-      data: { url: safeRelativeUrl(payload.url) },
-    }),
+    Promise.all([
+      self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/icon-192.png',
+        badge: '/badge-96.png',
+        tag: payload.tag,
+        data: { url: safeUrl },
+      }),
+      notifyOpenClientsForPush(refreshMsg),
+    ]),
   );
 });
 

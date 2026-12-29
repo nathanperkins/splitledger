@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import {
   api,
   ApiError,
@@ -16,6 +17,21 @@ import {
   type UserDTO,
 } from './api/client';
 import { clearAllExpenseDrafts } from './lib/expenseDraft';
+import {
+  buildGroupEventsURL,
+  computeReconnectDelayMs,
+  createRevalidationThrottle,
+  DIALOG_STATE_EVENT_NAME,
+  didSSEStateAdvance,
+  LOCAL_MUTATION_ECHO_SUPPRESS_MS,
+  parsePushRefreshMessage,
+  parseSSEGroupEvent,
+  REVALIDATE_MIN_INTERVAL_MS,
+  shouldDeferLiveRefresh,
+  shouldFlushPendingRefresh,
+  shouldMaintainEventStream,
+  type SSETrackedState,
+} from './lib/liveRefresh';
 import {
   clearOfflineSnapshot,
   isNetworkError,
@@ -92,7 +108,7 @@ import {
   MaintenanceControlDialog,
   MaintenanceSplash,
 } from './components/MaintenanceMode';
-import { ModalDialog } from './components/ModalDialog';
+import { getTopOpenDialog, ModalDialog } from './components/ModalDialog';
 import { RecurringDetailView } from './components/RecurringDetailView';
 import { RecurringView } from './components/RecurringView';
 import { SettlementDetailView } from './components/SettlementDetailView';
@@ -450,8 +466,70 @@ export function App() {
   const recurringTabRef = useRef<HTMLButtonElement>(null);
   const settingsTabRef = useRef<HTMLButtonElement>(null);
 
+  const [authLost, setAuthLost] = useState(false);
+  const authLostRef = useRef(false);
+  authLostRef.current = authLost;
+  const [isTabVisible, setIsTabVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+  const [hasOpenDialog, setHasOpenDialog] = useState(false);
+  const [topOpenDialog, setTopOpenDialog] = useState<HTMLDialogElement | null>(null);
+  const [inlineEditActive, setInlineEditActive] = useState(false);
+  const inlineEditActiveRef = useRef(inlineEditActive);
+  inlineEditActiveRef.current = inlineEditActive;
+  const [pendingLiveUpdate, setPendingLiveUpdate] = useState(false);
+  const lastSeenGroupRevRef = useRef<SSETrackedState>({
+    groupId: '',
+    rev: null,
+    epoch: null,
+  });
+  const pendingLocalMutationUntilRef = useRef(0);
+  const revalidateThrottleRef = useRef(createRevalidationThrottle(REVALIDATE_MIN_INTERVAL_MS));
+  const lastGroupDetailIdRef = useRef('');
+  const lastLedgerQueryKeyRef = useRef('');
+  const lastSpendingQueryKeyRef = useRef('');
+  const lastRecurringGroupIdRef = useRef('');
+  const lastImportDraftsGroupIdRef = useRef('');
+  const activeEventSourceRef = useRef<EventSource | null>(null);
+
   const bumpRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
+  }, []);
+
+  const bumpMutationRefresh = useCallback(() => {
+    pendingLocalMutationUntilRef.current = Date.now() + LOCAL_MUTATION_ECHO_SUPPRESS_MS;
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  const readTopOpenDialog = useCallback((): HTMLDialogElement | null => {
+    return getTopOpenDialog();
+  }, []);
+
+  const requestLiveRefresh = useCallback((opts?: { fromEchoSource?: boolean }) => {
+    const dialogOpen = readTopOpenDialog() !== null;
+    if (shouldDeferLiveRefresh(dialogOpen, inlineEditActiveRef.current)) {
+      if (opts?.fromEchoSource && Date.now() < pendingLocalMutationUntilRef.current) {
+        return;
+      }
+      setPendingLiveUpdate(true);
+      return;
+    }
+    setPendingLiveUpdate(false);
+    revalidateThrottleRef.current.markRun(Date.now());
+    bumpRefresh();
+  }, [bumpRefresh, readTopOpenDialog]);
+
+  const applyLiveRefreshNow = useCallback(() => {
+    setPendingLiveUpdate(false);
+    revalidateThrottleRef.current.markRun(Date.now());
+    bumpRefresh();
+  }, [bumpRefresh]);
+
+  const closeActiveEventSource = useCallback(() => {
+    if (activeEventSourceRef.current) {
+      activeEventSourceRef.current.close();
+      activeEventSourceRef.current = null;
+    }
   }, []);
 
   // Seed initial history entry with appNav depth metadata without changing the URL.
@@ -1342,6 +1420,13 @@ export function App() {
     setSpendingError('');
     setRecurringError('');
     setRecurringStatus('');
+    setPendingLiveUpdate(false);
+    setInlineEditActive(false);
+    lastGroupDetailIdRef.current = '';
+    lastLedgerQueryKeyRef.current = '';
+    lastSpendingQueryKeyRef.current = '';
+    lastRecurringGroupIdRef.current = '';
+    lastImportDraftsGroupIdRef.current = '';
   }, []);
 
   // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
@@ -1374,6 +1459,7 @@ export function App() {
           url: session.mcp_url ?? '',
         });
         if (session.authenticated && session.user) {
+          setAuthLost(false);
           setOfflineSnapshotSavedAt(null);
           setOfflineRetrying(false);
           setAuth({
@@ -1439,15 +1525,20 @@ export function App() {
     };
   }, [bootstrapTick, bumpRefresh]);
 
-  // Clear cached offline snapshot and drafts immediately on any 401 response.
+  // Clear cached offline snapshot, drafts, and live event stream immediately on any 401 response.
   useEffect(() => {
     return onUnauthorized(() => {
+      setAuthLost(true);
+      closeActiveEventSource();
+      lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
+      setPendingLiveUpdate(false);
+      setInlineEditActive(false);
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
       setOfflineSnapshotSavedAt(null);
       setAddExpenseOpen(false);
     });
-  }, []);
+  }, [closeActiveEventSource]);
 
   // Track browser online/offline state and automatically retry when connectivity returns.
   useEffect(() => {
@@ -2080,21 +2171,284 @@ export function App() {
     groupsReadyForUser === currentUserId &&
     groups.some((g) => g.id === activeGroupId);
 
+  // Track open native <dialog> elements via ModalDialog notifications.
+  useEffect(() => {
+    const syncDialogState = () => {
+      const top = readTopOpenDialog();
+      setTopOpenDialog(top);
+      setHasOpenDialog(top !== null);
+    };
+    syncDialogState();
+    window.addEventListener(DIALOG_STATE_EVENT_NAME, syncDialogState);
+    return () => {
+      window.removeEventListener(DIALOG_STATE_EVENT_NAME, syncDialogState);
+    };
+  }, [readTopOpenDialog]);
+
+  // Auto-apply deferred live updates once all dialogs and inline editors close.
+  useEffect(() => {
+    if (shouldFlushPendingRefresh(pendingLiveUpdate, hasOpenDialog, inlineEditActive)) {
+      applyLiveRefreshNow();
+    }
+  }, [pendingLiveUpdate, hasOpenDialog, inlineEditActive, applyLiveRefreshNow]);
+
+  // Pause SSE while hidden and revalidate on visibilitychange/focus (throttled).
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      const visible = document.visibilityState !== 'hidden';
+      setIsTabVisible(visible);
+      if (!visible) {
+        return;
+      }
+      if (
+        authLostRef.current ||
+        !activeGroupAuthorized ||
+        !activeGroupId ||
+        !isBrowserOnline ||
+        maintenanceBlocksCurrentUser ||
+        offlineSnapshotSavedAtRef.current
+      ) {
+        return;
+      }
+      if (revalidateThrottleRef.current.shouldRun(Date.now())) {
+        requestLiveRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [activeGroupAuthorized, activeGroupId, isBrowserOnline, maintenanceBlocksCurrentUser, requestLiveRefresh]);
+
+  // Listen for Service Worker push-refresh messages relayed when a Web Push arrives.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+    const handleSWMessage = (event: MessageEvent) => {
+      const msg = parsePushRefreshMessage(event.data);
+      if (!msg) {
+        return;
+      }
+      if (
+        authLostRef.current ||
+        !activeGroupAuthorized ||
+        !activeGroupIdRef.current ||
+        maintenanceBlocksCurrentUser ||
+        offlineSnapshotSavedAtRef.current
+      ) {
+        return;
+      }
+      if (msg.groupId && msg.groupId !== activeGroupIdRef.current) {
+        return;
+      }
+      requestLiveRefresh({ fromEchoSource: true });
+    };
+    navigator.serviceWorker.addEventListener('message', handleSWMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSWMessage);
+    };
+  }, [activeGroupAuthorized, maintenanceBlocksCurrentUser, requestLiveRefresh]);
+
+  // Reset tracked group revision when signing out or switching groups.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || authLost) {
+      closeActiveEventSource();
+      lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
+      return;
+    }
+    if (lastSeenGroupRevRef.current.groupId !== activeGroupId) {
+      lastSeenGroupRevRef.current = { groupId: activeGroupId, rev: null, epoch: null };
+      revalidateThrottleRef.current.reset();
+    }
+  }, [activeGroupAuthorized, activeGroupId, authLost, closeActiveEventSource]);
+
+  // Maintain authenticated SSE stream for the active group when visible and online.
+  useEffect(() => {
+    const canStream = shouldMaintainEventStream({
+      authenticated: auth.kind === 'signed_in',
+      authLost,
+      groupId: activeGroupAuthorized ? activeGroupId : null,
+      online: isBrowserOnline,
+      visible: isTabVisible,
+      maintenanceBlocked: maintenanceBlocksCurrentUser,
+      offlineSnapshotActive: Boolean(offlineSnapshotSavedAt),
+    });
+    if (!canStream || !activeGroupId || typeof EventSource === 'undefined') {
+      closeActiveEventSource();
+      return;
+    }
+
+    const groupId = activeGroupId;
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    let probeController: AbortController | null = null;
+    let attempt = 0;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || authLostRef.current) {
+        return;
+      }
+      if (document.visibilityState === 'hidden' || navigator.onLine === false) {
+        return;
+      }
+      const delayMs = computeReconnectDelayMs(attempt, undefined, undefined, Math.random);
+      attempt += 1;
+      clearReconnectTimer();
+      reconnectTimer = window.setTimeout(connect, delayMs);
+    };
+
+    const connect = () => {
+      if (disposed || authLostRef.current) {
+        return;
+      }
+      closeActiveEventSource();
+      const tracked = lastSeenGroupRevRef.current;
+      const prevRev = tracked.groupId === groupId ? tracked.rev : null;
+      const prevEpoch = tracked.groupId === groupId ? tracked.epoch : null;
+      const es = new EventSource(buildGroupEventsURL(groupId, prevRev, prevEpoch), {
+        withCredentials: true,
+      });
+      activeEventSourceRef.current = es;
+      let established = false;
+
+      const handleReady = (event: MessageEvent<string>) => {
+        if (disposed) {
+          return;
+        }
+        established = true;
+        attempt = 0;
+        const parsed = parseSSEGroupEvent(event.data);
+        if (!parsed || parsed.group_id !== groupId) {
+          return;
+        }
+        const cur = lastSeenGroupRevRef.current;
+        if (didSSEStateAdvance(cur, parsed)) {
+          requestLiveRefresh({ fromEchoSource: true });
+        }
+        lastSeenGroupRevRef.current = {
+          groupId,
+          rev: parsed.revision,
+          epoch: parsed.epoch ?? null,
+        };
+      };
+
+      const handleUpdate = (event: MessageEvent<string>) => {
+        if (disposed) {
+          return;
+        }
+        established = true;
+        attempt = 0;
+        const parsed = parseSSEGroupEvent(event.data);
+        if (!parsed || parsed.group_id !== groupId) {
+          return;
+        }
+        const cur = lastSeenGroupRevRef.current;
+        if (
+          cur.groupId === groupId &&
+          cur.rev === parsed.revision &&
+          (cur.epoch ?? null) === (parsed.epoch ?? null)
+        ) {
+          return;
+        }
+        lastSeenGroupRevRef.current = {
+          groupId,
+          rev: parsed.revision,
+          epoch: parsed.epoch ?? null,
+        };
+        requestLiveRefresh({ fromEchoSource: true });
+      };
+
+      es.addEventListener('ready', handleReady as EventListener);
+      es.addEventListener('update', handleUpdate as EventListener);
+      es.onerror = () => {
+        if (disposed) {
+          return;
+        }
+        es.close();
+        if (activeEventSourceRef.current === es) {
+          activeEventSourceRef.current = null;
+        }
+        if (authLostRef.current || document.visibilityState === 'hidden' || navigator.onLine === false) {
+          return;
+        }
+        const shouldProbe = established || attempt >= 1;
+        if (!shouldProbe) {
+          scheduleReconnect();
+          return;
+        }
+        probeController?.abort();
+        const pc = new AbortController();
+        probeController = pc;
+        api
+          .getGroup(groupId, pc.signal)
+          .then(() => {
+            if (!disposed && !pc.signal.aborted) {
+              scheduleReconnect();
+            }
+          })
+          .catch((err) => {
+            if (disposed || pc.signal.aborted) {
+              return;
+            }
+            if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+              if (err.status === 401) {
+                setAuthLost(true);
+              }
+              return;
+            }
+            scheduleReconnect();
+          });
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      probeController?.abort();
+      clearReconnectTimer();
+      closeActiveEventSource();
+    };
+  }, [
+    auth.kind,
+    authLost,
+    activeGroupAuthorized,
+    activeGroupId,
+    isBrowserOnline,
+    isTabVisible,
+    maintenanceBlocksCurrentUser,
+    offlineSnapshotSavedAt,
+    closeActiveEventSource,
+    requestLiveRefresh,
+  ]);
+
   // Load active group detail.
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
       return;
     }
+    const isSilentGroupRefresh = lastGroupDetailIdRef.current === activeGroupId;
     const controller = new AbortController();
     api
       .getGroup(activeGroupId, controller.signal)
       .then((detail) => {
         if (!controller.signal.aborted) {
+          lastGroupDetailIdRef.current = activeGroupId;
           setGroupDetail(detail);
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isSilentGroupRefresh) {
           setLedgerError(
             err instanceof Error ? err.message : 'Failed to load group details.',
           );
@@ -2138,12 +2492,24 @@ export function App() {
     setSettledLoadMoreError('');
     setChronologicalLoadingMore(false);
     setChronologicalLoadMoreError('');
+    const ledgerQueryKey = JSON.stringify([
+      activeGroupId,
+      searchQuery,
+      activeCategory,
+      activeTag,
+      ledgerView,
+      showSettled,
+    ]);
+    const isSilentRefresh = lastLedgerQueryKeyRef.current === ledgerQueryKey;
+    lastLedgerQueryKeyRef.current = ledgerQueryKey;
     const controller = new AbortController();
     const isChrono = ledgerView === 'chronological';
-    if (isChrono) {
-      setChronologicalLoading(true);
-    } else if (showSettled) {
-      setSettledLoading(true);
+    if (!isSilentRefresh) {
+      if (isChrono) {
+        setChronologicalLoading(true);
+      } else if (showSettled) {
+        setSettledLoading(true);
+      }
     }
     const timer = window.setTimeout(() => {
       settledLoadMoreAbortRef.current?.abort();
@@ -2512,9 +2878,26 @@ export function App() {
     if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending' || spendingView !== 'periods') {
       return;
     }
+    const spendingQueryKey = JSON.stringify([
+      activeGroupId,
+      spendingPeriod,
+      spendingMonth,
+      spendingQuarter,
+      spendingYear,
+      spendingScope,
+      spendingTrendMonths,
+      spendingInvolvedOnly,
+      spendingCategory,
+      spendingTag,
+      spendingUntagged,
+    ]);
+    const isSilentSpendingRefresh = lastSpendingQueryKeyRef.current === spendingQueryKey;
+    lastSpendingQueryKeyRef.current = spendingQueryKey;
     const controller = new AbortController();
-    setSpendingLoading(true);
-    setSpendingError('');
+    if (!isSilentSpendingRefresh) {
+      setSpendingLoading(true);
+      setSpendingError('');
+    }
     api
       .getSpending(
         activeGroupId,
@@ -2542,7 +2925,7 @@ export function App() {
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isSilentSpendingRefresh) {
           setSpendingError(
             err instanceof Error ? err.message : 'Failed to load spending summary.',
           );
@@ -2579,10 +2962,14 @@ export function App() {
       return;
     }
     const targetGroupId = activeGroupId;
+    const isSilentRecurringRefresh = lastRecurringGroupIdRef.current === targetGroupId;
+    lastRecurringGroupIdRef.current = targetGroupId;
     const controller = new AbortController();
-    setRecurringLoading(true);
-    if (!preserveRecurringErrorRef.current) {
-      setRecurringError('');
+    if (!isSilentRecurringRefresh) {
+      setRecurringLoading(true);
+      if (!preserveRecurringErrorRef.current) {
+        setRecurringError('');
+      }
     }
     api
       .listRecurring(targetGroupId, controller.signal)
@@ -2598,7 +2985,7 @@ export function App() {
         }
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isSilentRecurringRefresh) {
           setRecurringError(
             err instanceof Error ? err.message : 'Failed to load recurring bills.',
           );
@@ -2623,9 +3010,13 @@ export function App() {
     const targetGroupId = activeGroupId;
     const targetUserId = currentUserId;
     const startSeq = switchSeqRef.current;
+    const isSilentImportRefresh = lastImportDraftsGroupIdRef.current === targetGroupId;
+    lastImportDraftsGroupIdRef.current = targetGroupId;
     const controller = new AbortController();
-    setImportDraftsLoading(true);
-    setImportDraftsError('');
+    if (!isSilentImportRefresh) {
+      setImportDraftsLoading(true);
+      setImportDraftsError('');
+    }
     api
       .listImportDrafts(targetGroupId, false, controller.signal)
       .then((res) => {
@@ -2651,10 +3042,12 @@ export function App() {
         ) {
           return;
         }
-        setImportDraftsError(
-          err instanceof Error ? err.message : 'Failed to load import drafts.',
-        );
-        setImportDraftsLoading(false);
+        if (!isSilentImportRefresh) {
+          setImportDraftsError(
+            err instanceof Error ? err.message : 'Failed to load import drafts.',
+          );
+          setImportDraftsLoading(false);
+        }
       });
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, currentUserId, refreshTick, importRefreshTick]);
@@ -2707,6 +3100,7 @@ export function App() {
         clearPendingShareId();
         void clearAllSharedFiles();
       }
+      setAuthLost(false);
       setGroups([]);
       setActiveGroupId(null);
       setGroupsError('');
@@ -2780,6 +3174,11 @@ export function App() {
       setAuthError(err instanceof Error ? err.message : 'Failed to sign out.');
       return;
     }
+    setAuthLost(false);
+    closeActiveEventSource();
+    lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
+    setPendingLiveUpdate(false);
+    setInlineEditActive(false);
     switchSeqRef.current += 1;
     setMenuOpen(false);
     setProfileOpen(false);
@@ -2868,7 +3267,7 @@ export function App() {
       ) {
         return;
       }
-      bumpRefresh();
+      bumpMutationRefresh();
     } catch (err) {
       if (
         activeGroupIdRef.current === targetGroupId &&
@@ -2919,7 +3318,7 @@ export function App() {
       ) {
         return false;
       }
-      bumpRefresh();
+      bumpMutationRefresh();
       return true;
     } catch (err) {
       if (
@@ -2937,7 +3336,7 @@ export function App() {
             } else {
               preserveLedgerErrorRef.current = true;
             }
-            bumpRefresh();
+            bumpMutationRefresh();
           }
         } else {
           const routeToRecurring =
@@ -2946,13 +3345,13 @@ export function App() {
             setRecurringError(msg);
             if (err instanceof ApiError && err.status === 409) {
               preserveRecurringErrorRef.current = true;
-              bumpRefresh();
+              bumpMutationRefresh();
             }
           } else {
             setLedgerError(msg);
             if (err instanceof ApiError && err.status === 409) {
               preserveLedgerErrorRef.current = true;
-              bumpRefresh();
+              bumpMutationRefresh();
             }
           }
         }
@@ -3049,7 +3448,7 @@ export function App() {
     ) {
       return;
     }
-    bumpRefresh();
+    bumpMutationRefresh();
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -3446,7 +3845,7 @@ export function App() {
         setMaintenanceActionError('');
         setMaintenanceDialogOpen(false);
         if (!next.enabled) {
-          bumpRefresh();
+          bumpMutationRefresh();
         }
       }}
     />
@@ -3477,7 +3876,7 @@ export function App() {
             setInviteToken(null);
             applyTabState('ledger');
             navigate({ kind: 'tab', groupId: joinedGroup.id, tab: 'ledger' }, { replace: true });
-            bumpRefresh();
+            bumpMutationRefresh();
           }}
           onGoHome={() => {
             clearPendingRoute();
@@ -3678,7 +4077,9 @@ export function App() {
                 { backTo: 'ledger', replace: true },
               );
             }}
-            onMutated={bumpRefresh}
+            onMutated={bumpMutationRefresh}
+            refreshTick={refreshTick}
+            onEditingChange={setInlineEditActive}
           />
         ) : selectedCheckpointId && syncedGroup ? (
           <SettlementDetailView
@@ -3726,9 +4127,10 @@ export function App() {
             externalError={recurringError}
             externalStatus={recurringStatus}
             onClearExternalStatus={() => setRecurringStatus('')}
-            onMutated={bumpRefresh}
+            onMutated={bumpMutationRefresh}
             onLoadedTitle={setRecurringRuleTitle}
             refreshTick={refreshTick}
+            onEditingChange={setInlineEditActive}
           />
         ) : (
           <>
@@ -3877,7 +4279,7 @@ export function App() {
                         : []
                     }
                     recurringRules={syncedRecurringRules}
-                    onBulkEdited={() => bumpRefresh()}
+                    onBulkEdited={() => bumpMutationRefresh()}
                     ledgerView={ledgerView}
                     onChangeLedgerView={handleChangeLedgerView}
                     chronologicalLoading={chronologicalLoading}
@@ -4007,7 +4409,7 @@ export function App() {
                         : []
                     }
                     onDraftsChanged={bumpImportDrafts}
-                    onCommitted={bumpRefresh}
+                    onCommitted={bumpMutationRefresh}
                     onViewLedger={() => switchTab('ledger')}
                   />
                 ) : (
@@ -4038,7 +4440,7 @@ export function App() {
                     onStopRecurring={(rule) =>
                       setStopConfirmTarget({ rule, source: 'recurring' })
                     }
-                    onRecurringCreated={bumpRefresh}
+                    onRecurringCreated={bumpMutationRefresh}
                     busyRecurringIds={busyRecurringIds}
                   />
                 ) : (
@@ -4063,7 +4465,7 @@ export function App() {
                       );
                       if (activeGroupIdRef.current === updated.id) {
                         setGroupDetail(updated);
-                        bumpRefresh();
+                        bumpMutationRefresh();
                       }
                     }}
                     onOpenInvite={() => setInvitePartnerOpen(true)}
@@ -4117,7 +4519,7 @@ export function App() {
                 setScanReceiptOpen(false);
                 setSharedReceiptFiles(undefined);
               }
-              bumpRefresh();
+              bumpMutationRefresh();
             }}
           />
         );
@@ -4149,7 +4551,7 @@ export function App() {
               const prevExpenseId = selectedExpenseId;
               setAddExpenseOpen(false);
               setDuplicateExpense(null);
-              bumpRefresh();
+              bumpMutationRefresh();
               if (wasDuplicate && activeGroupIdRef.current) {
                 const gid = activeGroupIdRef.current;
                 setSelectedExpenseId(created.id);
@@ -4182,7 +4584,7 @@ export function App() {
               currentUserId={user.id}
               onSettled={() => {
                 setSettleUpOpen(false);
-                bumpRefresh();
+                bumpMutationRefresh();
               }}
             />
           )}
@@ -4203,7 +4605,7 @@ export function App() {
                 prev.map((g) => (g.id === updated.id ? updated : g)),
               );
               setAddMemberOpen(false);
-              bumpRefresh();
+              bumpMutationRefresh();
             }}
           />
         </>
@@ -4301,7 +4703,7 @@ export function App() {
           setActiveGroupId(created.id);
           applyTabState('ledger');
           navigate({ kind: 'tab', groupId: created.id, tab: 'ledger' });
-          bumpRefresh();
+          bumpMutationRefresh();
         }}
       />
 
@@ -4371,7 +4773,7 @@ export function App() {
               : prev,
           );
           setProfileOpen(false);
-          bumpRefresh();
+          bumpMutationRefresh();
         }}
         onLogout={handleLogout}
         maintenanceEnabled={Boolean(maintenance?.enabled)}
@@ -4390,6 +4792,35 @@ export function App() {
         />
       )}
       {adminMaintenanceDialog}
+      {pendingLiveUpdate && (() => {
+        const portalTarget = topOpenDialog?.isConnected && topOpenDialog.open ? topOpenDialog : null;
+        const pill = (
+          <div
+            className={`live-refresh-pill${portalTarget ? ' live-refresh-pill-in-dialog' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="live-refresh-pill-dot" aria-hidden="true" />
+            <span className="live-refresh-pill-text">New updates available</span>
+            <button
+              type="button"
+              className="live-refresh-pill-action"
+              onClick={applyLiveRefreshNow}
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="live-refresh-pill-dismiss"
+              aria-label="Dismiss update notice"
+              onClick={() => setPendingLiveUpdate(false)}
+            >
+              ×
+            </button>
+          </div>
+        );
+        return portalTarget ? createPortal(pill, portalTarget) : pill;
+      })()}
     </div>
   );
 }
