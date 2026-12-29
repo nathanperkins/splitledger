@@ -43,15 +43,22 @@ export function SpendingCompositionChart({
     );
   }
 
-  if (colorInfo.slices.length < 2 || colorInfo.totalPositiveMinor <= 0) {
+  const activeLow = activeCategory.trim().toLowerCase();
+  const hasSelectedSlice = Boolean(
+    activeLow && colorInfo.slices.some((s) => !s.isOther && s.key === activeLow),
+  );
+
+  // Keep the chart mounted while a category filter selects the remaining slice
+  // so clicking/pressing Enter doesn't unmount the active toggle or drop focus.
+  if (
+    colorInfo.slices.length === 0 ||
+    (colorInfo.slices.length < 2 && !hasSelectedSlice) ||
+    colorInfo.totalPositiveMinor <= 0
+  ) {
     return null;
   }
 
-  const activeLow = activeCategory.trim().toLowerCase();
-  const hasEmphasis = Boolean(
-    focusedKey ||
-      (activeLow && colorInfo.slices.some((s) => !s.isOther && s.key === activeLow)),
-  );
+  const hasEmphasis = Boolean(focusedKey || hasSelectedSlice);
 
   const handleKeyToggle = (e: KeyboardEvent<Element>, slice: CompositionSlice) => {
     if (slice.isOther || !slice.category) {
