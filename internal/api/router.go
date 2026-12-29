@@ -64,7 +64,6 @@ type server struct {
 	adminEmails              map[string]struct{}
 	receiptSem               chan struct{}
 	receiptLimiter           *receiptRateLimiter
-	intakeLimiter            *receiptRateLimiter
 	importSem                chan struct{}
 	importLimiter            *receiptRateLimiter
 	pushSubLimiter           *receiptRateLimiter
@@ -88,8 +87,6 @@ type server struct {
 	oauthCleanupMu           sync.Mutex
 	oauthCleanupRunning      bool
 	lastOAuthCleanup         time.Time
-	intakeScanMu             sync.Mutex
-	intakeScanInFlight       map[string]struct{}
 }
 
 // HealthResponse describes the JSON payload returned by GET /api/health.
@@ -158,7 +155,6 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		adminEmails:              normalizeEmailSet(deps.AdminEmails),
 		receiptSem:               make(chan struct{}, maxConcurrentReceiptScans),
 		receiptLimiter:           newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
-		intakeLimiter:            newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
 		importSem:                make(chan struct{}, maxConcurrentImportParses),
 		importLimiter:            newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
 		pushSubLimiter:           newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
@@ -190,10 +186,6 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		r.Use(func(next http.Handler) http.Handler {
 			wrapped := authMW(next)
 			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if isReceiptIntakeRequest(req) {
-					next.ServeHTTP(w, req)
-					return
-				}
 				if deps.MCPEnabled && (isMCPPath(req.URL.Path) || isOAuthMachinePath(req.URL.Path)) {
 					next.ServeHTTP(w, req)
 					return
@@ -224,7 +216,6 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerSettlementRoutes(humaAPI)
 	s.registerRecurringAndExportRoutes(humaAPI, r)
 	s.registerReceiptRoutes(r, humaAPI)
-	s.registerReceiptIntakeRoutes(r, humaAPI)
 	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
 	s.registerMCPRoutes(r)
@@ -251,10 +242,6 @@ func isMCPPath(p string) bool {
 	return p == "/mcp" || p == "/mcp/"
 }
 
-func isReceiptIntakeRequest(r *http.Request) bool {
-	return r != nil && r.Method == http.MethodPost && r.URL.Path == "/api/receipt-intake"
-}
-
 func isOAuthMachinePath(p string) bool {
 	switch p {
 	case "/oauth/register", "/oauth/token", "/oauth/revoke":
@@ -267,11 +254,6 @@ func isOAuthMachinePath(p string) bool {
 func csrfOriginMiddlewareWithOptions(mcpEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// /api/receipt-intake uses a write-only Bearer token exclusively (never session cookies).
-			if isReceiptIntakeRequest(r) {
-				next.ServeHTTP(w, r)
-				return
-			}
 			// /mcp uses Bearer auth only and enforces exact Origin validation against PUBLIC_URL.
 			// OAuth machine endpoints do not use cookie authentication; they accept
 			// non-browser and allowlisted cross-origin OAuth client calls.

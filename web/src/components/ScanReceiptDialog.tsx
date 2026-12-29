@@ -10,8 +10,6 @@ import {
   type ReceiptAttachmentDTO,
   type ReceiptConfigDTO,
   type ScanReceiptResponse,
-  type StagedReceiptIntakeDTO,
-  type StagedReceiptIntakeFileDTO,
 } from '../api/client';
 import {
   computeDraftCategoryBreakdown,
@@ -74,7 +72,6 @@ interface ScanReceiptDialogProps {
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
   initialFiles?: File[];
-  initialIntake?: StagedReceiptIntakeDTO | null;
   onCreated: (opts?: { keepOpen?: boolean }) => void;
 }
 
@@ -158,23 +155,13 @@ export function ScanReceiptDialog({
   suggestedTags = [],
   suggestedMetadataKeys = [],
   initialFiles,
-  initialIntake,
   onCreated,
 }: ScanReceiptDialogProps) {
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const unconsumedIntakeCleanupRef = useRef<(() => void) | null>(null);
 
-  const closeAndCleanup = () => {
-    unconsumedIntakeCleanupRef.current?.();
-    onClose();
-  };
-
-  const hasSharePayload = Boolean(
-    (initialFiles && initialFiles.length > 0) ||
-      (initialIntake && initialIntake.files.length > 0),
-  );
+  const hasSharePayload = Boolean(initialFiles && initialFiles.length > 0);
 
   useEffect(() => {
     if (!open) {
@@ -184,17 +171,15 @@ export function ScanReceiptDialog({
     }
   }, [open, group.id]);
 
-  // Preserve staged share/intake payload when the user switches target groups inside the dialog.
-  const flowKey = hasSharePayload
-    ? `share:${initialIntake?.intake_id ?? 'files'}`
-    : group.id;
+  // Preserve staged share payload when the user switches target groups inside the dialog.
+  const flowKey = hasSharePayload ? 'share:files' : group.id;
 
   return (
     <ModalDialog
       open={open}
       onClose={() => {
         if (!isSaving) {
-          closeAndCleanup();
+          onClose();
         }
       }}
       dirty={isDirty || isSaving}
@@ -218,9 +203,7 @@ export function ScanReceiptDialog({
         suggestedTags={suggestedTags}
         suggestedMetadataKeys={suggestedMetadataKeys}
         initialFiles={initialFiles}
-        initialIntake={initialIntake}
         confirmDiscard={confirmDiscard}
-        unconsumedIntakeCleanupRef={unconsumedIntakeCleanupRef}
         onKeepEditing={() => setConfirmDiscard(false)}
         onRequestClose={() => {
           if (isSaving) {
@@ -229,12 +212,12 @@ export function ScanReceiptDialog({
           if (isDirty) {
             setConfirmDiscard(true);
           } else {
-            closeAndCleanup();
+            onClose();
           }
         }}
         onDiscard={() => {
           if (!isSaving) {
-            closeAndCleanup();
+            onClose();
           }
         }}
         onDirtyChange={setIsDirty}
@@ -255,9 +238,7 @@ function ScanReceiptFlow({
   suggestedTags,
   suggestedMetadataKeys,
   initialFiles,
-  initialIntake,
   confirmDiscard,
-  unconsumedIntakeCleanupRef,
   onKeepEditing,
   onRequestClose,
   onDiscard,
@@ -274,9 +255,7 @@ function ScanReceiptFlow({
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
   initialFiles?: File[];
-  initialIntake?: StagedReceiptIntakeDTO | null;
   confirmDiscard: boolean;
-  unconsumedIntakeCleanupRef: { current: (() => void) | null };
   onKeepEditing: () => void;
   onRequestClose: () => void;
   onDiscard: () => void;
@@ -300,12 +279,8 @@ function ScanReceiptFlow({
   const [receiptConfigStatus, setReceiptConfigStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
-  const [stagedIntakeFiles, setStagedIntakeFiles] = useState<StagedReceiptIntakeFileDTO[]>([]);
-  const [intakeId, setIntakeId] = useState<string | null>(initialIntake?.intake_id ?? null);
-  const [intakeConsumed, setIntakeConsumed] = useState(false);
   const [multiMode, setMultiMode] = useState<'multipage' | 'queue'>('multipage');
   const [queueFiles, setQueueFiles] = useState<File[]>([]);
-  const [queueIntakeFiles, setQueueIntakeFiles] = useState<StagedReceiptIntakeFileDTO[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [activePageIdx, setActivePageIdx] = useState(0);
   const [failedPages, setFailedPages] = useState<Record<string, boolean>>({});
@@ -314,7 +289,8 @@ function ScanReceiptFlow({
     groups &&
       groups.length > 1 &&
       onSelectGroup &&
-      ((initialFiles && initialFiles.length > 0) || (initialIntake && initialIntake.files.length > 0)),
+      initialFiles &&
+      initialFiles.length > 0,
   );
 
   const [scanning, setScanning] = useState(false);
@@ -480,40 +456,17 @@ function ScanReceiptFlow({
       scanning ||
         scan !== null ||
         stagedFiles.length > 0 ||
-        stagedIntakeFiles.length > 0 ||
         queueFiles.length > 0 ||
-        queueIntakeFiles.length > 0 ||
         hasManualEdits,
     );
   }, [
     scanning,
     scan,
     stagedFiles.length,
-    stagedIntakeFiles.length,
     queueFiles.length,
-    queueIntakeFiles.length,
     hasManualEdits,
     onDirtyChange,
   ]);
-
-  const intakeIdRef = useRef(intakeId);
-  intakeIdRef.current = intakeId;
-  const intakeConsumedRef = useRef(intakeConsumed);
-  intakeConsumedRef.current = intakeConsumed;
-
-  useEffect(() => {
-    unconsumedIntakeCleanupRef.current = () => {
-      const id = intakeIdRef.current;
-      if (id && !intakeConsumedRef.current) {
-        intakeConsumedRef.current = true;
-        setIntakeConsumed(true);
-        void api.discardStagedReceiptIntake(id).catch(() => {});
-      }
-    };
-    return () => {
-      unconsumedIntakeCleanupRef.current = null;
-    };
-  }, [unconsumedIntakeCleanupRef]);
 
   useEffect(() => {
     onSavingChange(saving);
@@ -656,97 +609,23 @@ function ScanReceiptFlow({
     }
   };
 
-  const scanIntakeFiles = async (
-    targetIntakeId: string,
-    fileIds: string[],
-    keepOpen: boolean,
-  ) => {
-    if (fileIds.length === 0 || scanningRef.current || savingRef.current || groupSwitching) {
-      return;
-    }
-    const targetGroupId = group.id;
-    const seq = ++switchSeqRef.current;
-    scanAbortRef.current?.abort();
-    const controller = new AbortController();
-    scanAbortRef.current = controller;
-
-    scanningRef.current = true;
-    setScanning(true);
-    setScanError('');
-    setSubmitError('');
-    try {
-      const res = await api.scanStagedReceiptIntake(targetGroupId, targetIntakeId, {
-        fileIds,
-        keepOpen,
-        signal: controller.signal,
-      });
-      if (
-        controller.signal.aborted ||
-        activeGroupIdRef.current !== targetGroupId ||
-        switchSeqRef.current !== seq
-      ) {
-        return;
-      }
-      if (!keepOpen) {
-        intakeConsumedRef.current = true;
-        setIntakeConsumed(true);
-      }
-      populateFromScan(res);
-    } catch (err) {
-      if (
-        controller.signal.aborted ||
-        activeGroupIdRef.current !== targetGroupId ||
-        switchSeqRef.current !== seq
-      ) {
-        return;
-      }
-      setScanError(
-        err instanceof Error ? err.message : 'Failed to scan shared receipt.',
-      );
-    } finally {
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
-        scanningRef.current = false;
-        setScanning(false);
-      }
-    }
-  };
-
   useEffect(() => {
     if (initShareDoneRef.current) {
       return;
     }
     const hasLocal = initialFiles && initialFiles.length > 0;
-    const hasIntake = initialIntake && initialIntake.files.length > 0;
-    if (!hasLocal && !hasIntake) {
+    if (!hasLocal) {
       return;
     }
     initShareDoneRef.current = true;
     const needsGroupChoice = Boolean(groups && groups.length > 1 && onSelectGroup);
-    if (hasIntake && initialIntake) {
-      const allPdf = initialIntake.files.every(
-        (f) => f.content_type === 'application/pdf' || f.filename.toLowerCase().endsWith('.pdf'),
-      );
-      setIntakeId(initialIntake.intake_id);
-      if (initialIntake.files.length === 1 && !needsGroupChoice) {
-        void scanIntakeFiles(initialIntake.intake_id, [initialIntake.files[0].id], false);
-      } else {
-        setStagedIntakeFiles(initialIntake.files);
-        setMultiMode(allPdf ? 'queue' : 'multipage');
-      }
-      return;
+    if (initialFiles.length === 1 && !needsGroupChoice) {
+      void scanFiles(initialFiles);
+    } else {
+      setStagedFiles(initialFiles);
+      setMultiMode(initialFiles.every(isPdfFile) ? 'queue' : 'multipage');
     }
-    if (hasLocal && initialFiles) {
-      if (initialFiles.length === 1 && !needsGroupChoice) {
-        void scanFiles(initialFiles);
-      } else {
-        setStagedFiles(initialFiles);
-        setMultiMode(initialFiles.every(isPdfFile) ? 'queue' : 'multipage');
-      }
-    }
-    // Intentionally run once on mount of a share/intake session.
+    // Intentionally run once on mount of a share session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -767,12 +646,10 @@ function ScanReceiptFlow({
     }
     if (arr.length === 1 || scan !== null) {
       setStagedFiles([]);
-      setStagedIntakeFiles([]);
       void scanFiles(arr);
       return;
     }
     setScanError('');
-    setStagedIntakeFiles([]);
     setStagedFiles(arr);
     setMultiMode(arr.every(isPdfFile) ? 'queue' : 'multipage');
     if (fileInputRef.current) {
@@ -782,22 +659,6 @@ function ScanReceiptFlow({
 
   const handleStartStaged = () => {
     if (scanningRef.current || savingRef.current || groupSwitching) {
-      return;
-    }
-    if (stagedIntakeFiles.length > 0 && intakeId) {
-      if (multiMode === 'multipage' || stagedIntakeFiles.length === 1) {
-        const ids = stagedIntakeFiles.map((f) => f.id);
-        setStagedIntakeFiles([]);
-        setQueueIntakeFiles([]);
-        setQueueIndex(0);
-        void scanIntakeFiles(intakeId, ids, false);
-        return;
-      }
-      const q = stagedIntakeFiles.slice();
-      setStagedIntakeFiles([]);
-      setQueueIntakeFiles(q);
-      setQueueIndex(0);
-      void scanIntakeFiles(intakeId, [q[0].id], q.length > 1);
       return;
     }
     if (stagedFiles.length === 0) {
@@ -818,21 +679,9 @@ function ScanReceiptFlow({
     void scanFiles([q[0]]);
   };
 
-  const totalQueueLen = queueIntakeFiles.length > 0 ? queueIntakeFiles.length : queueFiles.length;
+  const totalQueueLen = queueFiles.length;
   const isQueueActive = totalQueueLen > 1;
-  const currentQueueName =
-    queueIntakeFiles.length > 0
-      ? queueIntakeFiles[queueIndex]?.filename ?? ''
-      : queueFiles[queueIndex]?.name ?? '';
-
-  const discardUnconsumedIntakeAndClose = () => {
-    if (intakeIdRef.current && !intakeConsumedRef.current) {
-      intakeConsumedRef.current = true;
-      setIntakeConsumed(true);
-      void api.discardStagedReceiptIntake(intakeIdRef.current).catch(() => {});
-    }
-    onDiscard();
-  };
+  const currentQueueName = queueFiles[queueIndex]?.name ?? '';
 
   const advanceQueue = (action: 'saved' | 'skipped') => {
     replaceAbortRef.current?.abort();
@@ -843,14 +692,13 @@ function ScanReceiptFlow({
     const hasMore = totalQueueLen > 1 && queueIndex + 1 < totalQueueLen;
     if (!hasMore) {
       setQueueFiles([]);
-      setQueueIntakeFiles([]);
       setQueueIndex(0);
       onDirtyChange(false);
       onSavingChange(false);
       if (action === 'saved') {
         onCreated();
       } else {
-        discardUnconsumedIntakeAndClose();
+        onDiscard();
       }
       return;
     }
@@ -867,15 +715,7 @@ function ScanReceiptFlow({
     setAutoSwitchNote('');
     setScanError('');
     setSubmitError('');
-    if (queueIntakeFiles.length > 0 && intakeId) {
-      void scanIntakeFiles(
-        intakeId,
-        [queueIntakeFiles[nextIdx].id],
-        nextIdx + 1 < queueIntakeFiles.length,
-      );
-    } else {
-      void scanFiles([queueFiles[nextIdx]]);
-    }
+    void scanFiles([queueFiles[nextIdx]]);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -1508,7 +1348,7 @@ function ScanReceiptFlow({
                 type="button"
                 className="btn btn-danger btn-sm"
                 aria-describedby={discardMsgId}
-                onClick={discardUnconsumedIntakeAndClose}
+                onClick={onDiscard}
               >
                 Discard receipt
               </button>
@@ -1547,8 +1387,7 @@ function ScanReceiptFlow({
   }
 
   if (!scan) {
-    const activeStagedCount =
-      stagedIntakeFiles.length > 0 ? stagedIntakeFiles.length : stagedFiles.length;
+    const activeStagedCount = stagedFiles.length;
     const remainingQueued = isQueueActive ? totalQueueLen - queueIndex : 0;
     const discardPrompt =
       remainingQueued > 1
@@ -1575,7 +1414,7 @@ function ScanReceiptFlow({
                 type="button"
                 className="btn btn-danger btn-sm"
                 aria-describedby={discardMsgId}
-                onClick={discardUnconsumedIntakeAndClose}
+                onClick={onDiscard}
               >
                 Discard receipt
               </button>
@@ -1632,75 +1471,34 @@ function ScanReceiptFlow({
               {activeStagedCount > 1 ? 'Choose how to scan them:' : 'Ready to scan.'}
             </p>
             <ul className="receipt-staging-list" aria-label="Selected receipt files">
-              {stagedIntakeFiles.length > 0
-                ? stagedIntakeFiles.map((file, idx) => {
-                    const isPdf =
-                      file.content_type === 'application/pdf' ||
-                      file.filename.toLowerCase().endsWith('.pdf');
-                    return (
-                      <li key={file.id} className="receipt-staging-item">
-                        <div className="receipt-staging-meta">
-                          <span className="badge">{isPdf ? 'PDF' : 'Image'}</span>
-                          <span className="receipt-staging-name" title={file.filename}>
-                            {file.filename}
-                          </span>
-                          <span className="hint mono">{formatFileSize(file.size_bytes)}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          aria-label={`Remove ${file.filename}`}
-                          disabled={scanning}
-                          onClick={() => {
-                            setStagedIntakeFiles((prev) => {
-                              const next = prev.filter((_, i) => i !== idx);
-                              if (
-                                next.length > 1 &&
-                                next.every(
-                                  (f) =>
-                                    f.content_type === 'application/pdf' ||
-                                    f.filename.toLowerCase().endsWith('.pdf'),
-                                )
-                              ) {
-                                setMultiMode('queue');
-                              }
-                              return next;
-                            });
-                          }}
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    );
-                  })
-                : stagedFiles.map((file, idx) => (
-                    <li key={`${file.name}-${file.size}-${idx}`} className="receipt-staging-item">
-                      <div className="receipt-staging-meta">
-                        <span className="badge">{isPdfFile(file) ? 'PDF' : 'Image'}</span>
-                        <span className="receipt-staging-name" title={file.name}>
-                          {file.name}
-                        </span>
-                        <span className="hint mono">{formatFileSize(file.size)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        aria-label={`Remove ${file.name}`}
-                        disabled={scanning}
-                        onClick={() => {
-                          setStagedFiles((prev) => {
-                            const next = prev.filter((_, i) => i !== idx);
-                            if (next.length > 1 && next.every(isPdfFile)) {
-                              setMultiMode('queue');
-                            }
-                            return next;
-                          });
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
+              {stagedFiles.map((file, idx) => (
+                <li key={`${file.name}-${file.size}-${idx}`} className="receipt-staging-item">
+                  <div className="receipt-staging-meta">
+                    <span className="badge">{isPdfFile(file) ? 'PDF' : 'Image'}</span>
+                    <span className="receipt-staging-name" title={file.name}>
+                      {file.name}
+                    </span>
+                    <span className="hint mono">{formatFileSize(file.size)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    aria-label={`Remove ${file.name}`}
+                    disabled={scanning}
+                    onClick={() => {
+                      setStagedFiles((prev) => {
+                        const next = prev.filter((_, i) => i !== idx);
+                        if (next.length > 1 && next.every(isPdfFile)) {
+                          setMultiMode('queue');
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
             </ul>
 
             {activeStagedCount > 1 && (
@@ -1749,12 +1547,7 @@ function ScanReceiptFlow({
                 className="btn"
                 disabled={scanning}
                 onClick={() => {
-                  if (stagedIntakeFiles.length > 0 && intakeId && !intakeConsumed) {
-                    discardUnconsumedIntakeAndClose();
-                    return;
-                  }
                   setStagedFiles([]);
-                  setStagedIntakeFiles([]);
                   setScanError('');
                 }}
               >
@@ -1831,18 +1624,12 @@ function ScanReceiptFlow({
                       Skip
                     </button>
                   )}
-                  {!scanning && (queueIntakeFiles[queueIndex] || queueFiles[queueIndex]) && (
+                  {!scanning && queueFiles[queueIndex] && (
                     <button
                       type="button"
                       className="btn btn-primary"
                       onClick={() => {
-                        if (queueIntakeFiles[queueIndex] && intakeId) {
-                          void scanIntakeFiles(
-                            intakeId,
-                            [queueIntakeFiles[queueIndex].id],
-                            queueIndex + 1 < queueIntakeFiles.length,
-                          );
-                        } else if (queueFiles[queueIndex]) {
+                        if (queueFiles[queueIndex]) {
                           void scanFiles([queueFiles[queueIndex]]);
                         }
                       }}
@@ -1887,7 +1674,7 @@ function ScanReceiptFlow({
               type="button"
               className="btn btn-danger btn-sm"
               aria-describedby={discardMsgId}
-              onClick={discardUnconsumedIntakeAndClose}
+              onClick={onDiscard}
             >
               Discard receipt
             </button>

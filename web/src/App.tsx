@@ -13,7 +13,6 @@ import {
   type MaintenanceState,
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
-  type StagedReceiptIntakeDTO,
   type UserDTO,
 } from './api/client';
 import { clearAllExpenseDrafts } from './lib/expenseDraft';
@@ -24,15 +23,11 @@ import {
   saveOfflineSnapshot,
 } from './lib/offlineCache';
 import {
-  clearAllPendingIntakes,
   clearAllSharedFiles,
-  clearPendingIntakeId,
   clearPendingShareId,
   deleteSharedFiles,
-  getPendingIntakeId,
   getPendingShareId,
   readSharedFiles,
-  setPendingIntakeId,
   setPendingShareId,
 } from './lib/shareIntake';
 import {
@@ -102,7 +97,6 @@ import { RecurringDetailView } from './components/RecurringDetailView';
 import { RecurringView } from './components/RecurringView';
 import { SettlementDetailView } from './components/SettlementDetailView';
 import { ScanReceiptDialog } from './components/ScanReceiptDialog';
-import { ShareReceiptsDialog } from './components/ShareReceiptsDialog';
 import { SettleUpDialog } from './components/SettleUpDialog';
 import { SpendingView } from './components/SpendingView';
 import { UserAvatar } from './components/UserAvatar';
@@ -381,9 +375,7 @@ export function App() {
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [connectedAppsOpen, setConnectedAppsOpen] = useState(false);
-  const [shareReceiptsOpen, setShareReceiptsOpen] = useState(false);
   const [sharedReceiptFiles, setSharedReceiptFiles] = useState<File[] | undefined>(undefined);
-  const [stagedReceiptIntake, setStagedReceiptIntake] = useState<StagedReceiptIntakeDTO | null>(null);
   const [shareIntakeBanner, setShareIntakeBanner] = useState('');
   const [shareIntakeTick, setShareIntakeTick] = useState(0);
   const [offlineSnapshotSavedAt, setOfflineSnapshotSavedAt] = useState<string | null>(null);
@@ -414,7 +406,6 @@ export function App() {
 
   const switchSeqRef = useRef(0);
   const consumingShareIdRef = useRef<string | null>(null);
-  const consumingIntakeIdRef = useRef<string | null>(null);
   const activeGroupIdRef = useRef(activeGroupId);
   activeGroupIdRef.current = activeGroupId;
   const tabRef = useRef<ActiveTab>(tab);
@@ -1322,7 +1313,6 @@ export function App() {
     if (!preserveScan) {
       setScanReceiptOpen(false);
       setSharedReceiptFiles(undefined);
-      setStagedReceiptIntake(null);
     }
     setInvitePartnerOpen(false);
     setSearchQuery('');
@@ -2707,17 +2697,14 @@ export function App() {
       }
       resetGroupViewState();
       setConnectedAppsOpen(false);
-      setShareReceiptsOpen(false);
       setSharedReceiptFiles(undefined);
-      setStagedReceiptIntake(null);
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
       setOfflineSnapshotSavedAt(null);
       if (isSwitchingUser) {
         consumingShareIdRef.current = null;
-        consumingIntakeIdRef.current = null;
         setShareIntakeBanner('');
-        clearAllPendingIntakes();
+        clearPendingShareId();
         void clearAllSharedFiles();
       }
       setGroups([]);
@@ -2797,13 +2784,10 @@ export function App() {
     setMenuOpen(false);
     setProfileOpen(false);
     setConnectedAppsOpen(false);
-    setShareReceiptsOpen(false);
     setSharedReceiptFiles(undefined);
-    setStagedReceiptIntake(null);
     consumingShareIdRef.current = null;
-    consumingIntakeIdRef.current = null;
     setShareIntakeBanner('');
-    clearAllPendingIntakes();
+    clearPendingShareId();
     void clearAllSharedFiles();
     clearOfflineSnapshot();
     clearAllExpenseDrafts();
@@ -3166,13 +3150,12 @@ export function App() {
     activeTag,
   ]);
 
-  // Capture Android PWA share_id, iOS Shortcut intake_id, or share_error from URL immediately,
+  // Capture Android PWA share_id or share_error from URL immediately,
   // stripping query params so reloads never re-trigger or leak identifiers.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const shareError = params.get('share_error');
     const shareId = params.get('share_id');
-    const intakeId = params.get('intake_id');
     let changed = false;
     if (shareError) {
       params.delete('share_error');
@@ -3194,11 +3177,6 @@ export function App() {
       params.delete('share_id');
       changed = true;
     }
-    if (intakeId) {
-      setPendingIntakeId(intakeId);
-      params.delete('intake_id');
-      changed = true;
-    }
     if (changed) {
       const qs = params.toString();
       const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
@@ -3207,21 +3185,16 @@ export function App() {
     }
   }, []);
 
-  // Consume any pending share_id or intake_id once the user is signed in and a group is loaded.
-  // Avoid clearing sessionStorage or deleting IndexedDB before the async read/fetch settles so
+  // Consume any pending share_id once the user is signed in and a group is loaded.
+  // Avoid clearing sessionStorage or deleting IndexedDB before the async read settles so
   // React StrictMode double-mounts or unrelated re-renders never drop the shared receipt.
   useEffect(() => {
     if (auth.kind !== 'signed_in') {
       return;
     }
     const pendingShare = getPendingShareId();
-    const pendingIntake = getPendingIntakeId();
     if (!hasSyncedGroup) {
-      if (
-        groupsReadyForUser === currentUserId &&
-        groups.length === 0 &&
-        (pendingShare || pendingIntake)
-      ) {
+      if (groupsReadyForUser === currentUserId && groups.length === 0 && pendingShare) {
         setShareIntakeBanner('Create or join a group first to scan your shared receipt.');
       }
       return;
@@ -3248,7 +3221,6 @@ export function App() {
           }
           setShareIntakeBanner('');
           setSharedReceiptFiles(files);
-          setStagedReceiptIntake(null);
           setScanReceiptOpen(true);
         })
         .catch(() => {
@@ -3261,39 +3233,6 @@ export function App() {
           clearPendingShareId();
           void deleteSharedFiles(pendingShare);
           setShareIntakeBanner('Could not open the shared receipt. Please share it again.');
-        });
-      return;
-    }
-    if (pendingIntake) {
-      if (consumingIntakeIdRef.current === pendingIntake) {
-        return;
-      }
-      consumingIntakeIdRef.current = pendingIntake;
-      const startSeq = switchSeqRef.current;
-      void api
-        .getStagedReceiptIntake(pendingIntake)
-        .then((intake) => {
-          if (consumingIntakeIdRef.current === pendingIntake) {
-            consumingIntakeIdRef.current = null;
-          }
-          if (switchSeqRef.current !== startSeq) {
-            return;
-          }
-          clearPendingIntakeId();
-          setShareIntakeBanner('');
-          setStagedReceiptIntake(intake);
-          setSharedReceiptFiles(undefined);
-          setScanReceiptOpen(true);
-        })
-        .catch(() => {
-          if (consumingIntakeIdRef.current === pendingIntake) {
-            consumingIntakeIdRef.current = null;
-          }
-          if (switchSeqRef.current !== startSeq) {
-            return;
-          }
-          clearPendingIntakeId();
-          setShareIntakeBanner('Shared receipt link expired or was already used.');
         });
     }
   }, [auth.kind, hasSyncedGroup, groupsReadyForUser, currentUserId, groups.length, shareIntakeTick]);
@@ -3594,7 +3533,6 @@ export function App() {
           onDevSwitch={handleDevSwitch}
           onOpenProfile={() => setProfileOpen(true)}
           mcpEnabled={mcpConfig.enabled}
-          onOpenShareReceipts={() => setShareReceiptsOpen(true)}
           onOpenConnectedApps={() => setConnectedAppsOpen(true)}
           onLogout={() => void handleLogout()}
         />
@@ -4158,7 +4096,6 @@ export function App() {
             onClose={() => {
               setScanReceiptOpen(false);
               setSharedReceiptFiles(undefined);
-              setStagedReceiptIntake(null);
             }}
             group={scanDialogGroup}
             selectedGroupId={activeGroupId ?? scanDialogGroup.id}
@@ -4175,12 +4112,10 @@ export function App() {
                 : []
             }
             initialFiles={sharedReceiptFiles}
-            initialIntake={stagedReceiptIntake}
             onCreated={(opts) => {
               if (!opts?.keepOpen) {
                 setScanReceiptOpen(false);
                 setSharedReceiptFiles(undefined);
-                setStagedReceiptIntake(null);
               }
               bumpRefresh();
             }}
@@ -4445,11 +4380,6 @@ export function App() {
           setMaintenanceActionError('');
           setMaintenanceDialogOpen(true);
         }}
-      />
-      <ShareReceiptsDialog
-        key={`share-${user.id}`}
-        open={shareReceiptsOpen}
-        onClose={() => setShareReceiptsOpen(false)}
       />
       {mcpConfig.enabled && (
         <ConnectedAppsDialog

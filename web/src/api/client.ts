@@ -1814,72 +1814,6 @@ export const api = {
     };
   },
 
-  getReceiptIntakeToken: (signal?: AbortSignal): Promise<ReceiptIntakeTokenStatusDTO> =>
-    request<ReceiptIntakeTokenStatusDTO>('/api/users/me/receipt-intake-token', { signal }),
-
-  createReceiptIntakeToken: (): Promise<ReceiptIntakeTokenCreatedDTO> =>
-    request<ReceiptIntakeTokenCreatedDTO>('/api/users/me/receipt-intake-token', {
-      method: 'POST',
-    }),
-
-  revokeReceiptIntakeToken: (): Promise<{ revoked: boolean }> =>
-    request<{ revoked: boolean }>('/api/users/me/receipt-intake-token', {
-      method: 'DELETE',
-    }),
-
-  getStagedReceiptIntake: async (
-    intakeId: string,
-    signal?: AbortSignal,
-  ): Promise<StagedReceiptIntakeDTO> => {
-    const raw = await request<StagedReceiptIntakeDTO>(
-      `/api/receipt-intake/${encodeURIComponent(intakeId)}`,
-      { signal },
-    );
-    return { ...raw, files: raw.files ?? [] };
-  },
-
-  discardStagedReceiptIntake: (intakeId: string): Promise<{ discarded: boolean }> =>
-    request<{ discarded: boolean }>(
-      `/api/receipt-intake/${encodeURIComponent(intakeId)}`,
-      { method: 'DELETE' },
-    ),
-
-  scanStagedReceiptIntake: async (
-    groupId: string,
-    intakeId: string,
-    options?: { fileIds?: string[]; keepOpen?: boolean; signal?: AbortSignal },
-  ): Promise<ScanReceiptResponse> => {
-    const res = await fetch(
-      `/api/groups/${encodeURIComponent(groupId)}/receipts/scan-intake/${encodeURIComponent(intakeId)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(options?.fileIds ? { file_ids: options.fileIds } : {}),
-          ...(options?.keepOpen ? { keep_open: true } : {}),
-        }),
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: options?.signal,
-      },
-    );
-    if (!res.ok) {
-      throw await readApiError(res, `Staged receipt scan failed (HTTP ${res.status})`);
-    }
-    const raw = (await res.json()) as ScanReceiptResponse;
-    const safePreviewUrl =
-      typeof raw.preview_url === 'string' && raw.preview_url.startsWith('/api/attachments/')
-        ? raw.preview_url
-        : '';
-    return {
-      ...raw,
-      preview_url: safePreviewUrl,
-      suggested_tags: raw.suggested_tags ?? [],
-      items: raw.items ?? [],
-      warnings: raw.warnings ?? [],
-    };
-  },
-
   exportUrl: (groupId: string, format: 'csv' | 'json'): string =>
     `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`,
 
@@ -2161,15 +2095,6 @@ export const api = {
 };
 
 export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];
-export type ReceiptIntakeTokenStatusDTO = components['schemas']['ReceiptIntakeTokenStatusDTO'];
-export type ReceiptIntakeTokenCreatedDTO = components['schemas']['ReceiptIntakeTokenCreatedDTO'];
-export type StagedReceiptIntakeFileDTO = components['schemas']['StagedReceiptIntakeFileDTO'];
-export type StagedReceiptIntakeDTO = Omit<
-  components['schemas']['StagedReceiptIntakeDTO'],
-  'files'
-> & {
-  files: StagedReceiptIntakeFileDTO[];
-};
 
 export interface ScanReceiptLineItem {
   name: string;
