@@ -95,40 +95,40 @@ import {
   formatFrequencyAdjective,
   formatFrequencyPerUnit,
 } from './lib/recurring';
-import { ActivityView } from './components/ActivityView';
-import { AddExpenseDialog } from './components/AddExpenseDialog';
-import { AppMenu } from './components/AppMenu';
-import { BalanceCard, defaultSplitRatioLabel } from './components/BalanceCard';
-import { ConfirmDialog } from './components/ConfirmDialog';
-import { ConnectedAppsDialog } from './components/ConnectedAppsDialog';
+import { ActivityView } from './components/activity/ActivityView';
+import { AddExpenseDialog } from './components/expenses/AddExpenseDialog';
+import { AppMenu } from './components/ui/AppMenu';
+import { BalanceCard, defaultSplitRatioLabel } from './components/ledger/BalanceCard';
+import { ConfirmDialog } from './components/ui/ConfirmDialog';
+import { ConnectedAppsDialog } from './components/groups/ConnectedAppsDialog';
 import {
   AddMemberDialog,
   CreateGroupDialog,
   ProfileSettingsDialog,
-} from './components/GroupDialogs';
-import { GroupSettingsView } from './components/GroupSettingsView';
-import { ImportView } from './components/ImportView';
-import { InviteAcceptView } from './components/InviteAcceptView';
-import { InvitePartnerDialog } from './components/InvitePartnerDialog';
-import { ItemDetailView } from './components/ItemDetailView';
-import { LedgerFeed } from './components/LedgerFeed';
+} from './components/groups/GroupDialogs';
+import { GroupSettingsView } from './components/groups/GroupSettingsView';
+import { ImportView } from './components/imports/ImportView';
+import { InviteAcceptView } from './components/groups/InviteAcceptView';
+import { InvitePartnerDialog } from './components/groups/InvitePartnerDialog';
+import { ItemDetailView } from './components/expenses/ItemDetailView';
+import { LedgerFeed } from './components/ledger/LedgerFeed';
 import {
   MaintenanceAdminBanner,
   MaintenanceControlDialog,
   MaintenanceSplash,
-} from './components/MaintenanceMode';
-import { getTopOpenDialog, ModalDialog } from './components/ModalDialog';
+} from './components/ui/MaintenanceMode';
+import { getTopOpenDialog, ModalDialog } from './components/ui/ModalDialog';
 import {
   OfflineSignOutConfirmDialog,
   PendingSyncSection,
-} from './components/PendingSyncSection';
-import { RecurringDetailView } from './components/RecurringDetailView';
-import { RecurringView } from './components/RecurringView';
-import { SettlementDetailView } from './components/SettlementDetailView';
-import { ScanReceiptDialog } from './components/ScanReceiptDialog';
-import { SettleUpDialog } from './components/SettleUpDialog';
-import { SpendingView } from './components/SpendingView';
-import { UserAvatar } from './components/UserAvatar';
+} from './components/ledger/PendingSyncSection';
+import { RecurringDetailView } from './components/recurring/RecurringDetailView';
+import { RecurringView } from './components/recurring/RecurringView';
+import { SettlementDetailView } from './components/ledger/SettlementDetailView';
+import { ScanReceiptDialog } from './components/receipts/ScanReceiptDialog';
+import { SettleUpDialog } from './components/ledger/SettleUpDialog';
+import { SpendingView } from './components/spending/SpendingView';
+import { UserAvatar } from './components/ui/UserAvatar';
 
 type AuthState =
   | { kind: 'loading' }

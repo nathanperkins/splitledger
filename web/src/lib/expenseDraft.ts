@@ -1,5 +1,5 @@
-import type { MetadataPairRow } from '../components/MetadataPairsEditor';
-import type { SplitDraftState } from '../components/SplitEditor';
+import type { MetadataPairRow } from '../components/expenses/MetadataPairsEditor';
+import type { SplitDraftState } from '../components/expenses/SplitEditor';
 import type { SupportedCurrency } from './money';
 import type { RecurringFrequency } from './recurring';
 

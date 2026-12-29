@@ -66,5 +66,5 @@ Prefer fast targeted checks while iterating, then run full gates before wrapping
 
 Several existing files are large monoliths — avoid growing them further when adding features or fixing bugs; extract focused modules instead:
 - **Backend (`internal/api/`):** `settlements.go`, `imports.go`, `expenses.go`, `ledger_tx.go`, `mcp_read_tools.go`, `mcp_write_tools.go`, `recurring.go`, `spending_aggregation.go`, `reconciliation.go`, `refunds.go`.
-- **Frontend (`web/src/`):** `App.tsx`, `components/ImportView.tsx`, `components/ItemDetailView.tsx`, `components/ActivityView.tsx`, `components/ScanReceiptDialog.tsx`, `components/LedgerFeed.tsx`, `components/SpendingView.tsx`, `components/AddExpenseDialog.tsx`, `components/RecurringDetailView.tsx`.
-- Prefer small, self-contained files (`internal/api/budgets.go`, `internal/api/live_refresh.go`, `web/src/lib/*.ts`, focused `web/src/components/*.tsx`) with unit tests colocated alongside domain helpers.
+- **Frontend (`web/src/`):** `App.tsx`, `components/imports/ImportView.tsx`, `components/expenses/ItemDetailView.tsx`, `components/activity/ActivityView.tsx`, `components/receipts/ScanReceiptDialog.tsx`, `components/ledger/LedgerFeed.tsx`, `components/spending/SpendingView.tsx`, `components/expenses/AddExpenseDialog.tsx`, `components/recurring/RecurringDetailView.tsx`.
+- Prefer small, self-contained files (`internal/api/budgets.go`, `internal/api/live_refresh.go`, `web/src/lib/*.ts`, focused `web/src/components/*/*.tsx`) with unit tests colocated alongside domain helpers.

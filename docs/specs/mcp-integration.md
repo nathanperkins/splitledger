@@ -21,7 +21,7 @@ This specification defines SplitLedger's **remote, stateless Streamable HTTP Mod
 - Exposing private statement import drafts, receipt image binaries, avatars, push subscriptions, group invites, or admin/maintenance endpoints via MCP.
 - Per-group consent checkboxes on the OAuth screen (tokens cover all groups the caller belongs to, enforced live on every call).
 - Sandboxed iframe UI widgets (`meta.ui.resourceUri`) — **shipped:** **6** static, self-contained `ui://` cards live in `internal/api/mcp_ui_cards.go` (`balance-summary.html`, `expense-confirmation.html`, `monthly-spending.html`, `search-expenses.html`, `recurring-bills.html`, `duplicate-check.html`).
-- In-app "Connected AI Apps" management UI — **shipped:** `web/src/components/ConnectedAppsDialog.tsx` and `/api/auth/session` fields (`mcp_enabled`, `mcp_url`).
+- In-app "Connected AI Apps" management UI — **shipped:** `web/src/components/groups/ConnectedAppsDialog.tsx` and `/api/auth/session` fields (`mcp_enabled`, `mcp_url`).
 
 ---
 
@@ -268,7 +268,7 @@ Migration `025_activity_logs_agent_source.sql` adds `source` (`'web'` or `'mcp'`
 
 ## 6. In-App Connected AI Apps Management UI & API
 
-Both the API and lightweight Settings dialog (`web/src/components/ConnectedAppsDialog.tsx`, linked from `AppMenu`) are shipped, with `/api/auth/session` exposing `mcp_enabled` and `mcp_url`:
+Both the API and lightweight Settings dialog (`web/src/components/groups/ConnectedAppsDialog.tsx`, linked from `AppMenu`) are shipped, with `/api/auth/session` exposing `mcp_enabled` and `mcp_url`:
 
 - `GET /api/auth/oauth-apps` (cookie-authenticated, own user only): lists active (non-revoked, non-expired refresh) grants with `{ id, client_name, scope, created_at, last_used_at, refresh_expires_at }`. Never returns token hashes or secrets.
 - `DELETE /api/auth/oauth-apps/{grantId}` (cookie-authenticated, verifies `grant.user_id == currentUser.id`): immediately sets `revoked_at = now` so the next MCP or refresh call fails with `401`.
