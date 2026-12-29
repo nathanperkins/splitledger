@@ -530,20 +530,8 @@ func TestGeminiPDFExtractor_JSONSanitizationAndBounds(t *testing.T) {
 }
 
 func TestGeminiPDFExtractorClientDefaultAPIVersionAndOverride(t *testing.T) {
-	t.Run("defaults to v1beta", func(t *testing.T) {
+	t.Run("defaults to v1", func(t *testing.T) {
 		t.Setenv("GOOGLE_GENAI_API_VERSION", "")
-		ext := NewGeminiPDFExtractor("test-key", "")
-		client, err := ext.getClient()
-		if err != nil {
-			t.Fatalf("getClient failed: %v", err)
-		}
-		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
-			t.Fatalf("APIVersion = %q, want %q", got, "v1beta")
-		}
-	})
-
-	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
-		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1")
 		ext := NewGeminiPDFExtractor("test-key", "")
 		client, err := ext.getClient()
 		if err != nil {
@@ -553,10 +541,22 @@ func TestGeminiPDFExtractorClientDefaultAPIVersionAndOverride(t *testing.T) {
 			t.Fatalf("APIVersion = %q, want %q", got, "v1")
 		}
 	})
+
+	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
+		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1beta")
+		ext := NewGeminiPDFExtractor("test-key", "")
+		client, err := ext.getClient()
+		if err != nil {
+			t.Fatalf("getClient failed: %v", err)
+		}
+		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
+			t.Fatalf("APIVersion = %q, want %q", got, "v1beta")
+		}
+	})
 }
 
 func TestBuildStatementPDFInteractionRequest(t *testing.T) {
-	req := buildStatementPDFInteractionRequest("gemini-flash-latest", PDFExtractRequest{
+	req := buildStatementPDFInteractionRequest("gemini-3.5-flash-lite", PDFExtractRequest{
 		Data:     []byte("%PDF-1.4\n%%EOF\n"),
 		Filename: "statement.pdf",
 	})
@@ -572,8 +572,8 @@ func TestBuildStatementPDFInteractionRequest(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("unmarshal interaction JSON: %v", err)
 	}
-	if payload["model"] != "gemini-flash-latest" {
-		t.Fatalf("model = %v, want gemini-flash-latest", payload["model"])
+	if payload["model"] != "gemini-3.5-flash-lite" {
+		t.Fatalf("model = %v, want gemini-3.5-flash-lite", payload["model"])
 	}
 	if store, ok := payload["store"].(bool); !ok || store {
 		t.Fatalf("store = %#v, want false", payload["store"])

@@ -9,15 +9,15 @@
 | **Frontend PWA** | React + TypeScript (strict) + Vite (Vanilla CSS) | Installable mobile & desktop web app with responsive navigation, native camera input (`accept="image/*" capture="environment"`), and Web Push support. |
 | **API Type Sharing** | `openapi-typesafe` | Generates `web/src/api/schema.d.ts` directly from Huma's OpenAPI 3.1 spec so Go structs and TypeScript callers share one contract. |
 | **Web Platform Standards** | Native `<dialog>`, `color-scheme: dark`, `:user-invalid`, `Temporal.PlainDate` | Accessible top-layer modals with scroll containment, dark-only warm espresso theming, post-interaction validation, and location-agnostic `YYYY-MM-DD` calendar dates (no timezone drift). |
-| **AI Extraction** | Google GenAI Go SDK (`google.golang.org/genai`) | Interactions API (`v1beta` default, `store: false`, `thinking_level: "low"`, JSON Schema `response_format`) for receipt scanning and transient PDF statement extraction, with deterministic offline mock mode when `GEMINI_API_KEY` is unset. |
+| **AI Extraction** | Google GenAI Go SDK (`google.golang.org/genai`) | Interactions API (`v1` default, `store: false`, `thinking_level: "low"`, JSON Schema `response_format`) for receipt scanning and transient PDF statement extraction, with deterministic offline mock mode when `GEMINI_API_KEY` is unset. |
 
 ---
 
 ## 2. AI Model Configuration
 
-- **Default model:** `gemini-flash-latest` — Google's official rolling alias that tracks the latest stable Gemini Flash model (automatically picking up newer Flash releases as they become GA, with advance notice before alias updates).
-- **API surface:** Gemini **Interactions API** (`client.Interactions.Create`) with `store: false` so receipt photos and statement PDFs are never retained in API logs, `thinking_level: "low"` for fast structured extraction, and `v1beta` default (overridable via `GOOGLE_GENAI_API_VERSION`).
-- **Optional pinning:** `GEMINI_MODEL` environment variable allows overriding the alias to a pinned version (e.g., for regression testing or cost profiling).
+- **Default model:** `gemini-3.5-flash-lite` — Google's low-latency GA multimodal model on the `v1` endpoint, built for fast, cost-efficient document and receipt extraction without the high-demand queuing seen on heavier models or rolling preview aliases.
+- **API surface:** Gemini **Interactions API** (`client.Interactions.Create`) with `store: false` so receipt photos and statement PDFs are never retained in API logs, `thinking_level: "low"` for fast structured extraction, and `v1` default (overridable via `GOOGLE_GENAI_API_VERSION`).
+- **Optional override:** `GEMINI_MODEL` environment variable allows overriding the default model (e.g., to `gemini-helium` or a pinned release for regression testing or cost profiling).
 - **Offline fallback:** When `GEMINI_API_KEY` is unset, extraction falls back cleanly to deterministic mock output tagged with `parser_mode: "mock"` and a visible user warning.
 
 ---

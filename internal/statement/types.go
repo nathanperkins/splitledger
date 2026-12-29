@@ -30,11 +30,11 @@ const (
 	ModeSplitwiseJSON = "splitwise_json"
 
 	// DefaultModel is the default Gemini model used for opt-in transient PDF extraction.
-	DefaultModel = "gemini-flash-latest"
+	DefaultModel = "gemini-3.5-flash-lite"
 
-	// DefaultAPIVersion keeps the rolling gemini-flash-latest alias resolving on v1beta
-	// (google.golang.org/genai v1.85.0+ defaults BackendGeminiAPI to v1, which 404s on *-latest aliases).
-	DefaultAPIVersion = "v1beta"
+	// DefaultAPIVersion targets the GA v1 Gemini API by default.
+	// Override with GOOGLE_GENAI_API_VERSION (e.g. "v1beta" when using rolling *-latest aliases).
+	DefaultAPIVersion = "v1"
 
 	// MaxParsedRows caps parsed transactions per uploaded statement file.
 	MaxParsedRows = 1000

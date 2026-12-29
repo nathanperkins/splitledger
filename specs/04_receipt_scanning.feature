@@ -25,8 +25,8 @@ Feature: Receipt Photo Attachment & Automatic AI Extraction
     And the UI loads the preview through the authenticated "/api/attachments/<id>" endpoint
     And the parser mode is marked "attach_only" with no extracted line items
 
-  Scenario: Live Gemini extraction uses gemini-flash-latest, suggests tags, and warns on total mismatch
-    Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-flash-latest"
+  Scenario: Live Gemini extraction uses gemini-3.5-flash-lite, suggests tags, and warns on total mismatch
+    Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-3.5-flash-lite"
     And Gemini returns items summing to "$60.00", tax "$5.00", tip "$10.00", printed total "$77.00", and suggested tags "dining,ramen"
     When "Alex" uploads a receipt photo "dinner.jpg"
     Then the parsed result includes parser mode "gemini" and suggested tags "dining,ramen"
@@ -61,7 +61,7 @@ Feature: Receipt Photo Attachment & Automatic AI Extraction
     Then the receipt expense request is rejected with HTTP 422
 
   Scenario: Receipt scan extracts proportional fee and negative coupon, strips negative item category, and allocates shares
-    Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-flash-latest"
+    Given "GEMINI_API_KEY" is configured and "GEMINI_MODEL" defaults to "gemini-3.5-flash-lite"
     And Gemini returns proportional receipt items with a negative coupon carrying category "Shopping"
     When "Alex" uploads a receipt photo "coupon-receipt.jpg"
     Then the scanned negative proportional coupon has its category stripped to ""

@@ -684,7 +684,7 @@ func parsePDFTextLine(line string) (row ParsedRow, skipPayment bool, ok bool) {
 type pdfGenerateFunc func(ctx context.Context, model string, req PDFExtractRequest) ([]byte, error)
 
 // GeminiPDFExtractor extracts transactions from PDF statement bytes strictly in memory using
-// Gemini (defaulting to gemini-flash-latest) or offline deterministic mock mode when
+// Gemini (defaulting to gemini-3.5-flash-lite) or offline deterministic mock mode when
 // GEMINI_API_KEY is unset.
 type GeminiPDFExtractor struct {
 	apiKey string
@@ -697,7 +697,7 @@ type GeminiPDFExtractor struct {
 }
 
 // NewGeminiPDFExtractor creates a GeminiPDFExtractor. When apiKey is blank, deterministic offline
-// mock extraction is used. When model is blank, DefaultModel ("gemini-flash-latest") is used.
+// mock extraction is used. When model is blank, DefaultModel ("gemini-3.5-flash-lite") is used.
 func NewGeminiPDFExtractor(apiKey, model string) *GeminiPDFExtractor {
 	cleanModel := strings.TrimSpace(model)
 	if cleanModel == "" {
