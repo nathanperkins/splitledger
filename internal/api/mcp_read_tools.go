@@ -22,7 +22,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_groups",
 		Title:       "List Groups",
-		Description: "Lists all SplitLedger groups the signed-in user belongs to, including group ID, name, primary currency, default split rule, categories, member roster, and web URL.",
+		Description: "Lists all SplitLedger groups the signed-in user belongs to, including group ID, name, primary currency, default split rule, categories, category icons, member roster, and web URL.",
 		Annotations: mcpReadOnlyAnnotations("List Groups"),
 	}, s.mcpListGroups)
 

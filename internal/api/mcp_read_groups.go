@@ -45,6 +45,7 @@ type mcpGroupItem struct {
 	DefaultSplit    mcpDefaultSplit         `json:"default_split"`
 	SimplifyDebts   bool                    `json:"simplify_debts"`
 	Categories      []string                `json:"categories"`
+	CategoryIcons   map[string]string       `json:"category_icons"`
 	Members         []mcpGroupMemberSummary `json:"members"`
 	URL             string                  `json:"url,omitempty"`
 }
@@ -93,6 +94,7 @@ func (s *server) mcpListGroups(ctx context.Context, _ *mcp.CallToolRequest, _ mc
 				},
 				SimplifyDebts: summary.SimplifyDebts,
 				Categories:    summary.Categories,
+				CategoryIcons: summary.CategoryIcons,
 				Members:       members,
 				URL:           mcpGroupLedgerURL(s.publicURL, summary.ID),
 			})
