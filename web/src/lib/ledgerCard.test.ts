@@ -16,30 +16,18 @@ describe('ledgerCard personal helpers', () => {
   });
 
   it('matches the settled Personal badge invariant across splits', () => {
-    assert.equal(
-      isPersonalSettledItem({ split_mode: 'personal', splits: { alex: 3200 } }),
-      true,
-    );
+    assert.equal(isPersonalSettledItem({ split_mode: 'personal', splits: { alex: 3200 } }), true);
     assert.equal(
       isPersonalSettledItem({ split_mode: 'personal', splits: { alex: 3200, sam: 0 } }),
       true,
     );
-    assert.equal(
-      isPersonalSettledItem({ split_mode: 'personal', splits: {} }),
-      true,
-    );
-    assert.equal(
-      isPersonalSettledItem({ split_mode: 'personal', splits: undefined }),
-      true,
-    );
+    assert.equal(isPersonalSettledItem({ split_mode: 'personal', splits: {} }), true);
+    assert.equal(isPersonalSettledItem({ split_mode: 'personal', splits: undefined }), true);
     assert.equal(
       isPersonalSettledItem({ split_mode: 'personal', splits: { alex: 1600, sam: 1600 } }),
       false,
     );
-    assert.equal(
-      isPersonalSettledItem({ split_mode: 'equal', splits: { alex: 3200 } }),
-      false,
-    );
+    assert.equal(isPersonalSettledItem({ split_mode: 'equal', splits: { alex: 3200 } }), false);
   });
 
   it('keeps adjusted, removed, or non-zero-net settled personal cards highlighted', () => {

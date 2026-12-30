@@ -8,13 +8,7 @@ import {
   todayPlainDate,
 } from '../../lib/dates';
 
-export function DateBadge({
-  date,
-  rangeStart,
-}: {
-  date: string;
-  rangeStart?: string;
-}) {
+export function DateBadge({ date, rangeStart }: { date: string; rangeStart?: string }) {
   const trimmedDate = date.trim();
   const { month, day, year, isoDate } = getDateBadgeParts(trimmedDate);
   const currentYearStr = todayPlainDate().slice(0, 4);

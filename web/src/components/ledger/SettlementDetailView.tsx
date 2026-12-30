@@ -168,10 +168,7 @@ export function SettlementDetailView({
     });
   }, [spending]);
 
-  const maxCatNet = Math.max(
-    1,
-    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
-  );
+  const maxCatNet = Math.max(1, ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)));
 
   const sortedTags = useMemo(() => {
     if (!spending) return [];
@@ -183,10 +180,7 @@ export function SettlementDetailView({
     });
   }, [spending]);
 
-  const maxTagNet = Math.max(
-    1,
-    ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
-  );
+  const maxTagNet = Math.max(1, ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)));
 
   const filteredExpenses: SettlementDetailExpenseDTO[] = useMemo(() => {
     if (!detail) return [];
@@ -363,7 +357,8 @@ export function SettlementDetailView({
               {detail.payments.length === 1 ? 'Payment' : `Payments (${detail.payments.length})`}
             </div>
             {detail.payments.map((st) => {
-              const fromLabel = st.from_user_id === currentUserId ? 'You' : st.from_name || 'Someone';
+              const fromLabel =
+                st.from_user_id === currentUserId ? 'You' : st.from_name || 'Someone';
               const toLabel = st.to_user_id === currentUserId ? 'you' : st.to_name || 'Someone';
               const fxBadge = formatForeignBadge(
                 st.original_amount_minor,
@@ -380,7 +375,14 @@ export function SettlementDetailView({
                       </strong>
                       <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
                       {fxBadge && (
-                        <span className="badge badge-fx tabular" title={st.fx_rate ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}` : undefined}>
+                        <span
+                          className="badge badge-fx tabular"
+                          title={
+                            st.fx_rate
+                              ? `Rate: 1 ${st.original_currency} = ${st.fx_rate} ${st.currency || groupCurrency}`
+                              : undefined
+                          }
+                        >
                           {fxBadge}
                         </span>
                       )}
@@ -498,8 +500,7 @@ export function SettlementDetailView({
             {formatMinor(detail.total_payment_minor, groupCurrency)}
           </div>
           <div className="spending-stat-sub">
-            {detail.payments.length}{' '}
-            {detail.payments.length === 1 ? 'transfer' : 'transfers'}
+            {detail.payments.length} {detail.payments.length === 1 ? 'transfer' : 'transfers'}
           </div>
         </article>
       </div>
@@ -508,8 +509,7 @@ export function SettlementDetailView({
         <div className="flex-between">
           <h3 className="history-heading">Category Breakdown</h3>
           <span className="hint tabular">
-            {sortedCategories.length}{' '}
-            {sortedCategories.length === 1 ? 'category' : 'categories'}
+            {sortedCategories.length} {sortedCategories.length === 1 ? 'category' : 'categories'}
           </span>
         </div>
 
@@ -522,13 +522,9 @@ export function SettlementDetailView({
             {sortedCategories.map((item) => {
               const pct = Math.max(
                 0,
-                Math.min(
-                  100,
-                  Math.round((Math.max(0, item.net_spend_minor) / maxCatNet) * 100),
-                ),
+                Math.min(100, Math.round((Math.max(0, item.net_spend_minor) / maxCatNet) * 100)),
               );
-              const isSelected =
-                activeCategory.toLowerCase() === item.category.toLowerCase();
+              const isSelected = activeCategory.toLowerCase() === item.category.toLowerCase();
               return (
                 <button
                   key={item.category}
@@ -580,10 +576,7 @@ export function SettlementDetailView({
             {sortedTags.map((item) => {
               const pct = Math.max(
                 0,
-                Math.min(
-                  100,
-                  Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100),
-                ),
+                Math.min(100, Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100)),
               );
               const isSelected = activeTag === item.tag;
               return (
@@ -606,10 +599,7 @@ export function SettlementDetailView({
                     </span>
                   </div>
                   <div className="spending-bar-track" aria-hidden="true">
-                    <div
-                      className="spending-bar-fill"
-                      style={{ inlineSize: `${pct}%` }}
-                    />
+                    <div className="spending-bar-fill" style={{ inlineSize: `${pct}%` }} />
                   </div>
                 </button>
               );
@@ -622,7 +612,12 @@ export function SettlementDetailView({
         <div className="section-label">
           <h3
             id="settled-items-heading"
-            style={{ margin: 0, font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit' }}
+            style={{
+              margin: 0,
+              font: 'inherit',
+              letterSpacing: 'inherit',
+              textTransform: 'inherit',
+            }}
           >
             Settled Items ({filteredItemCount})
           </h3>
@@ -637,7 +632,10 @@ export function SettlementDetailView({
         ) : (
           <div className="feed-list">
             {filteredAdjustments.map((adj) => (
-              <article key={adj.id} className="ledger-card ledger-card-settled ledger-card-adj-settled">
+              <article
+                key={adj.id}
+                className="ledger-card ledger-card-settled ledger-card-adj-settled"
+              >
                 <button
                   type="button"
                   className="card-click"
@@ -667,11 +665,7 @@ export function SettlementDetailView({
                     <div className="card-right">
                       <div
                         className={`card-amount tabular ${
-                          adj.delta_minor > 0
-                            ? 'tone-pos'
-                            : adj.delta_minor < 0
-                              ? 'tone-neg'
-                              : ''
+                          adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                         }`}
                       >
                         {formatSignedMinor(adj.delta_minor, groupCurrency)}
@@ -698,11 +692,7 @@ export function SettlementDetailView({
                       <div className="adj-col-label">Settled delta</div>
                       <div
                         className={`adj-col-val tabular ${
-                          adj.delta_minor > 0
-                            ? 'tone-pos'
-                            : adj.delta_minor < 0
-                              ? 'tone-neg'
-                              : ''
+                          adj.delta_minor > 0 ? 'tone-pos' : adj.delta_minor < 0 ? 'tone-neg' : ''
                         }`}
                       >
                         {formatSignedMinor(adj.delta_minor, groupCurrency)}
@@ -730,14 +720,22 @@ export function SettlementDetailView({
                       <div className="card-left">
                         <div className="card-title-row">
                           {(() => {
-                            const { primary, secondary } = splitExpenseDisplay(exp.payee, exp.description);
+                            const { primary, secondary } = splitExpenseDisplay(
+                              exp.payee,
+                              exp.description,
+                            );
                             return (
                               <span>
                                 <span aria-hidden="true">
                                   {resolveItemIcon(exp.icon, exp.category, groupCategoryIcons)}
                                 </span>{' '}
                                 {primary}
-                                {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                                {secondary && (
+                                  <span className="card-meta" style={{ fontWeight: 500 }}>
+                                    {' '}
+                                    · {secondary}
+                                  </span>
+                                )}
                               </span>
                             );
                           })()}
@@ -749,9 +747,8 @@ export function SettlementDetailView({
                           )}
                         </div>
                         <div className="card-meta">
-                          {paidBy}{' '}
-                          {formatMinor(exp.total_minor, groupCurrency)} · Your settled share:{' '}
-                          {formatMinor(exp.owed_minor, groupCurrency)}
+                          {paidBy} {formatMinor(exp.total_minor, groupCurrency)} · Your settled
+                          share: {formatMinor(exp.owed_minor, groupCurrency)}
                         </div>
                       </div>
                       <div className="card-right">
@@ -793,7 +790,8 @@ export function SettlementDetailView({
                       <div className="card-left">
                         <div className="card-title-row">
                           <span>
-                            <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description, sr.parent_description)}
+                            <span aria-hidden="true">↩</span>{' '}
+                            {formatRefundTitle(sr.description, sr.parent_description)}
                           </span>
                           <span className="badge badge-ok">Settled refund</span>
                           {sr.category && (
@@ -801,8 +799,7 @@ export function SettlementDetailView({
                           )}
                         </div>
                         <div className="card-meta">
-                          Linked to{' '}
-                          {sr.parent_description || 'expense'} · {receivedBy}{' '}
+                          Linked to {sr.parent_description || 'expense'} · {receivedBy}{' '}
                           {formatMinor(sr.amount_minor, groupCurrency)} · Your credit:{' '}
                           {formatMinor(sr.credited_minor, groupCurrency)}
                         </div>

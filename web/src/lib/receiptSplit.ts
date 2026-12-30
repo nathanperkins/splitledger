@@ -49,9 +49,7 @@ export function validateNonItemizedReceiptTotal(
     return 'Proportional items require assigned items with a positive subtotal.';
   }
   const itemsPlusExtra =
-    parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) +
-    parsedTaxMinor +
-    parsedTipMinor;
+    parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) + parsedTaxMinor + parsedTipMinor;
   if (itemsPlusExtra !== parsedAmountMinor) {
     return `Line items + tax + tip (${formatMinor(itemsPlusExtra, currency)}) must match total amount (${formatMinor(parsedAmountMinor, currency)}). Adjust item amounts to reflect discounts/coupons, or remove line items.`;
   }
@@ -78,11 +76,7 @@ export function buildReceiptSplitPayload(params: {
   } = params;
 
   if (isItemizedMode) {
-    if (
-      allocationGrandTotalMinor === null ||
-      parsedTaxMinor === null ||
-      parsedTipMinor === null
-    ) {
+    if (allocationGrandTotalMinor === null || parsedTaxMinor === null || parsedTipMinor === null) {
       return null;
     }
     return {

@@ -21,18 +21,25 @@
   font-weight: 550;
 }
 
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row > span:first-child {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+  .card-title-row
+  > span:first-child {
   opacity: 0.72;
 }
 
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row .card-meta {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+  .card-title-row
+  .card-meta {
   color: var(--color-text);
   opacity: 0.92;
 }
 
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-left > .card-meta,
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+  .card-left
+  > .card-meta,
 .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-verb,
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-status {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+  .card-ledger-status {
   opacity: 0.9;
 }
 
@@ -41,7 +48,8 @@
   opacity: 0.88;
 }
 
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge:where(:not(.badge-accent)) {
+.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+  .badge:where(:not(.badge-accent)) {
   background-color: transparent;
   border-color: var(--color-border);
   color: var(--color-muted);
@@ -161,7 +169,9 @@
 }
 
 .recurring-row-clickable {
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 .recurring-row-clickable:hover {
@@ -222,7 +232,9 @@
   border: 1px dashed var(--color-border);
   background-color: var(--color-bg);
   opacity: 0.86;
-  transition: border-color 120ms ease, opacity 120ms ease;
+  transition:
+    border-color 120ms ease,
+    opacity 120ms ease;
 }
 
 .recurring-stopped-row:hover {
@@ -360,7 +372,9 @@
   border: 1px solid var(--color-border);
   background-color: var(--color-bg);
   min-inline-size: 0;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .recurring-instance-row:hover {
@@ -468,7 +482,9 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background-color: var(--color-bg);
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .recurring-link-row:hover {
@@ -686,4 +702,3 @@
     gap: 0.4rem;
   }
 }
-

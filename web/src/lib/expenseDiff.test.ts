@@ -137,7 +137,13 @@ describe('expenseDiff line items, tax, and tip', () => {
     const noDiff = diff(
       {
         items: [
-          { id: 'i1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_sam', 'u_alex'] },
+          {
+            id: 'i1',
+            name: 'Tea',
+            amount_minor: 500,
+            quantity: 1,
+            assigned_user_ids: ['u_sam', 'u_alex'],
+          },
         ],
       },
       {
@@ -150,10 +156,14 @@ describe('expenseDiff line items, tax, and tip', () => {
 
     const replaced = diff(
       {
-        items: [{ id: 'i1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_alex'] }],
+        items: [
+          { id: 'i1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_alex'] },
+        ],
       },
       {
-        items: [{ id: 'i1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_sam'] }],
+        items: [
+          { id: 'i1', name: 'Tea', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_sam'] },
+        ],
       },
     );
     assert.equal(replaced.length, 1);
@@ -164,15 +174,39 @@ describe('expenseDiff line items, tax, and tip', () => {
     const lines = diff(
       {
         items: [
-          { id: 'old-1', name: 'Coffee', amount_minor: 400, quantity: 1, assigned_user_ids: ['u_alex'] },
-          { id: 'old-2', name: 'Coffee', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_sam'] },
+          {
+            id: 'old-1',
+            name: 'Coffee',
+            amount_minor: 400,
+            quantity: 1,
+            assigned_user_ids: ['u_alex'],
+          },
+          {
+            id: 'old-2',
+            name: 'Coffee',
+            amount_minor: 500,
+            quantity: 1,
+            assigned_user_ids: ['u_sam'],
+          },
           { name: 'Eggs', amount_minor: 500, quantity: 1 },
         ],
       },
       {
         items: [
-          { id: 'new-2', name: 'Coffee', amount_minor: 500, quantity: 1, assigned_user_ids: ['u_sam'] },
-          { id: 'new-1', name: 'Coffee', amount_minor: 450, quantity: 1, assigned_user_ids: ['u_alex'] },
+          {
+            id: 'new-2',
+            name: 'Coffee',
+            amount_minor: 500,
+            quantity: 1,
+            assigned_user_ids: ['u_sam'],
+          },
+          {
+            id: 'new-1',
+            name: 'Coffee',
+            amount_minor: 450,
+            quantity: 1,
+            assigned_user_ids: ['u_alex'],
+          },
           { name: 'Eggs', amount_minor: 650, quantity: 1 },
         ],
       },
@@ -248,7 +282,10 @@ describe('expenseDiff line items, tax, and tip', () => {
       amount_minor: 100,
       quantity: 1,
     }));
-    const lines = diff({ amount_minor: 1100, currency: 'USD' }, { amount_minor: 1100, currency: 'USD', items: afterItems });
+    const lines = diff(
+      { amount_minor: 1100, currency: 'USD' },
+      { amount_minor: 1100, currency: 'USD', items: afterItems },
+    );
     assert.equal(lines.length, 1);
     assert.ok(lines[0].value.endsWith(', +3 more'), `unexpected value: ${lines[0].value}`);
     assert.ok(lines[0].value.includes('+Item 0 ($1.00)'));
@@ -309,7 +346,9 @@ describe('expenseDiff line items, tax, and tip', () => {
       JSON.stringify({
         amount_minor: 5000,
         currency: 'USD',
-        items: [{ id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1, allocation_mode: 'assigned' }],
+        items: [
+          { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1, allocation_mode: 'assigned' },
+        ],
       }),
     );
     assert.equal(legacyNoDiff.length, 0);
@@ -328,7 +367,13 @@ describe('expenseDiff line items, tax, and tip', () => {
         currency: 'USD',
         items: [
           { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 },
-          { id: 'i2', name: 'Shipping', amount_minor: 1000, quantity: 1, allocation_mode: 'proportional' },
+          {
+            id: 'i2',
+            name: 'Shipping',
+            amount_minor: 1000,
+            quantity: 1,
+            allocation_mode: 'proportional',
+          },
         ],
       }),
     );
@@ -347,7 +392,13 @@ describe('expenseDiff line items, tax, and tip', () => {
         currency: 'USD',
         items: [
           { id: 'i1', name: 'Lamp', amount_minor: 5000, quantity: 1 },
-          { id: 'c1', name: 'Coupon', amount_minor: -1000, quantity: 1, allocation_mode: 'proportional' },
+          {
+            id: 'c1',
+            name: 'Coupon',
+            amount_minor: -1000,
+            quantity: 1,
+            allocation_mode: 'proportional',
+          },
         ],
       }),
     );
@@ -356,4 +407,3 @@ describe('expenseDiff line items, tax, and tip', () => {
     assert.match(couponLine.value, /\+Coupon \(-\$10\.00\)/);
   });
 });
-

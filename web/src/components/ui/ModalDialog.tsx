@@ -162,18 +162,12 @@ export function ModalDialog({
 
     // Safari fallback when <dialog closedby> is not natively supported.
     const needsFallback =
-      typeof HTMLDialogElement !== 'undefined' &&
-      !('closedBy' in HTMLDialogElement.prototype);
+      typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype);
     let pressedOutside = false;
 
     const isOutside = (e: MouseEvent) => {
       const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
 
     const handlePointerDown = (e: PointerEvent) => {
@@ -246,7 +240,10 @@ export function ModalDialog({
       ref={dialogRef}
       className={xl ? 'dialog-xl' : wide ? 'dialog-wide' : undefined}
       aria-labelledby={titleId}
-      {...({ closedby: disableClose ? 'none' : dirty ? 'closerequest' : 'any' } as Record<string, string>)}
+      {...({ closedby: disableClose ? 'none' : dirty ? 'closerequest' : 'any' } as Record<
+        string,
+        string
+      >)}
     >
       <header className="modal-header">
         <div>

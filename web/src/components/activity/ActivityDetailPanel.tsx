@@ -18,8 +18,7 @@ export function renderDiffLineItem(line: ExpenseDiffLine) {
     >
       {showPrefix ? (
         <>
-          <span className="edit-diff-label">{line.label}:</span>{' '}
-          <span>{line.value}</span>
+          <span className="edit-diff-label">{line.label}:</span> <span>{line.value}</span>
         </>
       ) : (
         <span>{line.text}</span>
@@ -73,9 +72,7 @@ export function ActivityDetailPanel({
       <div className="activity-detail-heading">{model.heading}</div>
 
       {model.expenseDiffLines.length > 0 && (
-        <ul className="edit-diff-list">
-          {model.expenseDiffLines.map(renderDiffLineItem)}
-        </ul>
+        <ul className="edit-diff-list">{model.expenseDiffLines.map(renderDiffLineItem)}</ul>
       )}
 
       {model.diffs.length > 0 && (
@@ -108,21 +105,22 @@ export function ActivityDetailPanel({
         </dl>
       )}
 
-      {model.isImportBatch && (model.previewBatchItems.length > 0 || model.previewBatchTruncated) && (
-        <ImportBatchItemsSection
-          groupId={groupId}
-          batchCurrency={model.batchCurrency}
-          batchDraftId={model.batchDraftId}
-          previewBatchItems={model.previewBatchItems}
-          previewBatchTotalItems={model.previewBatchTotalItems}
-          previewBatchTruncated={model.previewBatchTruncated}
-          settlementsById={settlementsById}
-          checkpointsBySettlementId={checkpointsBySettlementId}
-          onOpenExpense={onOpenExpense}
-          onOpenSettlement={onOpenSettlement}
-          onViewLedger={onViewLedger}
-        />
-      )}
+      {model.isImportBatch &&
+        (model.previewBatchItems.length > 0 || model.previewBatchTruncated) && (
+          <ImportBatchItemsSection
+            groupId={groupId}
+            batchCurrency={model.batchCurrency}
+            batchDraftId={model.batchDraftId}
+            previewBatchItems={model.previewBatchItems}
+            previewBatchTotalItems={model.previewBatchTotalItems}
+            previewBatchTruncated={model.previewBatchTruncated}
+            settlementsById={settlementsById}
+            checkpointsBySettlementId={checkpointsBySettlementId}
+            onOpenExpense={onOpenExpense}
+            onOpenSettlement={onOpenSettlement}
+            onViewLedger={onViewLedger}
+          />
+        )}
 
       {model.isRecurringBulkOp && model.bulkLinkItems.length > 0 && (
         <RecurringBulkItemsSection

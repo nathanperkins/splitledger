@@ -54,11 +54,15 @@ export function RecurringStatsCard({
         </div>
         <div className="recurring-kpi-card">
           <span className="recurring-kpi-label">Average</span>
-          <span className="recurring-kpi-value tabular">{formatMinor(stats.average_minor, currency)}</span>
+          <span className="recurring-kpi-value tabular">
+            {formatMinor(stats.average_minor, currency)}
+          </span>
         </div>
         <div className="recurring-kpi-card">
           <span className="recurring-kpi-label">Total</span>
-          <span className="recurring-kpi-value tabular">{formatMinor(stats.total_minor, currency)}</span>
+          <span className="recurring-kpi-value tabular">
+            {formatMinor(stats.total_minor, currency)}
+          </span>
         </div>
         <div className="recurring-kpi-card">
           <span className="recurring-kpi-label">Range</span>
@@ -101,10 +105,7 @@ export function RecurringStatsCard({
                   {formatShortDate(inst.expense_date)}
                 </span>
                 <div className="recurring-trend-track" aria-hidden="true">
-                  <div
-                    className="recurring-trend-bar"
-                    style={{ width: `${widthPct}%` }}
-                  />
+                  <div className="recurring-trend-bar" style={{ width: `${widthPct}%` }} />
                 </div>
                 <span className="recurring-trend-amount tabular">
                   {formatMinor(inst.amount_minor, currency)}

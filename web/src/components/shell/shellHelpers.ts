@@ -265,4 +265,3 @@ export function computeDocumentTitle(params: {
     ? `${viewLabel} · ${params.groupName} · SplitLedger`
     : `${viewLabel} · SplitLedger`;
 }
-

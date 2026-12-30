@@ -13,10 +13,7 @@ import {
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import type { RecurringFrequency } from '../../lib/recurring';
 import type { ReplacePreviewValues } from './DuplicateWarningBanner';
-import {
-  serializeMetadataPairs,
-  type MetadataPairRow,
-} from './MetadataPairsEditor';
+import { serializeMetadataPairs, type MetadataPairRow } from './MetadataPairsEditor';
 import {
   createInitialSplitDraft,
   serializeSplitDraft,

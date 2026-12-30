@@ -118,9 +118,7 @@ export function LinkExpensesModal({
                 </span>
               </label>
               {sortedLinkCandidates.length > selectableLinkIds.length && (
-                <span className="card-meta">
-                  Already-linked items excluded from Select all
-                </span>
+                <span className="card-meta">Already-linked items excluded from Select all</span>
               )}
             </div>
 
@@ -153,7 +151,8 @@ export function LinkExpensesModal({
                             {candTitle.primary}
                             {candTitle.secondary && (
                               <span className="card-meta" style={{ fontWeight: 500 }}>
-                                {' '}· {candTitle.secondary}
+                                {' '}
+                                · {candTitle.secondary}
                               </span>
                             )}
                           </span>
@@ -164,7 +163,8 @@ export function LinkExpensesModal({
                           )}
                         </div>
                         <div className="card-meta tabular">
-                          {formatDateWithYear(cand.expense_date)} · {formatMinor(cand.amount_minor, currency)} · Paid by {cand.paid_by_name}
+                          {formatDateWithYear(cand.expense_date)} ·{' '}
+                          {formatMinor(cand.amount_minor, currency)} · Paid by {cand.paid_by_name}
                         </div>
                       </div>
                     </label>
@@ -175,9 +175,7 @@ export function LinkExpensesModal({
             {linkHasMore && (
               <p className="hint" role="status" style={{ margin: 0 }}>
                 Showing first {sortedLinkCandidates.length}
-                {linkTotalCount > sortedLinkCandidates.length
-                  ? ` of ${linkTotalCount}`
-                  : ''}{' '}
+                {linkTotalCount > sortedLinkCandidates.length ? ` of ${linkTotalCount}` : ''}{' '}
                 matches — refine your search to see more.
               </p>
             )}
@@ -206,12 +204,7 @@ export function LinkExpensesModal({
             )}
           </div>
           <div className="recurring-link-footer-actions">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={linking}
-              onClick={onClose}
-            >
+            <button type="button" className="btn btn-sm" disabled={linking} onClick={onClose}>
               Cancel
             </button>
             <button

@@ -156,7 +156,12 @@ export function useOfflineSync({
   // Auto-flush queued offline expenses on initial online signed-in load, online event,
   // visibilitychange (foreground), and window focus (no Service Worker Background Sync).
   useEffect(() => {
-    if (!currentUserId || maintenanceBlocksCurrentUser || offlineSnapshotSavedAt || !isBrowserOnline) {
+    if (
+      !currentUserId ||
+      maintenanceBlocksCurrentUser ||
+      offlineSnapshotSavedAt ||
+      !isBrowserOnline
+    ) {
       return;
     }
     const triggerFlush = () => {
@@ -185,7 +190,13 @@ export function useOfflineSync({
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [currentUserId, maintenanceBlocksCurrentUser, offlineSnapshotSavedAt, isBrowserOnline, runOfflineQueueFlush]);
+  }, [
+    currentUserId,
+    maintenanceBlocksCurrentUser,
+    offlineSnapshotSavedAt,
+    isBrowserOnline,
+    runOfflineQueueFlush,
+  ]);
 
   const handleEditQueuedItem = (item: QueuedExpenseItem) => {
     setEditingQueuedItem(item);

@@ -1,9 +1,6 @@
 import { useState } from 'react';
 import type { GroupMemberDTO } from '../../api/client';
-import {
-  computeDraftCategoryBreakdown,
-  resolveCategoryIcon,
-} from '../../lib/categories';
+import { computeDraftCategoryBreakdown, resolveCategoryIcon } from '../../lib/categories';
 import {
   currencyExponent,
   currencyInputMode,
@@ -102,9 +99,7 @@ export function StoredLineItemsSection({
     ? computeItemizedGrandTotalMinor(draft, currency)
     : null;
   const storedErr =
-    showInlineError && draft.includeItems
-      ? compileStoredItems(draft, currency).error
-      : undefined;
+    showInlineError && draft.includeItems ? compileStoredItems(draft, currency).error : undefined;
   const sectionDisabled = disabled || Boolean(disableReason);
 
   const clearItems = () => {
@@ -191,9 +186,7 @@ export function StoredLineItemsSection({
   }
 
   const mismatch =
-    itemsTotalMinor !== null &&
-    amountMinor !== null &&
-    itemsTotalMinor !== amountMinor;
+    itemsTotalMinor !== null && amountMinor !== null && itemsTotalMinor !== amountMinor;
 
   return (
     <div
@@ -257,11 +250,7 @@ export function StoredLineItemsSection({
                 disabled={sectionDisabled}
                 value={row.dollars}
                 onChange={(e) => {
-                  const updatedRow = applyItemAmountInputChange(
-                    row,
-                    e.target.value,
-                    currency,
-                  );
+                  const updatedRow = applyItemAmountInputChange(row, e.target.value, currency);
                   if (
                     row.allocationMode !== 'proportional' &&
                     updatedRow.allocationMode === 'proportional'
@@ -270,9 +259,7 @@ export function StoredLineItemsSection({
                       `Switched "${itemLabel}" to Proportional and cleared its category.`,
                     );
                   }
-                  const next = draft.items.map((r) =>
-                    r.key === row.key ? updatedRow : r,
-                  );
+                  const next = draft.items.map((r) => (r.key === row.key ? updatedRow : r));
                   emitChange({ ...draft, items: next });
                 }}
               />
@@ -311,9 +298,7 @@ export function StoredLineItemsSection({
               </button>
             </div>
             <fieldset className="fieldset-plain">
-              <legend className="visually-hidden">
-                Options for {itemLabel}
-              </legend>
+              <legend className="visually-hidden">Options for {itemLabel}</legend>
               <div className="itemized-row-footer">
                 <div className="checkbox-row">
                   <select
@@ -332,9 +317,7 @@ export function StoredLineItemsSection({
                         }
                         const parsedRow = parseSignedDecimalToMinor(r.dollars, currency);
                         const nextCat =
-                          nextMode === 'proportional' &&
-                          parsedRow !== null &&
-                          parsedRow < 0
+                          nextMode === 'proportional' && parsedRow !== null && parsedRow < 0
                             ? ''
                             : nextMode === 'assigned' &&
                                 (r.category ?? '').trim().toLowerCase() ===
@@ -356,50 +339,48 @@ export function StoredLineItemsSection({
                   </select>
                   {isProp && <span className="hint">Discount or fee</span>}
                 </div>
-                {categories && categories.length > 0 && (() => {
-                  const parsedRowMinor = isProp
-                    ? parseSignedDecimalToMinor(row.dollars, currency)
-                    : null;
-                  const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
-                  const parentLabel = (parentCategory ?? '').trim() || 'Other';
-                  const rowCat = isNegProp ? '' : (row.category ?? '').trim();
-                  const isArchivedCat =
-                    Boolean(rowCat) &&
-                    !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
-                  return (
-                    <select
-                      className="input input-compact item-category-select"
-                      aria-label={`Category for ${itemLabel}`}
-                      disabled={sectionDisabled || isNegProp}
-                      value={rowCat}
-                      onChange={(e) => {
-                        const next = draft.items.map((r) =>
-                          r.key === row.key ? { ...r, category: e.target.value } : r,
-                        );
-                        emitChange({ ...draft, items: next });
-                      }}
-                    >
-                      <option value="">
-                        {isProp
-                          ? 'Spread proportionally'
-                          : `Same as receipt (${parentLabel})`}
-                      </option>
-                      {!isNegProp && isArchivedCat && (
-                        <option value={rowCat}>{rowCat} (archived)</option>
-                      )}
-                      {!isNegProp &&
-                        categories
-                          .filter(
-                            (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
-                          )
-                          .map((cat) => (
-                            <option key={cat} value={cat}>
-                              {resolveCategoryIcon(cat, categoryIcons)} {cat}
-                            </option>
-                          ))}
-                    </select>
-                  );
-                })()}
+                {categories &&
+                  categories.length > 0 &&
+                  (() => {
+                    const parsedRowMinor = isProp
+                      ? parseSignedDecimalToMinor(row.dollars, currency)
+                      : null;
+                    const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
+                    const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                    const rowCat = isNegProp ? '' : (row.category ?? '').trim();
+                    const isArchivedCat =
+                      Boolean(rowCat) &&
+                      !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
+                    return (
+                      <select
+                        className="input input-compact item-category-select"
+                        aria-label={`Category for ${itemLabel}`}
+                        disabled={sectionDisabled || isNegProp}
+                        value={rowCat}
+                        onChange={(e) => {
+                          const next = draft.items.map((r) =>
+                            r.key === row.key ? { ...r, category: e.target.value } : r,
+                          );
+                          emitChange({ ...draft, items: next });
+                        }}
+                      >
+                        <option value="">
+                          {isProp ? 'Spread proportionally' : `Same as receipt (${parentLabel})`}
+                        </option>
+                        {!isNegProp && isArchivedCat && (
+                          <option value={rowCat}>{rowCat} (archived)</option>
+                        )}
+                        {!isNegProp &&
+                          categories
+                            .filter((c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase())
+                            .map((cat) => (
+                              <option key={cat} value={cat}>
+                                {resolveCategoryIcon(cat, categoryIcons)} {cat}
+                              </option>
+                            ))}
+                      </select>
+                    );
+                  })()}
               </div>
             </fieldset>
           </div>
@@ -493,43 +474,38 @@ export function StoredLineItemsSection({
         </div>
       </div>
 
-      {categories && categories.length > 0 && (() => {
-        const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
-        const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
-        const parsedSliceItems = draft.items.map((r) => {
-          const isProp = r.allocationMode === 'proportional';
-          return {
-            amountMinor:
-              (isProp
-                ? parseSignedDecimalToMinor(r.dollars || '0', currency)
-                : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
-            category: r.category,
-            allocationMode: (isProp ? 'proportional' : 'assigned') as
-              | 'assigned'
-              | 'proportional',
-          };
-        });
-        const mixed = computeDraftCategoryBreakdown(
-          parsedSliceItems,
-          taxM,
-          tipM,
-          parentCategory,
-        );
-        if (mixed.length <= 1) {
-          return null;
-        }
-        return (
-          <div className="mixed-category-summary hint tabular" aria-live="polite">
-            <strong>{mixed.length} categories:</strong>{' '}
-            {mixed
-              .map(
-                (sl) =>
-                  `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
-              )
-              .join(', ')}
-          </div>
-        );
-      })()}
+      {categories &&
+        categories.length > 0 &&
+        (() => {
+          const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
+          const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
+          const parsedSliceItems = draft.items.map((r) => {
+            const isProp = r.allocationMode === 'proportional';
+            return {
+              amountMinor:
+                (isProp
+                  ? parseSignedDecimalToMinor(r.dollars || '0', currency)
+                  : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
+              category: r.category,
+              allocationMode: (isProp ? 'proportional' : 'assigned') as 'assigned' | 'proportional',
+            };
+          });
+          const mixed = computeDraftCategoryBreakdown(parsedSliceItems, taxM, tipM, parentCategory);
+          if (mixed.length <= 1) {
+            return null;
+          }
+          return (
+            <div className="mixed-category-summary hint tabular" aria-live="polite">
+              <strong>{mixed.length} categories:</strong>{' '}
+              {mixed
+                .map(
+                  (sl) =>
+                    `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
+                )
+                .join(', ')}
+            </div>
+          );
+        })()}
 
       {autoSwitchNote && (
         <div className="hint" role="status" aria-live="polite">
@@ -538,13 +514,9 @@ export function StoredLineItemsSection({
       )}
 
       {itemsTotalMinor !== null && (
-        <div
-          className="flex-between"
-          aria-live="polite"
-        >
+        <div className="flex-between" aria-live="polite">
           <span className={`hint tabular ${mismatch ? 'tone-neg' : ''}`}>
-            Items + tax + tip:{' '}
-            <strong>{formatMinor(itemsTotalMinor, currency)}</strong>
+            Items + tax + tip: <strong>{formatMinor(itemsTotalMinor, currency)}</strong>
             {amountMinor !== null
               ? mismatch
                 ? ` (differs from expense total ${formatMinor(amountMinor, currency)})`
@@ -639,18 +611,10 @@ export function SplitEditor({
     itemized: 'Itemized',
     personal: 'Personal',
   };
-  const payerName =
-    members.find((m) => m.id === paidByUserId)?.name ??
-    members[0]?.name ??
-    'payer';
-  const compiled = compileSplitDraft(
-    draft,
-    members,
-    amountMinor,
-    currency,
-    paidByUserId,
-    { hadInitialItems },
-  );
+  const payerName = members.find((m) => m.id === paidByUserId)?.name ?? members[0]?.name ?? 'payer';
+  const compiled = compileSplitDraft(draft, members, amountMinor, currency, paidByUserId, {
+    hadInitialItems,
+  });
   const matchesGroupDefault = groupDefaultSplit
     ? isDraftMatchingGroupDefault(draft, members, groupDefaultSplit)
     : false;
@@ -689,10 +653,7 @@ export function SplitEditor({
   };
 
   return (
-    <fieldset
-      disabled={disabled}
-      style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
-    >
+    <fieldset disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
       <div className="split-editor">
         <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
           <div className="hint" style={{ fontWeight: 650 }}>
@@ -700,9 +661,7 @@ export function SplitEditor({
           </div>
           {groupDefaultSplit &&
             (matchesGroupDefault ? (
-              <span className="hint">
-                Using group default ({groupDefaultSplit.label})
-              </span>
+              <span className="hint">Using group default ({groupDefaultSplit.label})</span>
             ) : (
               <button
                 type="button"
@@ -738,547 +697,545 @@ export function SplitEditor({
               </button>
             );
           })}
-      </div>
-      {disableItemized && disableItemizedReason && allowedModes.includes('itemized') && (
-        <span className="hint">{disableItemizedReason}</span>
-      )}
+        </div>
+        {disableItemized && disableItemizedReason && allowedModes.includes('itemized') && (
+          <span className="hint">{disableItemizedReason}</span>
+        )}
 
-      {draft.mode === 'equal' && (
-        <fieldset className="fieldset-plain">
-          <legend className="visually-hidden">Equal split participants</legend>
-          <div className="checkbox-row">
-            {members.map((m) => {
-              const checked = draft.participants.includes(m.id);
-              return (
-                <label key={m.id} className="checkbox-pill">
+        {draft.mode === 'equal' && (
+          <fieldset className="fieldset-plain">
+            <legend className="visually-hidden">Equal split participants</legend>
+            <div className="checkbox-row">
+              {members.map((m) => {
+                const checked = draft.participants.includes(m.id);
+                return (
+                  <label key={m.id} className="checkbox-pill">
+                    <input
+                      type="checkbox"
+                      aria-invalid="false"
+                      checked={checked}
+                      onChange={() => {
+                        const next = checked
+                          ? draft.participants.filter((id) => id !== m.id)
+                          : [...draft.participants, m.id];
+                        emitChange({ ...draft, participants: next });
+                      }}
+                    />
+                    <span>{m.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
+
+        {draft.mode === 'percent' && (
+          <div className="split-grid">
+            {members.map((m) => (
+              <div key={m.id} className="split-member-row">
+                <label htmlFor={`${idPrefix}-pct-${m.id}`}>{m.name}</label>
+                <div className="flex-wrap">
                   <input
-                    type="checkbox"
+                    id={`${idPrefix}-pct-${m.id}`}
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    className="input input-compact mono tabular"
+                    style={{ inlineSize: '5.5rem' }}
                     aria-invalid="false"
-                    checked={checked}
-                    onChange={() => {
-                      const next = checked
-                        ? draft.participants.filter((id) => id !== m.id)
-                        : [...draft.participants, m.id];
-                      emitChange({ ...draft, participants: next });
-                    }}
+                    value={draft.percents[m.id] ?? ''}
+                    onChange={(e) => setPercentValue(m.id, e.target.value)}
                   />
-                  <span>{m.name}</span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
-
-      {draft.mode === 'percent' && (
-        <div className="split-grid">
-          {members.map((m) => (
-            <div key={m.id} className="split-member-row">
-              <label htmlFor={`${idPrefix}-pct-${m.id}`}>{m.name}</label>
+                  <span className="muted">%</span>
+                </div>
+              </div>
+            ))}
+            {members.length === 2 && (
               <div className="flex-wrap">
+                {[
+                  [50, 50],
+                  [60, 40],
+                  [70, 30],
+                  [100, 0],
+                ].map(([a, b]) => (
+                  <button
+                    key={`${a}-${b}`}
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => applyPreset(a, b)}
+                  >
+                    {a}/{b}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {draft.mode === 'exact' && (
+          <div className="split-grid">
+            {members.map((m) => (
+              <div key={m.id} className="split-member-row">
+                <label htmlFor={`${idPrefix}-exact-${m.id}`}>{m.name}</label>
+                <div className="flex-wrap">
+                  <span className="muted mono">{symbol}</span>
+                  <input
+                    id={`${idPrefix}-exact-${m.id}`}
+                    type="number"
+                    inputMode={inputMode}
+                    step={step}
+                    min="0"
+                    className="input input-compact mono tabular"
+                    style={{ inlineSize: '6.5rem' }}
+                    aria-invalid="false"
+                    value={draft.exacts[m.id] ?? ''}
+                    onChange={(e) =>
+                      emitChange({
+                        ...draft,
+                        exacts: { ...draft.exacts, [m.id]: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {draft.mode === 'shares' && (
+          <div className="split-grid">
+            {members.map((m) => (
+              <div key={m.id} className="split-member-row">
+                <label htmlFor={`${idPrefix}-share-${m.id}`}>{m.name} shares</label>
                 <input
-                  id={`${idPrefix}-pct-${m.id}`}
+                  id={`${idPrefix}-share-${m.id}`}
                   type="number"
-                  step="0.01"
-                  min="0"
-                  max="100"
+                  step="any"
+                  min="0.01"
                   className="input input-compact mono tabular"
                   style={{ inlineSize: '5.5rem' }}
                   aria-invalid="false"
-                  value={draft.percents[m.id] ?? ''}
-                  onChange={(e) => setPercentValue(m.id, e.target.value)}
+                  value={draft.shares[m.id] ?? ''}
+                  onChange={(e) =>
+                    emitChange({
+                      ...draft,
+                      shares: { ...draft.shares, [m.id]: e.target.value },
+                    })
+                  }
                 />
-                <span className="muted">%</span>
               </div>
-            </div>
-          ))}
-          {members.length === 2 && (
-            <div className="flex-wrap">
-              {[
-                [50, 50],
-                [60, 40],
-                [70, 30],
-                [100, 0],
-              ].map(([a, b]) => (
+            ))}
+          </div>
+        )}
+
+        {draft.mode === 'itemized' && !hideItemizedBody && (
+          <div className="split-grid">
+            {draft.items.map((row, idx) => {
+              const itemLabel = row.name.trim() || `Item ${idx + 1}`;
+              return (
+                <div key={row.key} className="itemized-row-card">
+                  <div className="itemized-row-top">
+                    <input
+                      type="text"
+                      className="input input-compact"
+                      placeholder="Item name"
+                      aria-label={`Item ${idx + 1} name`}
+                      aria-invalid="false"
+                      value={row.name}
+                      onChange={(e) => {
+                        const next = draft.items.map((r) =>
+                          r.key === row.key ? { ...r, name: e.target.value } : r,
+                        );
+                        emitChange({ ...draft, items: next });
+                      }}
+                    />
+                    {(() => {
+                      const isProp = row.allocationMode === 'proportional';
+                      return (
+                        <input
+                          type="text"
+                          inputMode="text"
+                          className="input input-compact mono tabular"
+                          placeholder={isProp ? `± Total ${symbol}` : `Total ${symbol}`}
+                          aria-label={`${itemLabel} line total (${currency})`}
+                          aria-invalid="false"
+                          value={row.dollars}
+                          onChange={(e) => {
+                            const updatedRow = applyItemAmountInputChange(
+                              row,
+                              e.target.value,
+                              currency,
+                            );
+                            if (
+                              row.allocationMode !== 'proportional' &&
+                              updatedRow.allocationMode === 'proportional'
+                            ) {
+                              setAutoSwitchNote(
+                                `Switched "${itemLabel}" to Proportional and cleared assignees and category.`,
+                              );
+                            }
+                            const next = draft.items.map((r) =>
+                              r.key === row.key ? updatedRow : r,
+                            );
+                            emitChange({ ...draft, items: next });
+                          }}
+                        />
+                      );
+                    })()}
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      className="input input-compact mono tabular"
+                      placeholder="Qty"
+                      aria-label={`${itemLabel} quantity`}
+                      aria-invalid="false"
+                      value={row.quantity}
+                      onChange={(e) => {
+                        const next = draft.items.map((r) =>
+                          r.key === row.key ? { ...r, quantity: e.target.value } : r,
+                        );
+                        emitChange({ ...draft, items: next });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      aria-label={`Remove ${itemLabel}`}
+                      disabled={draft.items.length === 1}
+                      onClick={() => {
+                        emitChange({
+                          ...draft,
+                          items: draft.items.filter((r) => r.key !== row.key),
+                        });
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <fieldset className="fieldset-plain">
+                    <legend className="visually-hidden">Allocation for {itemLabel}</legend>
+                    <div className="itemized-row-footer">
+                      {(() => {
+                        const isProp = row.allocationMode === 'proportional';
+                        const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                        return (
+                          <div className="checkbox-row">
+                            <select
+                              className="input input-compact item-allocation-select"
+                              aria-label={`Allocation mode for ${itemLabel}`}
+                              value={isProp ? 'proportional' : 'assigned'}
+                              onChange={(e) => {
+                                const nextMode =
+                                  e.target.value === 'proportional' ? 'proportional' : 'assigned';
+                                setAutoSwitchNote('');
+                                const next = draft.items.map((r) => {
+                                  if (r.key !== row.key) {
+                                    return r;
+                                  }
+                                  const parsedRow = parseSignedDecimalToMinor(r.dollars, currency);
+                                  const nextCat =
+                                    nextMode === 'proportional' &&
+                                    parsedRow !== null &&
+                                    parsedRow < 0
+                                      ? ''
+                                      : nextMode === 'assigned' &&
+                                          (r.category ?? '').trim().toLowerCase() ===
+                                            parentLabel.toLowerCase()
+                                        ? ''
+                                        : r.category;
+                                  return {
+                                    ...r,
+                                    allocationMode: nextMode as 'assigned' | 'proportional',
+                                    category: nextCat,
+                                    assignedUserIds:
+                                      nextMode === 'proportional'
+                                        ? []
+                                        : r.assignedUserIds.length > 0
+                                          ? r.assignedUserIds
+                                          : members.map((m) => m.id),
+                                  };
+                                });
+                                emitChange({ ...draft, items: next });
+                              }}
+                            >
+                              <option value="assigned">Assigned</option>
+                              <option value="proportional">Proportional</option>
+                            </select>
+                            {isProp ? (
+                              <span className="hint">
+                                Split proportionally across assigned items
+                              </span>
+                            ) : (
+                              members.map((m) => {
+                                const assigned = row.assignedUserIds.includes(m.id);
+                                return (
+                                  <label key={m.id} className="checkbox-pill">
+                                    <input
+                                      type="checkbox"
+                                      aria-invalid="false"
+                                      checked={assigned}
+                                      onChange={() => {
+                                        const nextIds = assigned
+                                          ? row.assignedUserIds.filter((id) => id !== m.id)
+                                          : [...row.assignedUserIds, m.id];
+                                        const next = draft.items.map((r) =>
+                                          r.key === row.key
+                                            ? { ...r, assignedUserIds: nextIds }
+                                            : r,
+                                        );
+                                        emitChange({ ...draft, items: next });
+                                      }}
+                                    />
+                                    <span>{m.name}</span>
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+                        );
+                      })()}
+                      {categories &&
+                        categories.length > 0 &&
+                        (() => {
+                          const isProp = row.allocationMode === 'proportional';
+                          const parsedRowMinor = isProp
+                            ? parseSignedDecimalToMinor(row.dollars, currency)
+                            : null;
+                          const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
+                          const parentLabel = (parentCategory ?? '').trim() || 'Other';
+                          const rowCat = isNegProp ? '' : (row.category ?? '').trim();
+                          const isArchivedCat =
+                            Boolean(rowCat) &&
+                            !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
+                          return (
+                            <select
+                              className="input input-compact item-category-select"
+                              aria-label={`Category for ${itemLabel}`}
+                              disabled={isNegProp}
+                              value={rowCat}
+                              onChange={(e) => {
+                                const next = draft.items.map((r) =>
+                                  r.key === row.key ? { ...r, category: e.target.value } : r,
+                                );
+                                emitChange({ ...draft, items: next });
+                              }}
+                            >
+                              <option value="">
+                                {isProp
+                                  ? 'Spread proportionally'
+                                  : `Same as receipt (${parentLabel})`}
+                              </option>
+                              {!isNegProp && isArchivedCat && (
+                                <option value={rowCat}>{rowCat} (archived)</option>
+                              )}
+                              {!isNegProp &&
+                                categories
+                                  .filter(
+                                    (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                                  )
+                                  .map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {resolveCategoryIcon(cat, categoryIcons)} {cat}
+                                    </option>
+                                  ))}
+                            </select>
+                          );
+                        })()}
+                    </div>
+                  </fieldset>
+                </div>
+              );
+            })}
+            {autoSwitchNote && (
+              <div className="hint" role="status" aria-live="polite">
+                {autoSwitchNote}
+              </div>
+            )}
+            <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div className="flex-wrap">
                 <button
-                  key={`${a}-${b}`}
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => applyPreset(a, b)}
+                  onClick={() =>
+                    emitChange({
+                      ...draft,
+                      items: [
+                        ...draft.items,
+                        {
+                          key: `item-${Date.now()}-${draft.items.length}`,
+                          name: '',
+                          dollars: '',
+                          quantity: '1',
+                          assignedUserIds: members.map((m) => m.id),
+                          category: '',
+                          allocationMode: 'assigned',
+                        },
+                      ],
+                    })
+                  }
                 >
-                  {a}/{b}
+                  + Add Line Item
                 </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {draft.mode === 'exact' && (
-        <div className="split-grid">
-          {members.map((m) => (
-            <div key={m.id} className="split-member-row">
-              <label htmlFor={`${idPrefix}-exact-${m.id}`}>{m.name}</label>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    emitChange({
+                      ...draft,
+                      items: [
+                        ...draft.items,
+                        {
+                          key: `item-${Date.now()}-${draft.items.length}`,
+                          name: '',
+                          dollars: '',
+                          quantity: '1',
+                          assignedUserIds: [],
+                          category: '',
+                          allocationMode: 'proportional',
+                        },
+                      ],
+                    })
+                  }
+                >
+                  + Add Discount / Fee
+                </button>
+              </div>
               <div className="flex-wrap">
-                <span className="muted mono">{symbol}</span>
+                <label className="hint" htmlFor={`${idPrefix}-tax`}>
+                  Tax {symbol}
+                </label>
                 <input
-                  id={`${idPrefix}-exact-${m.id}`}
+                  id={`${idPrefix}-tax`}
                   type="number"
                   inputMode={inputMode}
                   step={step}
                   min="0"
                   className="input input-compact mono tabular"
-                  style={{ inlineSize: '6.5rem' }}
+                  style={{ inlineSize: '5.5rem' }}
                   aria-invalid="false"
-                  value={draft.exacts[m.id] ?? ''}
-                  onChange={(e) =>
-                    emitChange({
-                      ...draft,
-                      exacts: { ...draft.exacts, [m.id]: e.target.value },
-                    })
-                  }
+                  value={draft.taxDollars}
+                  onChange={(e) => emitChange({ ...draft, taxDollars: e.target.value })}
+                />
+                <label className="hint" htmlFor={`${idPrefix}-tip`}>
+                  Tip {symbol}
+                </label>
+                <input
+                  id={`${idPrefix}-tip`}
+                  type="number"
+                  inputMode={inputMode}
+                  step={step}
+                  min="0"
+                  className="input input-compact mono tabular"
+                  style={{ inlineSize: '5.5rem' }}
+                  aria-invalid="false"
+                  value={draft.tipDollars}
+                  onChange={(e) => emitChange({ ...draft, tipDollars: e.target.value })}
                 />
               </div>
             </div>
-          ))}
-        </div>
-      )}
-
-      {draft.mode === 'shares' && (
-        <div className="split-grid">
-          {members.map((m) => (
-            <div key={m.id} className="split-member-row">
-              <label htmlFor={`${idPrefix}-share-${m.id}`}>{m.name} shares</label>
-              <input
-                id={`${idPrefix}-share-${m.id}`}
-                type="number"
-                step="any"
-                min="0.01"
-                className="input input-compact mono tabular"
-                style={{ inlineSize: '5.5rem' }}
-                aria-invalid="false"
-                value={draft.shares[m.id] ?? ''}
-                onChange={(e) =>
-                  emitChange({
-                    ...draft,
-                    shares: { ...draft.shares, [m.id]: e.target.value },
-                  })
+            {categories &&
+              categories.length > 0 &&
+              (() => {
+                const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
+                const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
+                const parsedSliceItems = draft.items.map((r) => {
+                  const isProp = r.allocationMode === 'proportional';
+                  return {
+                    amountMinor:
+                      (isProp
+                        ? parseSignedDecimalToMinor(r.dollars || '0', currency)
+                        : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
+                    category: r.category,
+                    allocationMode: (isProp ? 'proportional' : 'assigned') as
+                      | 'assigned'
+                      | 'proportional',
+                  };
+                });
+                const mixed = computeDraftCategoryBreakdown(
+                  parsedSliceItems,
+                  taxM,
+                  tipM,
+                  parentCategory,
+                );
+                if (mixed.length <= 1) {
+                  return null;
                 }
-              />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {draft.mode === 'itemized' && !hideItemizedBody && (
-        <div className="split-grid">
-          {draft.items.map((row, idx) => {
-            const itemLabel = row.name.trim() || `Item ${idx + 1}`;
-            return (
-              <div key={row.key} className="itemized-row-card">
-                <div className="itemized-row-top">
-                  <input
-                    type="text"
-                    className="input input-compact"
-                    placeholder="Item name"
-                    aria-label={`Item ${idx + 1} name`}
-                    aria-invalid="false"
-                    value={row.name}
-                    onChange={(e) => {
-                      const next = draft.items.map((r) =>
-                        r.key === row.key ? { ...r, name: e.target.value } : r,
-                      );
-                      emitChange({ ...draft, items: next });
-                    }}
-                  />
-                  {(() => {
-                    const isProp = row.allocationMode === 'proportional';
-                    return (
-                      <input
-                        type="text"
-                        inputMode="text"
-                        className="input input-compact mono tabular"
-                        placeholder={isProp ? `± Total ${symbol}` : `Total ${symbol}`}
-                        aria-label={`${itemLabel} line total (${currency})`}
-                        aria-invalid="false"
-                        value={row.dollars}
-                        onChange={(e) => {
-                          const updatedRow = applyItemAmountInputChange(
-                            row,
-                            e.target.value,
-                            currency,
-                          );
-                          if (
-                            row.allocationMode !== 'proportional' &&
-                            updatedRow.allocationMode === 'proportional'
-                          ) {
-                            setAutoSwitchNote(
-                              `Switched "${itemLabel}" to Proportional and cleared assignees and category.`,
-                            );
-                          }
-                          const next = draft.items.map((r) =>
-                            r.key === row.key ? updatedRow : r,
-                          );
-                          emitChange({ ...draft, items: next });
-                        }}
-                      />
-                    );
-                  })()}
-                  <input
-                    type="number"
-                    step="1"
-                    min="1"
-                    className="input input-compact mono tabular"
-                    placeholder="Qty"
-                    aria-label={`${itemLabel} quantity`}
-                    aria-invalid="false"
-                    value={row.quantity}
-                    onChange={(e) => {
-                      const next = draft.items.map((r) =>
-                        r.key === row.key ? { ...r, quantity: e.target.value } : r,
-                      );
-                      emitChange({ ...draft, items: next });
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    aria-label={`Remove ${itemLabel}`}
-                    disabled={draft.items.length === 1}
-                    onClick={() => {
-                      emitChange({
-                        ...draft,
-                        items: draft.items.filter((r) => r.key !== row.key),
-                      });
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-                <fieldset className="fieldset-plain">
-                  <legend className="visually-hidden">
-                    Allocation for {itemLabel}
-                  </legend>
-                  <div className="itemized-row-footer">
-                    {(() => {
-                      const isProp = row.allocationMode === 'proportional';
-                      const parentLabel = (parentCategory ?? '').trim() || 'Other';
-                      return (
-                        <div className="checkbox-row">
-                          <select
-                            className="input input-compact item-allocation-select"
-                            aria-label={`Allocation mode for ${itemLabel}`}
-                            value={isProp ? 'proportional' : 'assigned'}
-                            onChange={(e) => {
-                              const nextMode =
-                                e.target.value === 'proportional' ? 'proportional' : 'assigned';
-                              setAutoSwitchNote('');
-                              const next = draft.items.map((r) => {
-                                if (r.key !== row.key) {
-                                  return r;
-                                }
-                                const parsedRow = parseSignedDecimalToMinor(r.dollars, currency);
-                                const nextCat =
-                                  nextMode === 'proportional' &&
-                                  parsedRow !== null &&
-                                  parsedRow < 0
-                                    ? ''
-                                    : nextMode === 'assigned' &&
-                                        (r.category ?? '').trim().toLowerCase() ===
-                                          parentLabel.toLowerCase()
-                                      ? ''
-                                      : r.category;
-                                return {
-                                  ...r,
-                                  allocationMode: nextMode as 'assigned' | 'proportional',
-                                  category: nextCat,
-                                  assignedUserIds:
-                                    nextMode === 'proportional'
-                                      ? []
-                                      : r.assignedUserIds.length > 0
-                                        ? r.assignedUserIds
-                                        : members.map((m) => m.id),
-                                };
-                              });
-                              emitChange({ ...draft, items: next });
-                            }}
-                          >
-                            <option value="assigned">Assigned</option>
-                            <option value="proportional">Proportional</option>
-                          </select>
-                          {isProp ? (
-                            <span className="hint">
-                              Split proportionally across assigned items
-                            </span>
-                          ) : (
-                            members.map((m) => {
-                              const assigned = row.assignedUserIds.includes(m.id);
-                              return (
-                                <label key={m.id} className="checkbox-pill">
-                                  <input
-                                    type="checkbox"
-                                    aria-invalid="false"
-                                    checked={assigned}
-                                    onChange={() => {
-                                      const nextIds = assigned
-                                        ? row.assignedUserIds.filter((id) => id !== m.id)
-                                        : [...row.assignedUserIds, m.id];
-                                      const next = draft.items.map((r) =>
-                                        r.key === row.key
-                                          ? { ...r, assignedUserIds: nextIds }
-                                          : r,
-                                      );
-                                      emitChange({ ...draft, items: next });
-                                    }}
-                                  />
-                                  <span>{m.name}</span>
-                                </label>
-                              );
-                            })
-                          )}
-                        </div>
-                      );
-                    })()}
-                    {categories && categories.length > 0 && (() => {
-                      const isProp = row.allocationMode === 'proportional';
-                      const parsedRowMinor = isProp
-                        ? parseSignedDecimalToMinor(row.dollars, currency)
-                        : null;
-                      const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
-                      const parentLabel = (parentCategory ?? '').trim() || 'Other';
-                      const rowCat = isNegProp ? '' : (row.category ?? '').trim();
-                      const isArchivedCat =
-                        Boolean(rowCat) &&
-                        !categories.some((c) => c.toLowerCase() === rowCat.toLowerCase());
-                      return (
-                        <select
-                          className="input input-compact item-category-select"
-                          aria-label={`Category for ${itemLabel}`}
-                          disabled={isNegProp}
-                          value={rowCat}
-                          onChange={(e) => {
-                            const next = draft.items.map((r) =>
-                              r.key === row.key ? { ...r, category: e.target.value } : r,
-                            );
-                            emitChange({ ...draft, items: next });
-                          }}
-                        >
-                          <option value="">
-                            {isProp
-                              ? 'Spread proportionally'
-                              : `Same as receipt (${parentLabel})`}
-                          </option>
-                          {!isNegProp && isArchivedCat && (
-                            <option value={rowCat}>{rowCat} (archived)</option>
-                          )}
-                          {!isNegProp &&
-                            categories
-                              .filter(
-                                (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
-                              )
-                              .map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {resolveCategoryIcon(cat, categoryIcons)} {cat}
-                                </option>
-                              ))}
-                        </select>
-                      );
-                    })()}
+                return (
+                  <div className="mixed-category-summary hint tabular" aria-live="polite">
+                    <strong>{mixed.length} categories:</strong>{' '}
+                    {mixed
+                      .map(
+                        (sl) =>
+                          `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
+                      )
+                      .join(', ')}
                   </div>
-                </fieldset>
-              </div>
-            );
-          })}
-          {autoSwitchNote && (
-            <div className="hint" role="status" aria-live="polite">
-              {autoSwitchNote}
-            </div>
-          )}
-          <div className="flex-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div className="flex-wrap">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  emitChange({
-                    ...draft,
-                    items: [
-                      ...draft.items,
-                      {
-                        key: `item-${Date.now()}-${draft.items.length}`,
-                        name: '',
-                        dollars: '',
-                        quantity: '1',
-                        assignedUserIds: members.map((m) => m.id),
-                        category: '',
-                        allocationMode: 'assigned',
-                      },
-                    ],
-                  })
-                }
-              >
-                + Add Line Item
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  emitChange({
-                    ...draft,
-                    items: [
-                      ...draft.items,
-                      {
-                        key: `item-${Date.now()}-${draft.items.length}`,
-                        name: '',
-                        dollars: '',
-                        quantity: '1',
-                        assignedUserIds: [],
-                        category: '',
-                        allocationMode: 'proportional',
-                      },
-                    ],
-                  })
-                }
-              >
-                + Add Discount / Fee
-              </button>
-            </div>
-            <div className="flex-wrap">
-              <label className="hint" htmlFor={`${idPrefix}-tax`}>
-                Tax {symbol}
-              </label>
-              <input
-                id={`${idPrefix}-tax`}
-                type="number"
-                inputMode={inputMode}
-                step={step}
-                min="0"
-                className="input input-compact mono tabular"
-                style={{ inlineSize: '5.5rem' }}
-                aria-invalid="false"
-                value={draft.taxDollars}
-                onChange={(e) => emitChange({ ...draft, taxDollars: e.target.value })}
-              />
-              <label className="hint" htmlFor={`${idPrefix}-tip`}>
-                Tip {symbol}
-              </label>
-              <input
-                id={`${idPrefix}-tip`}
-                type="number"
-                inputMode={inputMode}
-                step={step}
-                min="0"
-                className="input input-compact mono tabular"
-                style={{ inlineSize: '5.5rem' }}
-                aria-invalid="false"
-                value={draft.tipDollars}
-                onChange={(e) => emitChange({ ...draft, tipDollars: e.target.value })}
-              />
-            </div>
+                );
+              })()}
           </div>
-          {categories && categories.length > 0 && (() => {
-            const taxM = parseDecimalToMinor(draft.taxDollars || '0', currency) ?? 0;
-            const tipM = parseDecimalToMinor(draft.tipDollars || '0', currency) ?? 0;
-            const parsedSliceItems = draft.items
-              .map((r) => {
-                const isProp = r.allocationMode === 'proportional';
-                return {
-                  amountMinor:
-                    (isProp
-                      ? parseSignedDecimalToMinor(r.dollars || '0', currency)
-                      : parseDecimalToMinor(r.dollars || '0', currency)) ?? 0,
-                  category: r.category,
-                  allocationMode: (isProp ? 'proportional' : 'assigned') as
-                    | 'assigned'
-                    | 'proportional',
-                };
-              });
-            const mixed = computeDraftCategoryBreakdown(
-              parsedSliceItems,
-              taxM,
-              tipM,
-              parentCategory,
-            );
-            if (mixed.length <= 1) {
-              return null;
-            }
-            return (
-              <div className="mixed-category-summary hint tabular" aria-live="polite">
-                <strong>{mixed.length} categories:</strong>{' '}
-                {mixed
-                  .map(
-                    (sl) =>
-                      `${resolveCategoryIcon(sl.category, categoryIcons)} ${sl.category} ${formatMinor(sl.amount_minor, currency)}`,
-                  )
-                  .join(', ')}
+        )}
+
+        {allowNonItemizedItems && draft.mode !== 'itemized' && (
+          <StoredLineItemsSection
+            draft={draft}
+            onChange={emitChange}
+            amountMinor={amountMinor}
+            currency={currency}
+            idPrefix={idPrefix}
+            modeLabel={modeLabels[draft.mode]}
+            isPersonal={draft.mode === 'personal'}
+            disabled={disabled}
+            disableReason={disableNonItemizedItems ? disableNonItemizedItemsReason : undefined}
+            categories={categories}
+            parentCategory={parentCategory}
+            categoryIcons={categoryIcons}
+            onSyncTotalMinor={onSyncTotalMinor}
+          />
+        )}
+
+        {!(hideItemizedBody && draft.mode === 'itemized') &&
+          (draft.mode === 'personal' ? (
+            compiled.error && amountMinor !== null ? (
+              allowNonItemizedItems && compiled.itemsMismatch ? null : (
+                <div className="alert alert-danger" role="alert">
+                  {compiled.error}
+                </div>
+              )
+            ) : (
+              <div className="split-summary-box tabular">
+                100% assigned to {payerName} · {formatMinor(0, currency)} balance impact
               </div>
-            );
-          })()}
-        </div>
-      )}
-
-      {allowNonItemizedItems && draft.mode !== 'itemized' && (
-        <StoredLineItemsSection
-          draft={draft}
-          onChange={emitChange}
-          amountMinor={amountMinor}
-          currency={currency}
-          idPrefix={idPrefix}
-          modeLabel={modeLabels[draft.mode]}
-          isPersonal={draft.mode === 'personal'}
-          disabled={disabled}
-          disableReason={disableNonItemizedItems ? disableNonItemizedItemsReason : undefined}
-          categories={categories}
-          parentCategory={parentCategory}
-          categoryIcons={categoryIcons}
-          onSyncTotalMinor={onSyncTotalMinor}
-        />
-      )}
-
-      {!(hideItemizedBody && draft.mode === 'itemized') && (
-        draft.mode === 'personal' ? (
-          compiled.error && amountMinor !== null ? (
-            allowNonItemizedItems && compiled.itemsMismatch ? null : (
+            )
+          ) : compiled.breakdown && !compiled.error ? (
+            <div className="split-summary-box tabular">
+              {members
+                .filter((m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal')
+                .map((m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0, currency)}`)
+                .join(' · ')}
+              {compiled.totalMinor !== undefined && draft.mode === 'itemized'
+                ? ` (Total: ${formatMinor(compiled.totalMinor, currency)})`
+                : ''}
+            </div>
+          ) : compiled.error && (amountMinor !== null || draft.mode === 'itemized') ? (
+            allowNonItemizedItems && draft.mode !== 'itemized' && compiled.itemsMismatch ? (
+              compiled.breakdown ? (
+                <div className="split-summary-box tabular">
+                  {members
+                    .filter((m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal')
+                    .map(
+                      (m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0, currency)}`,
+                    )
+                    .join(' · ')}
+                </div>
+              ) : null
+            ) : (
               <div className="alert alert-danger" role="alert">
                 {compiled.error}
               </div>
             )
-          ) : (
-            <div className="split-summary-box tabular">
-              100% assigned to {payerName} · {formatMinor(0, currency)} balance impact
-            </div>
-          )
-        ) : compiled.breakdown && !compiled.error ? (
-          <div className="split-summary-box tabular">
-            {members
-              .filter(
-                (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
-              )
-              .map((m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0, currency)}`)
-              .join(' · ')}
-            {compiled.totalMinor !== undefined && draft.mode === 'itemized'
-              ? ` (Total: ${formatMinor(compiled.totalMinor, currency)})`
-              : ''}
-          </div>
-        ) : compiled.error && (amountMinor !== null || draft.mode === 'itemized') ? (
-          allowNonItemizedItems && draft.mode !== 'itemized' && compiled.itemsMismatch ? (
-            compiled.breakdown ? (
-              <div className="split-summary-box tabular">
-                {members
-                  .filter(
-                    (m) => (compiled.breakdown?.[m.id] ?? 0) > 0 || draft.mode !== 'equal',
-                  )
-                  .map((m) => `${m.name}: ${formatMinor(compiled.breakdown?.[m.id] ?? 0, currency)}`)
-                  .join(' · ')}
-              </div>
-            ) : null
-          ) : (
-            <div className="alert alert-danger" role="alert">
-              {compiled.error}
-            </div>
-          )
-        ) : null
-      )}
+          ) : null)}
       </div>
     </fieldset>
   );

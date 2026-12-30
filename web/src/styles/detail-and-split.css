@@ -101,8 +101,7 @@
   max-height: 100%;
   inline-size: 100%;
   --frimousse-emoji-font:
-    'Apple Color Emoji', 'Noto Color Emoji', 'Twemoji Mozilla', 'Segoe UI Emoji',
-    sans-serif;
+    'Apple Color Emoji', 'Noto Color Emoji', 'Twemoji Mozilla', 'Segoe UI Emoji', sans-serif;
 }
 
 .emoji-picker-header {
@@ -695,4 +694,3 @@ select.input.item-allocation-select {
   gap: 0.3rem;
   cursor: pointer;
 }
-

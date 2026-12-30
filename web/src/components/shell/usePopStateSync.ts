@@ -1,10 +1,6 @@
 import { useEffect, type MutableRefObject } from 'react';
 import type { GroupSummaryDTO } from '../../api/client';
-import {
-  currentYear,
-  currentYearMonth,
-  currentYearQuarter,
-} from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
 import {
   buildRoutePath,
   makeHistoryState,
@@ -207,9 +203,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextSpendingTag = parsed.tag ?? '';
           nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
           nextInvolvedOnly =
-            nextSpendingView === 'periods' &&
-            nextScope === 'group' &&
-            Boolean(parsed.involvedOnly);
+            nextSpendingView === 'periods' && nextScope === 'group' && Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
         }

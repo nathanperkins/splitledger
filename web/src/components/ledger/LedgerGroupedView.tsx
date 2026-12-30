@@ -123,9 +123,7 @@ export function GroupedLedgerView({
       {showOpenSection && (
         <>
           <div className="section-label">
-            <span>
-              Open · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}
-            </span>
+            <span>Open · Above {latestCP ? 'Your Settlement Line' : 'First Settlement'}</span>
           </div>
 
           {hasOpenItems ? (
@@ -178,11 +176,7 @@ export function GroupedLedgerView({
               ))}
               {backdatedOpenTimeline.length > 0 && (
                 <>
-                  <div
-                    className="backdated-divider"
-                    role="separator"
-                    aria-label={backdatedLabel}
-                  >
+                  <div className="backdated-divider" role="separator" aria-label={backdatedLabel}>
                     <span className="backdated-divider-line" aria-hidden="true" />
                     <span className="backdated-divider-label">{backdatedLabel}</span>
                     <span className="backdated-divider-line" aria-hidden="true" />
@@ -226,7 +220,9 @@ export function GroupedLedgerView({
               className="btn btn-sm"
               aria-expanded={showSettled}
               disabled={cardCtx.offline && !showSettled}
-              title={cardCtx.offline && !showSettled ? 'Requires an internet connection' : undefined}
+              title={
+                cardCtx.offline && !showSettled ? 'Requires an internet connection' : undefined
+              }
               onClick={onToggleSettled}
             >
               {settledLoading
@@ -241,103 +237,105 @@ export function GroupedLedgerView({
             <div className="settled-history-groups">
               {checkpointGroups.length > 0 || hasOrphanSettled ? (
                 <>
-                  {checkpointGroups.map(({ cp, index, closingSettlement, adjustments, timeline }) => {
-                    const firstCycleDate =
-                      closingSettlement?.settled_date ||
-                      adjustments[0]?.settled_date ||
-                      adjustments[0]?.created_at ||
-                      timeline[0]?.date ||
-                      '';
-                    const cycleBoundaryDivider = firstCycleDate
-                      ? maybeMonthDivider(firstCycleDate)
-                      : null;
-                    return (
-                      <div
-                        key={cp.id}
-                        className="settled-cycle-group"
-                        data-cycle-label={cp.label}
-                      >
-                        {cycleBoundaryDivider}
-                        {index > 0 && (
-                          <SettlementLine
-                            cp={cp}
-                            isLatest={false}
-                            currentUserId={cardCtx.currentUserId}
-                            memberNames={cardCtx.memberNames}
-                            groupCurrency={cardCtx.groupCurrency}
-                            onOpenSettlement={onOpenSettlement}
-                          />
-                        )}
-                        {closingSettlement && (
-                          <>
-                            {maybeMonthDivider(closingSettlement.settled_date)}
-                            <SettledSettlementCard
-                              settlement={closingSettlement}
-                              groupCurrency={cardCtx.groupCurrency}
+                  {checkpointGroups.map(
+                    ({ cp, index, closingSettlement, adjustments, timeline }) => {
+                      const firstCycleDate =
+                        closingSettlement?.settled_date ||
+                        adjustments[0]?.settled_date ||
+                        adjustments[0]?.created_at ||
+                        timeline[0]?.date ||
+                        '';
+                      const cycleBoundaryDivider = firstCycleDate
+                        ? maybeMonthDivider(firstCycleDate)
+                        : null;
+                      return (
+                        <div
+                          key={cp.id}
+                          className="settled-cycle-group"
+                          data-cycle-label={cp.label}
+                        >
+                          {cycleBoundaryDivider}
+                          {index > 0 && (
+                            <SettlementLine
+                              cp={cp}
+                              isLatest={false}
                               currentUserId={cardCtx.currentUserId}
                               memberNames={cardCtx.memberNames}
-                              resolveAvatarUser={cardCtx.resolveAvatarUser}
-                              isChronological={cardCtx.isChronological}
-                            />
-                          </>
-                        )}
-                        {adjustments.map((adj) => (
-                          <Fragment key={adj.id}>
-                            {maybeMonthDivider(adj.settled_date || adj.created_at)}
-                            <SettledAdjustmentCard
-                              adj={adj}
                               groupCurrency={cardCtx.groupCurrency}
-                              groupCategoryIcons={cardCtx.groupCategoryIcons}
-                              currentUserId={cardCtx.currentUserId}
-                              memberNames={cardCtx.memberNames}
-                              resolveAvatarUser={cardCtx.resolveAvatarUser}
-                              isChronological={cardCtx.isChronological}
-                              onOpenExpense={cardCtx.onOpenExpense}
+                              onOpenSettlement={onOpenSettlement}
                             />
-                          </Fragment>
-                        ))}
-                        {timeline.map((entry) => (
-                          <Fragment key={`${entry.kind}:${entry.id}`}>
-                            {maybeMonthDivider(entry.date)}
-                            {entry.kind === 'expense' ? (
-                              <SettledItemCard
-                                item={entry.item}
+                          )}
+                          {closingSettlement && (
+                            <>
+                              {maybeMonthDivider(closingSettlement.settled_date)}
+                              <SettledSettlementCard
+                                settlement={closingSettlement}
+                                groupCurrency={cardCtx.groupCurrency}
+                                currentUserId={cardCtx.currentUserId}
+                                memberNames={cardCtx.memberNames}
+                                resolveAvatarUser={cardCtx.resolveAvatarUser}
+                                isChronological={cardCtx.isChronological}
+                              />
+                            </>
+                          )}
+                          {adjustments.map((adj) => (
+                            <Fragment key={adj.id}>
+                              {maybeMonthDivider(adj.settled_date || adj.created_at)}
+                              <SettledAdjustmentCard
+                                adj={adj}
                                 groupCurrency={cardCtx.groupCurrency}
                                 groupCategoryIcons={cardCtx.groupCategoryIcons}
                                 currentUserId={cardCtx.currentUserId}
                                 memberNames={cardCtx.memberNames}
                                 resolveAvatarUser={cardCtx.resolveAvatarUser}
                                 isChronological={cardCtx.isChronological}
-                                selectionMode={cardCtx.selectionMode}
-                                selectedIds={cardCtx.selectedIds}
-                                onToggleSelectExpense={cardCtx.onToggleSelectExpense}
                                 onOpenExpense={cardCtx.onOpenExpense}
                               />
-                            ) : entry.kind === 'refund' ? (
-                              <SettledRefundCard
-                                refund={entry.item}
-                                groupCurrency={cardCtx.groupCurrency}
-                                currentUserId={cardCtx.currentUserId}
-                                memberNames={cardCtx.memberNames}
-                                resolveAvatarUser={cardCtx.resolveAvatarUser}
-                                isChronological={cardCtx.isChronological}
-                                onOpenExpense={cardCtx.onOpenExpense}
-                              />
-                            ) : (
-                              <SettledSettlementCard
-                                settlement={entry.item}
-                                groupCurrency={cardCtx.groupCurrency}
-                                currentUserId={cardCtx.currentUserId}
-                                memberNames={cardCtx.memberNames}
-                                resolveAvatarUser={cardCtx.resolveAvatarUser}
-                                isChronological={cardCtx.isChronological}
-                              />
-                            )}
-                          </Fragment>
-                        ))}
-                      </div>
-                    );
-                  })}
+                            </Fragment>
+                          ))}
+                          {timeline.map((entry) => (
+                            <Fragment key={`${entry.kind}:${entry.id}`}>
+                              {maybeMonthDivider(entry.date)}
+                              {entry.kind === 'expense' ? (
+                                <SettledItemCard
+                                  item={entry.item}
+                                  groupCurrency={cardCtx.groupCurrency}
+                                  groupCategoryIcons={cardCtx.groupCategoryIcons}
+                                  currentUserId={cardCtx.currentUserId}
+                                  memberNames={cardCtx.memberNames}
+                                  resolveAvatarUser={cardCtx.resolveAvatarUser}
+                                  isChronological={cardCtx.isChronological}
+                                  selectionMode={cardCtx.selectionMode}
+                                  selectedIds={cardCtx.selectedIds}
+                                  onToggleSelectExpense={cardCtx.onToggleSelectExpense}
+                                  onOpenExpense={cardCtx.onOpenExpense}
+                                />
+                              ) : entry.kind === 'refund' ? (
+                                <SettledRefundCard
+                                  refund={entry.item}
+                                  groupCurrency={cardCtx.groupCurrency}
+                                  currentUserId={cardCtx.currentUserId}
+                                  memberNames={cardCtx.memberNames}
+                                  resolveAvatarUser={cardCtx.resolveAvatarUser}
+                                  isChronological={cardCtx.isChronological}
+                                  onOpenExpense={cardCtx.onOpenExpense}
+                                />
+                              ) : (
+                                <SettledSettlementCard
+                                  settlement={entry.item}
+                                  groupCurrency={cardCtx.groupCurrency}
+                                  currentUserId={cardCtx.currentUserId}
+                                  memberNames={cardCtx.memberNames}
+                                  resolveAvatarUser={cardCtx.resolveAvatarUser}
+                                  isChronological={cardCtx.isChronological}
+                                />
+                              )}
+                            </Fragment>
+                          ))}
+                        </div>
+                      );
+                    },
+                  )}
                   {hasOrphanSettled && (
                     <div className="settled-cycle-group" data-cycle-label="other">
                       <h3 className="settled-fallback-heading">

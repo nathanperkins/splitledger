@@ -1,12 +1,5 @@
-import type {
-  ActivityLogDTO,
-  GroupMemberDTO,
-  SettlementDTO,
-} from '../../api/client';
-import {
-  buildExpenseDiffLines,
-  partitionExpenseDiffLines,
-} from '../../lib/expenseDiff';
+import type { ActivityLogDTO, GroupMemberDTO, SettlementDTO } from '../../api/client';
+import { buildExpenseDiffLines, partitionExpenseDiffLines } from '../../lib/expenseDiff';
 import {
   actionBadgeClass,
   formatActivityAgentLabel,
@@ -16,11 +9,7 @@ import {
 import { DateBadge } from '../ui/DateBadge';
 import { UserAvatar } from '../ui/UserAvatar';
 import { parseJsonRecord, type CheckpointItem } from './activityFormatters';
-import {
-  extractParentExpenseId,
-  isImportBatchActivity,
-  isRefundActivity,
-} from './activityParsers';
+import { extractParentExpenseId, isImportBatchActivity, isRefundActivity } from './activityParsers';
 import { ActivityDetailPanel, renderDiffLineItem } from './ActivityDetailPanel';
 
 interface ActivityRowProps {
@@ -80,8 +69,7 @@ export function ActivityRow({
   const isExpenseEdited = isExpense && a.action === 'edited';
   const isImportBatch = isImportBatchActivity(a);
   const hasAuditJson = Boolean(
-    (a.before_json && a.before_json.trim()) ||
-      (a.after_json && a.after_json.trim()),
+    (a.before_json && a.before_json.trim()) || (a.after_json && a.after_json.trim()),
   );
   const inlineDiffLines = isExpenseEdited
     ? buildExpenseDiffLines(a.before_json, a.after_json, {
@@ -95,11 +83,7 @@ export function ActivityRow({
   const showAllChanges = showAllChangesIds.has(a.id);
   const diffMoreId = `activity-diff-more-${a.id}`;
   const refundParentId = isRefund
-    ? extractParentExpenseId(
-        a,
-        parseJsonRecord(a.before_json),
-        parseJsonRecord(a.after_json),
-      )
+    ? extractParentExpenseId(a, parseJsonRecord(a.before_json), parseJsonRecord(a.after_json))
     : null;
   const agentLabel = formatActivityAgentLabel(a);
   const rowLeadContent = (
@@ -107,9 +91,7 @@ export function ActivityRow({
       <DateBadge date={a.created_at} />
       <span className="activity-main">
         <span className="flex-wrap">
-          <span className={`badge ${badgeClass}`}>
-            {a.action.replaceAll('_', ' ')}
-          </span>
+          <span className={`badge ${badgeClass}`}>{a.action.replaceAll('_', ' ')}</span>
           <span className="activity-summary">{a.summary}</span>
         </span>
         <span className="activity-meta">
@@ -127,10 +109,7 @@ export function ActivityRow({
             <span>{a.actor_name || 'Member'}</span>
           </span>
           {agentLabel && (
-            <span
-              className="badge activity-agent-badge"
-              title={agentLabel}
-            >
+            <span className="badge activity-agent-badge" title={agentLabel}>
               {agentLabel}
             </span>
           )}
@@ -238,8 +217,7 @@ export function ActivityRow({
         <div className="activity-inline-diffs">
           <ul id={diffMoreId} className="edit-diff-list">
             {inlineDiffPartition.visible.map(renderDiffLineItem)}
-            {showAllChanges &&
-              inlineDiffPartition.hidden.map(renderDiffLineItem)}
+            {showAllChanges && inlineDiffPartition.hidden.map(renderDiffLineItem)}
           </ul>
           {inlineDiffPartition.hidden.length > 0 && (
             <button
@@ -302,10 +280,7 @@ export function ActivityGroupCard({
   const groupAgentLabel = formatActivityAgentLabel(entry);
 
   return (
-    <article
-      className="activity-row activity-group-card"
-      data-activity-count={entry.count}
-    >
+    <article className="activity-row activity-group-card" data-activity-count={entry.count}>
       <div className="activity-top">
         <span className="activity-lead">
           <DateBadge date={entry.newest_created_at} rangeStart={entry.oldest_created_at} />
@@ -331,18 +306,13 @@ export function ActivityGroupCard({
                 <span>{entry.actor_name}</span>
               </span>
               {groupAgentLabel && (
-                <span
-                  className="badge activity-agent-badge"
-                  title={groupAgentLabel}
-                >
+                <span className="badge activity-agent-badge" title={groupAgentLabel}>
                   {groupAgentLabel}
                 </span>
               )}
             </span>
             {entry.shared_highlight && (
-              <span className="activity-group-highlight">
-                {entry.shared_highlight}
-              </span>
+              <span className="activity-group-highlight">{entry.shared_highlight}</span>
             )}
           </span>
         </span>

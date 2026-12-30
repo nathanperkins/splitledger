@@ -3,7 +3,10 @@
   appearance: none;
   font-family: inherit;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
 }
 
 .settlement-pill-btn:hover {
@@ -348,14 +351,30 @@
   font-size: 1.15rem;
 }
 
-.user-avatar-bg-0f766e { background-color: #0f766e; }
-.user-avatar-bg-1d4ed8 { background-color: #1d4ed8; }
-.user-avatar-bg-b45309 { background-color: #b45309; }
-.user-avatar-bg-be123c { background-color: #be123c; }
-.user-avatar-bg-15803d { background-color: #15803d; }
-.user-avatar-bg-4338ca { background-color: #4338ca; }
-.user-avatar-bg-0e7490 { background-color: #0e7490; }
-.user-avatar-bg-a16207 { background-color: #a16207; }
+.user-avatar-bg-0f766e {
+  background-color: #0f766e;
+}
+.user-avatar-bg-1d4ed8 {
+  background-color: #1d4ed8;
+}
+.user-avatar-bg-b45309 {
+  background-color: #b45309;
+}
+.user-avatar-bg-be123c {
+  background-color: #be123c;
+}
+.user-avatar-bg-15803d {
+  background-color: #15803d;
+}
+.user-avatar-bg-4338ca {
+  background-color: #4338ca;
+}
+.user-avatar-bg-0e7490 {
+  background-color: #0e7490;
+}
+.user-avatar-bg-a16207 {
+  background-color: #a16207;
+}
 
 .avatar-inline {
   display: inline-flex;
@@ -474,4 +493,3 @@
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
-

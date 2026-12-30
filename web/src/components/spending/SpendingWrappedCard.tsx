@@ -32,12 +32,8 @@ export function SpendingWrappedCard({
   const expenseWord = wrapped.expense_count === 1 ? 'expense' : 'expenses';
   const refundWord = wrapped.refund_count === 1 ? 'refund' : 'refunds';
 
-  const biggestDisplay = biggest
-    ? splitExpenseDisplay(biggest.payee, biggest.description)
-    : null;
-  const biggestIcon = biggest
-    ? resolveCategoryIcon(biggest.category, groupCategoryIcons)
-    : '';
+  const biggestDisplay = biggest ? splitExpenseDisplay(biggest.payee, biggest.description) : null;
+  const biggestIcon = biggest ? resolveCategoryIcon(biggest.category, groupCategoryIcons) : '';
 
   return (
     <article
@@ -75,8 +71,7 @@ export function SpendingWrappedCard({
                 >
                   <span className="spending-wrapped-exp-top">
                     <span className="spending-wrapped-exp-title">
-                      <span aria-hidden="true">{biggestIcon}</span>{' '}
-                      {biggestDisplay.primary}
+                      <span aria-hidden="true">{biggestIcon}</span> {biggestDisplay.primary}
                     </span>
                     <strong className="mono tabular spending-wrapped-value">
                       {formatMinor(biggest.amount_minor, groupCurrency)}
@@ -93,8 +88,7 @@ export function SpendingWrappedCard({
                 <>
                   <span className="spending-wrapped-exp-top">
                     <span className="spending-wrapped-exp-title">
-                      <span aria-hidden="true">{biggestIcon}</span>{' '}
-                      {biggestDisplay.primary}
+                      <span aria-hidden="true">{biggestIcon}</span> {biggestDisplay.primary}
                     </span>
                     <strong className="mono tabular spending-wrapped-value">
                       {formatMinor(biggest.amount_minor, groupCurrency)}
@@ -115,15 +109,10 @@ export function SpendingWrappedCard({
           <div className="spending-wrapped-tile">
             <dt className="spending-wrapped-label">Most Visited Merchant</dt>
             <dd className="spending-wrapped-dd">
-              <strong className="spending-wrapped-primary">
-                {merchant.display_name}
-              </strong>
+              <strong className="spending-wrapped-primary">{merchant.display_name}</strong>
               <span className="spending-wrapped-sub tabular">
-                {merchant.visit_count}{' '}
-                {merchant.visit_count === 1 ? 'visit' : 'visits'} ·{' '}
-                <span className="mono">
-                  {formatMinor(merchant.net_spend_minor, groupCurrency)}
-                </span>{' '}
+                {merchant.visit_count} {merchant.visit_count === 1 ? 'visit' : 'visits'} ·{' '}
+                <span className="mono">{formatMinor(merchant.net_spend_minor, groupCurrency)}</span>{' '}
                 net
               </span>
             </dd>
@@ -136,9 +125,7 @@ export function SpendingWrappedCard({
             <dd className="spending-wrapped-dd">
               <strong className="spending-wrapped-primary">{topMonth.label}</strong>
               <span className="spending-wrapped-sub tabular">
-                <span className="mono">
-                  {formatMinor(topMonth.net_spend_minor, groupCurrency)}
-                </span>{' '}
+                <span className="mono">{formatMinor(topMonth.net_spend_minor, groupCurrency)}</span>{' '}
                 net spend
               </span>
             </dd>
@@ -188,9 +175,7 @@ export function SpendingWrappedCard({
                     {m.name}
                     {isYou ? <span className="spending-member-you"> (You)</span> : null}
                   </span>
-                  <strong
-                    className={`mono tabular${m.net_spend_minor < 0 ? ' tone-pos' : ''}`}
-                  >
+                  <strong className={`mono tabular${m.net_spend_minor < 0 ? ' tone-pos' : ''}`}>
                     {formatMinor(m.net_spend_minor, groupCurrency)}
                   </strong>
                 </li>

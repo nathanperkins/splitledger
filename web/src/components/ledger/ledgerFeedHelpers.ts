@@ -28,14 +28,70 @@ export type SettledTimelineEntry =
 // (transaction date DESC, created_at DESC, kindRank ASC, id DESC).
 // Adjustments are placed at their parent item's live transaction date.
 export type ChronologicalEntry =
-  | { kind: 'open_adjustment'; kindRank: 0; date: string; createdAt: string; id: string; item: AdjustmentDTO }
-  | { kind: 'settled_adjustment'; kindRank: 1; date: string; createdAt: string; id: string; item: AdjustmentDTO }
-  | { kind: 'open_expense'; kindRank: 2; date: string; createdAt: string; id: string; item: OpenExpenseSummaryDTO }
-  | { kind: 'settled_expense'; kindRank: 3; date: string; createdAt: string; id: string; item: SettledItemDTO }
-  | { kind: 'open_refund'; kindRank: 4; date: string; createdAt: string; id: string; item: RefundDTO }
-  | { kind: 'settled_refund'; kindRank: 5; date: string; createdAt: string; id: string; item: SettledRefundDTO }
-  | { kind: 'open_settlement'; kindRank: 6; date: string; createdAt: string; id: string; item: SettlementDTO }
-  | { kind: 'settled_settlement'; kindRank: 7; date: string; createdAt: string; id: string; item: SettledSettlementDTO };
+  | {
+      kind: 'open_adjustment';
+      kindRank: 0;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: AdjustmentDTO;
+    }
+  | {
+      kind: 'settled_adjustment';
+      kindRank: 1;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: AdjustmentDTO;
+    }
+  | {
+      kind: 'open_expense';
+      kindRank: 2;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: OpenExpenseSummaryDTO;
+    }
+  | {
+      kind: 'settled_expense';
+      kindRank: 3;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: SettledItemDTO;
+    }
+  | {
+      kind: 'open_refund';
+      kindRank: 4;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: RefundDTO;
+    }
+  | {
+      kind: 'settled_refund';
+      kindRank: 5;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: SettledRefundDTO;
+    }
+  | {
+      kind: 'open_settlement';
+      kindRank: 6;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: SettlementDTO;
+    }
+  | {
+      kind: 'settled_settlement';
+      kindRank: 7;
+      date: string;
+      createdAt: string;
+      id: string;
+      item: SettledSettlementDTO;
+    };
 
 export interface CheckpointGroup {
   cp: UserCheckpointDTO;
@@ -104,13 +160,18 @@ export function formatPaymentMethod(method: SettlementDTO['method']): string {
 }
 
 export function formatSettlementSummary(
-  st: Pick<SettlementDTO, 'from_user_id' | 'from_name' | 'to_user_id' | 'to_name' | 'amount_minor' | 'method'>,
+  st: Pick<
+    SettlementDTO,
+    'from_user_id' | 'from_name' | 'to_user_id' | 'to_name' | 'amount_minor' | 'method'
+  >,
   currentUserId: string,
   memberNames: Record<string, string>,
   currency = 'USD',
 ): string {
   const fromLabel =
-    st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
+    st.from_user_id === currentUserId
+      ? 'You'
+      : st.from_name || memberNames[st.from_user_id] || 'Someone';
   const toLabel =
     st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
   return `${fromLabel} paid ${toLabel} ${formatMinor(st.amount_minor, currency)} via ${formatPaymentMethod(st.method)}`;
@@ -252,19 +313,15 @@ export function groupSettledByCheckpoint(
   const checkpointGroups = ledger.checkpoints
     .map((cp, index) => {
       const settlements = settlementsByCP.get(cp.id) ?? [];
-      const closingSettlement =
-        settlements.find((st) => st.id === cp.settlement_id) ?? null;
-      const earlierSettlements = settlements.filter(
-        (st) => st.id !== cp.settlement_id,
-      );
+      const closingSettlement = settlements.find((st) => st.id === cp.settlement_id) ?? null;
+      const earlierSettlements = settlements.filter((st) => st.id !== cp.settlement_id);
       const adjustments = adjustmentsByCP.get(cp.id) ?? [];
       const timeline = sortSettledTimeline(
         itemsByCP.get(cp.id) ?? [],
         refundsByCP.get(cp.id) ?? [],
         earlierSettlements,
       );
-      const entryCount =
-        (closingSettlement ? 1 : 0) + adjustments.length + timeline.length;
+      const entryCount = (closingSettlement ? 1 : 0) + adjustments.length + timeline.length;
       return {
         cp,
         index,
@@ -283,13 +340,8 @@ export function groupSettledByCheckpoint(
     );
   const partialSettledCycle = ledger.settled_cycles.find((c) => c.has_more) ?? null;
 
-  const orphanTimeline = sortSettledTimeline(
-    orphanItems,
-    orphanRefunds,
-    orphanSettlements,
-  );
-  const hasOrphanSettled =
-    orphanAdjustments.length > 0 || orphanTimeline.length > 0;
+  const orphanTimeline = sortSettledTimeline(orphanItems, orphanRefunds, orphanSettlements);
+  const hasOrphanSettled = orphanAdjustments.length > 0 || orphanTimeline.length > 0;
 
   return {
     checkpointGroups,
@@ -300,9 +352,7 @@ export function groupSettledByCheckpoint(
   };
 }
 
-export function buildChronologicalTimeline(
-  ledger: LedgerResponse,
-): ChronologicalEntry[] {
+export function buildChronologicalTimeline(ledger: LedgerResponse): ChronologicalEntry[] {
   return [
     ...ledger.open_adjustments.map((item) => ({
       kind: 'open_adjustment' as const,
@@ -398,9 +448,7 @@ export function createMonthDividerTracker(): (
     if (!ym) {
       return null;
     }
-    const show = includeFirst
-      ? ym !== lastYearMonth
-      : lastYearMonth !== '' && ym !== lastYearMonth;
+    const show = includeFirst ? ym !== lastYearMonth : lastYearMonth !== '' && ym !== lastYearMonth;
     lastYearMonth = ym;
     return show ? ym : null;
   };

@@ -169,11 +169,7 @@ export function SpendingCalendarHeatmap({
           )}
         </div>
         {selectedDate && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onSelectDate('')}
-          >
+          <button type="button" className="btn btn-sm" onClick={() => onSelectDate('')}>
             Clear day
           </button>
         )}
@@ -222,8 +218,7 @@ export function SpendingCalendarHeatmap({
               }
               const isSelected = selectedDate === cell.date;
               const ariaLabel = buildCellAriaLabel(cell);
-              const tierClass =
-                cell.tier === 'credit' ? 'is-credit' : `is-tier-${cell.tier}`;
+              const tierClass = cell.tier === 'credit' ? 'is-credit' : `is-tier-${cell.tier}`;
 
               return (
                 <div key={cell.date} className="spending-heatmap-gridcell" role="gridcell">
@@ -287,7 +282,8 @@ export function SpendingCalendarHeatmap({
           )}
         </div>
         <p className="hint" style={{ margin: 0 }}>
-          Click any day to filter Matching Expenses &amp; Refunds. Days count as active when an expense or confirmed refund occurred.
+          Click any day to filter Matching Expenses &amp; Refunds. Days count as active when an
+          expense or confirmed refund occurred.
         </p>
       </div>
     </article>

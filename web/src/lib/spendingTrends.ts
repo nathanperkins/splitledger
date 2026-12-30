@@ -49,10 +49,7 @@ export interface TrendMonthLabelParts {
   year: string;
 }
 
-export function parseTrendMonthLabel(
-  ym: string,
-  includeShortYear = false,
-): TrendMonthLabelParts {
+export function parseTrendMonthLabel(ym: string, includeShortYear = false): TrendMonthLabelParts {
   const match = /^(\d{4})-(\d{2})$/.exec(ym.trim());
   if (!match) {
     return { short: ym, initial: ym.slice(0, 1), full: ym, year: '' };
@@ -116,9 +113,7 @@ export interface TrendScaleMetrics {
   bars: TrendBarGeometry[];
 }
 
-function computeHalfAwayAverage(
-  points: ReadonlyArray<{ net_spend_minor: number }>,
-): number {
+function computeHalfAwayAverage(points: ReadonlyArray<{ net_spend_minor: number }>): number {
   if (points.length === 0) {
     return 0;
   }
@@ -268,18 +263,13 @@ export function formatTrendDelta(
   };
 }
 
-export function buildTrendBarAriaLabel(
-  point: TrendPointLike,
-  currency = 'USD',
-): string {
+export function buildTrendBarAriaLabel(point: TrendPointLike, currency = 'USD'): string {
   const { full } = parseTrendMonthLabel(point.month);
   const parts = [`${full}: ${formatMinor(point.net_spend_minor, currency)} net spend`];
   const extras: string[] = [];
   if (point.confirmed_refunds_minor > 0) {
     extras.push(`gross ${formatMinor(point.gross_spend_minor, currency)}`);
-    extras.push(
-      `confirmed refunds ${formatMinor(point.confirmed_refunds_minor, currency)}`,
-    );
+    extras.push(`confirmed refunds ${formatMinor(point.confirmed_refunds_minor, currency)}`);
   }
   if (point.pending_refunds_minor > 0) {
     extras.push(`pending returns ${formatMinor(point.pending_refunds_minor, currency)}`);
@@ -373,7 +363,9 @@ export function buildTrendBucketAriaLabel(
   isMyShare = false,
 ): string {
   const netLabel = isMyShare ? 'your share net spend' : 'net spend';
-  const parts = [`${bucket.full_label}: ${formatMinor(bucket.net_spend_minor, currency)} ${netLabel}`];
+  const parts = [
+    `${bucket.full_label}: ${formatMinor(bucket.net_spend_minor, currency)} ${netLabel}`,
+  ];
   const extras: string[] = [];
   if (bucket.confirmed_refunds_minor > 0) {
     extras.push(`gross ${formatMinor(bucket.gross_spend_minor, currency)}`);

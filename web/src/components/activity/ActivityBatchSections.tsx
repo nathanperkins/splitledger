@@ -57,8 +57,7 @@ export function ImportBatchItemsSection({
 
   const batchItems = pagedBatchItems ?? previewBatchItems;
   const batchTotalItems = pagedBatchTotal ?? previewBatchTotalItems;
-  const batchItemsTruncated =
-    pagedBatchItems !== null ? pagedBatchHasMore : previewBatchTruncated;
+  const batchItemsTruncated = pagedBatchItems !== null ? pagedBatchHasMore : previewBatchTruncated;
 
   const handleLoadMoreBatchItems = () => {
     if (!batchDraftId || batchLoadingMore) {
@@ -94,9 +93,7 @@ export function ImportBatchItemsSection({
           status: item.status,
           deleted: item.deleted,
         }));
-        setPagedBatchItems((prev) =>
-          isInitialExpand || !prev ? mapped : [...prev, ...mapped],
-        );
+        setPagedBatchItems((prev) => (isInitialExpand || !prev ? mapped : [...prev, ...mapped]));
         setPagedBatchTotal(res.total_count);
         setPagedBatchHasMore(res.has_more);
         setBatchLoadingMore(false);
@@ -118,26 +115,21 @@ export function ImportBatchItemsSection({
 
   return (
     <div className="activity-batch-items-wrap">
-      <div className="activity-detail-heading">
-        Imported Items ({formatNum(batchTotalItems)})
-      </div>
+      <div className="activity-detail-heading">Imported Items ({formatNum(batchTotalItems)})</div>
       {batchItems.length > 0 && (
         <ul className="activity-batch-items">
           {batchItems.map((item, idx) => {
-            const typeLabel =
-              item.action === 'replaced' ? 'updated' : item.entityType;
+            const typeLabel = item.action === 'replaced' ? 'updated' : item.entityType;
             const checkpointId =
               item.entityType === 'settlement' && item.id
-                ? checkpointsBySettlementId.get(item.id)?.[0]?.id ?? null
+                ? (checkpointsBySettlementId.get(item.id)?.[0]?.id ?? null)
                 : null;
             const isOpenSettlement =
               item.entityType === 'settlement' &&
               !checkpointId &&
               Boolean(item.id && settlementsById.has(item.id));
             const amountLabel =
-              item.amountMinor !== null
-                ? formatMinor(item.amountMinor, item.currency)
-                : '—';
+              item.amountMinor !== null ? formatMinor(item.amountMinor, item.currency) : '—';
             const renderContent = (clickable: boolean) => (
               <>
                 <span className="activity-batch-item-main">
@@ -145,18 +137,14 @@ export function ImportBatchItemsSection({
                     {item.date ? formatDateWithYear(item.date) : '—'}
                   </span>
                   <span className="badge">{typeLabel}</span>
-                  {item.deleted && (
-                    <span className="badge badge-danger">Deleted</span>
-                  )}
+                  {item.deleted && <span className="badge badge-danger">Deleted</span>}
                   {!item.deleted && item.status === 'missing' && (
                     <span className="badge">Removed</span>
                   )}
                   <span className="activity-batch-item-title">{item.title}</span>
                 </span>
                 <span className="activity-batch-item-trail">
-                  <span className="activity-batch-item-amount mono tabular">
-                    {amountLabel}
-                  </span>
+                  <span className="activity-batch-item-amount mono tabular">{amountLabel}</span>
                   {clickable && (
                     <span className="activity-batch-item-chevron" aria-hidden="true">
                       ›
@@ -272,14 +260,13 @@ export function RecurringBulkItemsSection({
   return (
     <div className="activity-batch-items-wrap">
       <div className="activity-detail-heading">
-        {isRecurringBulkUnlink ? 'Unlinked Expenses' : 'Linked Expenses'} ({formatNum(bulkLinkCount)})
+        {isRecurringBulkUnlink ? 'Unlinked Expenses' : 'Linked Expenses'} (
+        {formatNum(bulkLinkCount)})
       </div>
       <ul className="activity-batch-items">
         {bulkLinkItems.map((item, idx) => {
           const amountLabel =
-            item.amountMinor !== null
-              ? formatMinor(item.amountMinor, item.currency)
-              : '—';
+            item.amountMinor !== null ? formatMinor(item.amountMinor, item.currency) : '—';
           return (
             <li key={`${item.expenseId}-${idx}`}>
               <button
@@ -299,9 +286,7 @@ export function RecurringBulkItemsSection({
                   )}
                 </span>
                 <span className="activity-batch-item-trail">
-                  <span className="activity-batch-item-amount mono tabular">
-                    {amountLabel}
-                  </span>
+                  <span className="activity-batch-item-amount mono tabular">{amountLabel}</span>
                   <span className="activity-batch-item-chevron" aria-hidden="true">
                     ›
                   </span>
@@ -355,15 +340,11 @@ export function BulkEditItemsSection({
 }: BulkEditItemsSectionProps) {
   return (
     <div className="activity-batch-items-wrap">
-      <div className="activity-detail-heading">
-        Updated Expenses ({formatNum(bulkEditCount)})
-      </div>
+      <div className="activity-detail-heading">Updated Expenses ({formatNum(bulkEditCount)})</div>
       <ul className="activity-batch-items">
         {bulkEditItems.map((item, idx) => {
           const amountLabel =
-            item.amountMinor !== null
-              ? formatMinor(item.amountMinor, item.currency)
-              : '—';
+            item.amountMinor !== null ? formatMinor(item.amountMinor, item.currency) : '—';
           return (
             <li key={`${item.expenseId}-${idx}`}>
               <button
@@ -378,9 +359,7 @@ export function BulkEditItemsSection({
                   <span className="activity-batch-item-title">{item.title}</span>
                 </span>
                 <span className="activity-batch-item-trail">
-                  <span className="activity-batch-item-amount mono tabular">
-                    {amountLabel}
-                  </span>
+                  <span className="activity-batch-item-amount mono tabular">{amountLabel}</span>
                   <span className="activity-batch-item-chevron" aria-hidden="true">
                     ›
                   </span>

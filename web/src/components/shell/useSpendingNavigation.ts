@@ -1,9 +1,5 @@
 import { useCallback, useRef, useState, type MutableRefObject } from 'react';
-import {
-  currentYear,
-  currentYearMonth,
-  currentYearQuarter,
-} from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
 import {
   parseValidYear,
   parseValidYearMonth,
@@ -79,31 +75,29 @@ export function useSpendingNavigation({
       ? 'my_share'
       : 'group',
   );
-  const [spendingInvolvedOnly, setSpendingInvolvedOnly] = useState(() =>
-    initialRoute.kind === 'tab' &&
-    initialRoute.tab === 'spending' &&
-    initialRoute.scope !== 'my_share' &&
-    Boolean(initialRoute.involvedOnly),
+  const [spendingInvolvedOnly, setSpendingInvolvedOnly] = useState(
+    () =>
+      initialRoute.kind === 'tab' &&
+      initialRoute.tab === 'spending' &&
+      initialRoute.scope !== 'my_share' &&
+      Boolean(initialRoute.involvedOnly),
   );
   const [spendingCategory, setSpendingCategory] = useState(() =>
-    initialRoute.kind === 'tab' &&
-    initialRoute.tab === 'spending' &&
-    initialRoute.category
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.category
       ? initialRoute.category
       : '',
   );
   const [spendingTag, setSpendingTag] = useState(() =>
-    initialRoute.kind === 'tab' &&
-    initialRoute.tab === 'spending' &&
-    initialRoute.tag
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.tag
       ? initialRoute.tag
       : '',
   );
-  const [spendingUntagged, setSpendingUntagged] = useState(() =>
-    initialRoute.kind === 'tab' &&
-    initialRoute.tab === 'spending' &&
-    !initialRoute.tag &&
-    Boolean(initialRoute.untagged),
+  const [spendingUntagged, setSpendingUntagged] = useState(
+    () =>
+      initialRoute.kind === 'tab' &&
+      initialRoute.tab === 'spending' &&
+      !initialRoute.tag &&
+      Boolean(initialRoute.untagged),
   );
   const [spendingTrendMonths, setSpendingTrendMonths] = useState<3 | 6 | 12>(3);
 
@@ -154,11 +148,8 @@ export function useSpendingNavigation({
         overrides?.category ?? spendingCategoryRef.current,
       );
       const hasTagOverride = overrides !== undefined && 'tag' in overrides;
-      const hasUntaggedOverride =
-        overrides !== undefined && 'untagged' in overrides;
-      let tag = normalizeSpendingTag(
-        hasTagOverride ? overrides.tag : spendingTagRef.current,
-      );
+      const hasUntaggedOverride = overrides !== undefined && 'untagged' in overrides;
+      let tag = normalizeSpendingTag(hasTagOverride ? overrides.tag : spendingTagRef.current);
       let untagged = hasUntaggedOverride
         ? Boolean(overrides.untagged)
         : spendingUntaggedRef.current;
@@ -181,9 +172,7 @@ export function useSpendingNavigation({
         };
       }
       const involvedOnly =
-        scope === 'my_share'
-          ? false
-          : (overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current);
+        scope === 'my_share' ? false : (overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current);
       const hasNonDefaultMonth = period === 'month' && month !== currentYearMonth();
       const hasNonDefaultQuarter = period === 'quarter' && quarter !== currentYearQuarter();
       const hasNonDefaultYear = period === 'year' && year !== currentYear();
@@ -384,10 +373,9 @@ export function useSpendingNavigation({
       setSpendingPeriod('month');
       setSpendingMonth(valid);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, { period: 'month', month: valid }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { period: 'month', month: valid }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
@@ -399,10 +387,9 @@ export function useSpendingNavigation({
       setSpendingPeriod('year');
       setSpendingYear(valid);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, { period: 'year', year: valid }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { period: 'year', year: valid }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
@@ -412,10 +399,9 @@ export function useSpendingNavigation({
     (next: boolean) => {
       setSpendingInvolvedOnly(next);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, { involvedOnly: next }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { involvedOnly: next }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
@@ -426,10 +412,9 @@ export function useSpendingNavigation({
       const normalized = normalizeSpendingCategory(nextCategory);
       setSpendingCategory(normalized);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, { category: normalized }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { category: normalized }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],

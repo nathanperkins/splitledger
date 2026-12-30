@@ -223,9 +223,7 @@ describe('buildStackedTrendData', () => {
   });
 
   it('returns empty inactive state when no bucket includes by_category_net', () => {
-    const empty = buildStackedTrendData([
-      { key: '2026-10', net_spend_minor: 500 },
-    ]);
+    const empty = buildStackedTrendData([{ key: '2026-10', net_spend_minor: 500 }]);
     assert.equal(empty.hasCategoryData, false);
     assert.equal(empty.canStack, false);
     assert.equal(empty.hasNegativeConflict, false);

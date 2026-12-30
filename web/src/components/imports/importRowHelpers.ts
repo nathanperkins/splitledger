@@ -191,9 +191,7 @@ export function buildParentExpenseOptions(res: LedgerResponse): ParentExpenseOpt
       settled: true,
     });
   }
-  return Array.from(byId.values()).sort((a, b) =>
-    b.expenseDate.localeCompare(a.expenseDate),
-  );
+  return Array.from(byId.values()).sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
 }
 
 export function computeDraftMembers(
@@ -234,22 +232,14 @@ export function buildRowFormState(
     Object.fromEntries(memberIds.map((id) => [id, 1])),
   );
 
-  const hasConfiguredParticipants = Boolean(
-    cfg.participants && cfg.participants.length > 0,
-  );
+  const hasConfiguredParticipants = Boolean(cfg.participants && cfg.participants.length > 0);
   const participants = hasConfiguredParticipants
     ? cfg.participants!.filter((id) => memberIds.includes(id))
     : memberIds.slice();
 
-  const hasConfiguredPercents = Boolean(
-    cfg.percents && Object.keys(cfg.percents).length > 0,
-  );
-  const hasConfiguredExacts = Boolean(
-    cfg.exact_minor && Object.keys(cfg.exact_minor).length > 0,
-  );
-  const hasConfiguredShares = Boolean(
-    cfg.shares && Object.keys(cfg.shares).length > 0,
-  );
+  const hasConfiguredPercents = Boolean(cfg.percents && Object.keys(cfg.percents).length > 0);
+  const hasConfiguredExacts = Boolean(cfg.exact_minor && Object.keys(cfg.exact_minor).length > 0);
+  const hasConfiguredShares = Boolean(cfg.shares && Object.keys(cfg.shares).length > 0);
 
   const percents: Record<string, string> = {};
   const exacts: Record<string, string> = {};
@@ -266,11 +256,7 @@ export function buildRowFormState(
         ? minorToInputValue(cfg.exact_minor![id], rowCur)
         : zeroInput
       : minorToInputValue(eqAlloc[id] ?? 0, rowCur);
-    shares[id] = hasConfiguredShares
-      ? id in cfg.shares!
-        ? formatNum(cfg.shares![id])
-        : '0'
-      : '1';
+    shares[id] = hasConfiguredShares ? (id in cfg.shares! ? formatNum(cfg.shares![id]) : '0') : '1';
   }
 
   return {
@@ -317,9 +303,7 @@ export function formatMetadataCountLabel(count: number): string {
   return count === 1 ? '1 metadata pair' : `${count} metadata pairs`;
 }
 
-function bigIntRecordToNumbers(
-  src: Record<string, bigint>,
-): Record<string, number> {
+function bigIntRecordToNumbers(src: Record<string, bigint>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(src)) {
     out[k] = Number(v);
@@ -530,7 +514,10 @@ export function compileRowPatch(
     if (state.splitMode !== 'default' && splitCompiled.splitConfig) {
       payload.split_config = splitCompiled.splitConfig;
     }
-    if (state.replaceExisting !== Boolean(serverRow.replace_existing) || state.replaceExpenseId !== (serverRow.replace_expense_id ?? '')) {
+    if (
+      state.replaceExisting !== Boolean(serverRow.replace_existing) ||
+      state.replaceExpenseId !== (serverRow.replace_expense_id ?? '')
+    ) {
       payload.replace_existing = state.replaceExisting;
       payload.replace_expense_id = state.replaceExisting
         ? state.replaceExpenseId || serverRow.duplicate_of_expense_id || ''

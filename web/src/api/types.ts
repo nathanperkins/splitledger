@@ -30,14 +30,11 @@ export type RawBudgetStatusRowDTO = components['schemas']['BudgetStatusRowDTO'];
 export type RawPutGroupBudgetsBody = components['schemas']['PutGroupBudgetsBody'];
 export type RawSettlementCheckpointDetailResponse =
   components['schemas']['SettlementCheckpointDetailResponse'];
-export type RawSettlementDetailExpenseDTO =
-  components['schemas']['SettlementDetailExpenseDTO'];
-export type RawSettlementDetailRefundDTO =
-  components['schemas']['SettlementDetailRefundDTO'];
+export type RawSettlementDetailExpenseDTO = components['schemas']['SettlementDetailExpenseDTO'];
+export type RawSettlementDetailRefundDTO = components['schemas']['SettlementDetailRefundDTO'];
 export type RawSettlementDetailAdjustmentDTO =
   components['schemas']['SettlementDetailAdjustmentDTO'];
-export type RawSettlementCycleSpendingDTO =
-  components['schemas']['SettlementCycleSpendingDTO'];
+export type RawSettlementCycleSpendingDTO = components['schemas']['SettlementCycleSpendingDTO'];
 export type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
 export type RawRecurringInstanceDTO = components['schemas']['RecurringInstanceDTO'];
 export type RawRecurringRuleDetailDTO = components['schemas']['RecurringRuleDetailDTO'];
@@ -51,8 +48,7 @@ export type RawBulkAttachExpensesResponse =
   components['schemas']['BulkAttachExpensesToRecurringOutputBody'];
 export type RawBulkDetachExpensesResponse =
   components['schemas']['BulkDetachExpensesFromRecurringOutputBody'];
-export type RawBulkUpdateExpensesResponse =
-  components['schemas']['BulkUpdateExpensesOutputBody'];
+export type RawBulkUpdateExpensesResponse = components['schemas']['BulkUpdateExpensesOutputBody'];
 export type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurringOutputBody'];
 export type RawRecurringRuleWrappedResponse =
   components['schemas']['RecurringRuleWrappedOutputBody'];
@@ -232,8 +228,7 @@ export type ConvertExpenseToRefundResponse = Omit<
   warnings: string[];
 };
 
-export type ConvertExpenseToRefundInput =
-  components['schemas']['ConvertExpenseToRefundInputBody'];
+export type ConvertExpenseToRefundInput = components['schemas']['ConvertExpenseToRefundInputBody'];
 
 export type SpendingItemDTO = Omit<RawSpendingItemDTO, 'tags'> & {
   tags: string[];
@@ -313,10 +308,7 @@ export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'ta
 export type SettlementDetailRefundDTO = Omit<RawSettlementDetailRefundDTO, 'tags'> & {
   tags: string[];
 };
-export type SettlementDetailAdjustmentDTO = Omit<
-  RawSettlementDetailAdjustmentDTO,
-  'tags'
-> & {
+export type SettlementDetailAdjustmentDTO = Omit<RawSettlementDetailAdjustmentDTO, 'tags'> & {
   tags: string[];
 };
 export type SettlementCycleSpendingDTO = Omit<
@@ -414,10 +406,7 @@ export type ExpenseDetailDTO = Omit<
   receipt_attachments: ReceiptAttachmentDTO[];
 };
 
-export type EditPreviewResponse = Omit<
-  RawEditPreviewResponse,
-  'updated_splits' | 'previews'
-> & {
+export type EditPreviewResponse = Omit<RawEditPreviewResponse, 'updated_splits' | 'previews'> & {
   updated_splits: ExpenseSplitDTO[];
   previews: NonNullable<RawEditPreviewResponse['previews']>;
 };

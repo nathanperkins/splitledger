@@ -40,7 +40,10 @@
   border-radius: calc(var(--radius-sm) - 2px);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
 }
 
 .ledger-view-toggle-btn:hover:not(:disabled) {
@@ -256,7 +259,9 @@
   border-radius: var(--radius-lg);
   padding: clamp(0.75rem, 2.5vw, 0.875rem) clamp(0.75rem, 3vw, 1rem);
   box-shadow: var(--shadow-card);
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 .ledger-card:hover {
@@ -678,4 +683,3 @@
   background-color: transparent;
   color: var(--color-muted);
 }
-

@@ -1,10 +1,5 @@
 import { request } from './http.ts';
-import {
-  normExpenseDetail,
-  normPreview,
-  normReactions,
-  normRefund,
-} from './normalizers.ts';
+import { normExpenseDetail, normPreview, normReactions, normRefund } from './normalizers.ts';
 import type {
   BulkUpdateExpensesInput,
   BulkUpdateExpensesResult,
@@ -43,20 +38,13 @@ export const expensesApi = {
     return { ...raw, matches: raw.matches ?? [] };
   },
 
-  createExpense: async (
-    groupId: string,
-    body: CreateExpenseInput,
-    idempotencyKey?: string,
-  ) =>
+  createExpense: async (groupId: string, body: CreateExpenseInput, idempotencyKey?: string) =>
     normExpenseDetail(
-      await request<RawExpenseDetailDTO>(
-        `/api/groups/${encodeURIComponent(groupId)}/expenses`,
-        {
-          method: 'POST',
-          body,
-          headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
-        },
-      ),
+      await request<RawExpenseDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}/expenses`, {
+        method: 'POST',
+        body,
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      }),
     ),
 
   getExpense: async (groupId: string, expenseId: string, signal?: AbortSignal) =>
@@ -80,11 +68,7 @@ export const expensesApi = {
       ),
     ),
 
-  updateExpense: async (
-    groupId: string,
-    expenseId: string,
-    body: ExpenseEditFields,
-  ) =>
+  updateExpense: async (groupId: string, expenseId: string, body: ExpenseEditFields) =>
     normExpenseDetail(
       await request<RawExpenseDetailDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}`,

@@ -34,7 +34,14 @@ export type AppRoute =
   | { kind: 'recurring'; groupId: string; ruleId: string }
   | { kind: 'legacy-deep-link'; groupId: string | null; expenseId: string | null };
 
-export type ExpenseBackOrigin = 'ledger' | 'spending' | 'activity' | 'settlement' | 'recurring' | 'settings' | 'expense';
+export type ExpenseBackOrigin =
+  | 'ledger'
+  | 'spending'
+  | 'activity'
+  | 'settlement'
+  | 'recurring'
+  | 'settings'
+  | 'expense';
 
 export interface AppHistoryState {
   appNav: true;
@@ -79,7 +86,9 @@ export function parseValidYear(raw: string | null | undefined): string | undefin
   return YEAR_RE.test(trimmed) ? trimmed : undefined;
 }
 
-export function parseValidSpendingPeriod(raw: string | null | undefined): SpendingPeriod | undefined {
+export function parseValidSpendingPeriod(
+  raw: string | null | undefined,
+): SpendingPeriod | undefined {
   if (!raw) {
     return undefined;
   }
@@ -101,7 +110,9 @@ export function parseValidSpendingScope(raw: string | null | undefined): Spendin
   return undefined;
 }
 
-export function parseValidSpendingView(raw: string | null | undefined): SpendingViewMode | undefined {
+export function parseValidSpendingView(
+  raw: string | null | undefined,
+): SpendingViewMode | undefined {
   if (!raw) {
     return undefined;
   }
@@ -168,9 +179,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
 
   // Strip a single trailing slash for matching; callers normalize back via replaceState.
   const normalizedPath =
-    rawPathname.length > 1 && rawPathname.endsWith('/')
-      ? rawPathname.slice(0, -1)
-      : rawPathname;
+    rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname;
 
   const segments = normalizedPath.slice(1).split('/');
   if (segments.length === 0 || segments.some((s) => s.length === 0)) {
@@ -224,11 +233,8 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const month =
           effectivePeriod === 'month' ? parseValidYearMonth(params.get('month')) : undefined;
         const quarter =
-          effectivePeriod === 'quarter'
-            ? parseValidYearQuarter(params.get('quarter'))
-            : undefined;
-        const year =
-          effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
+          effectivePeriod === 'quarter' ? parseValidYearQuarter(params.get('quarter')) : undefined;
+        const year = effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
         const category = normalizeSpendingCategory(params.get('category')) || undefined;
         const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
@@ -339,9 +345,7 @@ export function buildRoutePath(route: AppRoute): string {
           qs.set('involved_only', 'true');
         }
         const query = qs.toString();
-        return query
-          ? `/groups/${gid}/spending?${query}`
-          : `/groups/${gid}/spending`;
+        return query ? `/groups/${gid}/spending?${query}` : `/groups/${gid}/spending`;
       }
       return `/groups/${gid}/${route.tab}`;
     }
@@ -454,12 +458,7 @@ function normalizeSafeInternalRoute(raw: string | null | undefined): string | nu
     return null;
   }
   const trimmed = raw.trim();
-  if (
-    !trimmed ||
-    !trimmed.startsWith('/') ||
-    trimmed.startsWith('//') ||
-    trimmed.includes('\\')
-  ) {
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
     return null;
   }
   let parsedUrl: URL;

@@ -249,7 +249,9 @@ function formatAssigneeDiff(
   const bSet = new Set(beforeIds);
   const aSet = new Set(afterIds);
   const added = afterIds.filter((id) => !bSet.has(id)).map((id) => resolveMemberName(id, members));
-  const removed = beforeIds.filter((id) => !aSet.has(id)).map((id) => resolveMemberName(id, members));
+  const removed = beforeIds
+    .filter((id) => !aSet.has(id))
+    .map((id) => resolveMemberName(id, members));
   const hasShared = beforeIds.some((id) => aSet.has(id));
   if (!hasShared && added.length > 0 && removed.length > 0) {
     return `assigned ${removed.join(', ')} → ${added.join(', ')}`;
@@ -372,14 +374,21 @@ function buildItemDiffParts(
   const modifiedParts: string[] = [];
   for (const { b, a } of pairs) {
     const changes: string[] = [];
-    if (b.amountMinor !== a.amountMinor || (currencyChanged && (b.amountMinor !== 0 || a.amountMinor !== 0))) {
-      changes.push(`${formatMinor(b.amountMinor, beforeCurrency)} → ${formatMinor(a.amountMinor, afterCurrency)}`);
+    if (
+      b.amountMinor !== a.amountMinor ||
+      (currencyChanged && (b.amountMinor !== 0 || a.amountMinor !== 0))
+    ) {
+      changes.push(
+        `${formatMinor(b.amountMinor, beforeCurrency)} → ${formatMinor(a.amountMinor, afterCurrency)}`,
+      );
     }
     if (b.quantity !== a.quantity) {
       changes.push(`×${b.quantity} → ×${a.quantity}`);
     }
     if (b.category !== a.category) {
-      changes.push(`category ${formatOrEmpty(b.category, '(none)')} → ${formatOrEmpty(a.category, '(none)')}`);
+      changes.push(
+        `category ${formatOrEmpty(b.category, '(none)')} → ${formatOrEmpty(a.category, '(none)')}`,
+      );
     }
     if (b.allocationMode !== a.allocationMode) {
       changes.push(`${b.allocationMode} → ${a.allocationMode}`);
@@ -664,14 +673,7 @@ export function buildExpenseDiffLines(
   const bDate = nonEmptyStr(before.expense_date) ?? '';
   const aDate = nonEmptyStr(after.expense_date) ?? '';
   if (bDate !== aDate) {
-    pushLine(
-      lines,
-      'date',
-      'Date',
-      `${formatOrEmpty(bDate)} → ${formatOrEmpty(aDate)}`,
-      false,
-      70,
-    );
+    pushLine(lines, 'date', 'Date', `${formatOrEmpty(bDate)} → ${formatOrEmpty(aDate)}`, false, 70);
   }
 
   // 8. Category (priority 80)
@@ -704,8 +706,8 @@ export function buildExpenseDiffLines(
   // 10. Metadata (priority 100)
   const bMeta = readStringMap(before.metadata);
   const aMeta = readStringMap(after.metadata);
-  const metaKeys = Array.from(new Set([...Object.keys(bMeta), ...Object.keys(aMeta)])).sort((x, y) =>
-    x.localeCompare(y),
+  const metaKeys = Array.from(new Set([...Object.keys(bMeta), ...Object.keys(aMeta)])).sort(
+    (x, y) => x.localeCompare(y),
   );
   const metaParts: string[] = [];
   for (const key of metaKeys) {

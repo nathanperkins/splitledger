@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from 'react';
 import {
   api,
   ApiError,
@@ -16,15 +23,8 @@ import {
   type SupportedCurrency,
 } from '../../lib/money';
 import { useFxRate } from './FxRateFields';
-import {
-  activeSplitsMatch,
-  buildEditPayload,
-  serializeExpenseEditForm,
-} from './itemDetailHelpers';
-import {
-  createMetadataPairsFromRecord,
-  type MetadataPairRow,
-} from './MetadataPairsEditor';
+import { activeSplitsMatch, buildEditPayload, serializeExpenseEditForm } from './itemDetailHelpers';
+import { createMetadataPairsFromRecord, type MetadataPairRow } from './MetadataPairsEditor';
 import {
   buildSavedSplitDraft,
   compileSplitDraft,
@@ -149,9 +149,7 @@ export function useItemDetailEdit({
       ? minorToInputValue(detail.original_amount_minor!, initialEditCurrency)
       : minorToInputValue(detail.amount_minor, primaryCur);
     const initialManualRate =
-      hasForeignOrig && detail.fx_source === 'manual' && detail.fx_rate
-        ? detail.fx_rate
-        : '';
+      hasForeignOrig && detail.fx_source === 'manual' && detail.fx_rate ? detail.fx_rate : '';
 
     const nextPayee = detail.payee ?? '';
     const nextDesc = detail.description;
@@ -329,9 +327,7 @@ export function useItemDetailEdit({
       onMutated();
     } catch (err) {
       if (isCurrent()) {
-        setActionError(
-          err instanceof Error ? err.message : 'Failed to save changes.',
-        );
+        setActionError(err instanceof Error ? err.message : 'Failed to save changes.');
       }
     } finally {
       if (isCurrent()) {
@@ -344,15 +340,13 @@ export function useItemDetailEdit({
   const itemizedTotal = isItemized
     ? computeItemizedGrandTotalMinor(editSplit, groupCurrency)
     : null;
-  const editInputAmountMinor = isItemized
-    ? null
-    : parseDecimalToMinor(editDollars, editCurrency);
+  const editInputAmountMinor = isItemized ? null : parseDecimalToMinor(editDollars, editCurrency);
   const editHasManualRate = editManualRate.trim() !== '';
   const editActiveRate = editHasManualRate
     ? isValidPositiveDecimalRate(editManualRate)
       ? editManualRate.trim()
       : null
-    : editFx.fetchedRate?.rate ?? null;
+    : (editFx.fetchedRate?.rate ?? null);
   const editCanonicalAmountMinor = editIsForeign
     ? editInputAmountMinor !== null && editInputAmountMinor > 0 && editActiveRate
       ? convertMinorWithRate(editInputAmountMinor, editCurrency, groupCurrency, editActiveRate)
@@ -374,7 +368,13 @@ export function useItemDetailEdit({
     if (editPaidBy !== settledSnapshot.paid_by_user_id) {
       return true;
     }
-    const compiled = compileSplitDraft(editSplit, members, editAmountMinor, groupCurrency, editPaidBy);
+    const compiled = compileSplitDraft(
+      editSplit,
+      members,
+      editAmountMinor,
+      groupCurrency,
+      editPaidBy,
+    );
     if (compiled.error || !compiled.breakdown) {
       return true;
     }

@@ -17,9 +17,7 @@ export function getPushSupportInfo(): PushSupportInfo {
     window.matchMedia?.('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true;
   const supported =
-    'Notification' in window &&
-    'serviceWorker' in navigator &&
-    'PushManager' in window;
+    'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
   return {
     supported,
     permission: 'Notification' in window ? Notification.permission : 'unsupported',

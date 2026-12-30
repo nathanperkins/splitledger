@@ -1,11 +1,7 @@
 import { type ExpenseDetailDTO } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
 import { formatExpenseTitle, formatRefundTitle } from '../../lib/expenseLabel';
-import {
-  formatMinor,
-  formatSignedMinor,
-  type SupportedCurrency,
-} from '../../lib/money';
+import { formatMinor, formatSignedMinor, type SupportedCurrency } from '../../lib/money';
 import { CopyLinkButton } from '../ui/CopyLinkButton';
 
 interface ItemDetailRefundsProps {
@@ -65,11 +61,13 @@ export function ItemDetailRefunds({
                 <div className="card-left">
                   <div className="card-title-row">
                     <span>
-                      ↩ {formatRefundTitle(ref.description, formatExpenseTitle(detail.payee, detail.description))}
+                      ↩{' '}
+                      {formatRefundTitle(
+                        ref.description,
+                        formatExpenseTitle(detail.payee, detail.description),
+                      )}
                     </span>
-                    <span
-                      className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}
-                    >
+                    <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                       {isPending ? 'Pending credit' : 'Confirmed'}
                     </span>
                     <span className="badge">{ref.mode}</span>
@@ -79,9 +77,7 @@ export function ItemDetailRefunds({
                     {formatDateWithYear(ref.refund_date)} · Received by{' '}
                     {ref.received_by_user_id === currentUserId
                       ? 'you'
-                      : ref.received_by_name ||
-                        memberNameById[ref.received_by_user_id] ||
-                        'Member'}
+                      : ref.received_by_name || memberNameById[ref.received_by_user_id] || 'Member'}
                     {ref.note ? ` · ${ref.note}` : ''}
                   </div>
                   {ref.refunded_items.length > 0 && (
@@ -96,18 +92,12 @@ export function ItemDetailRefunds({
                     </div>
                   )}
                   {creditList.length > 0 && (
-                    <div className="card-meta tabular">
-                      Credited: {creditList.join(' · ')}
-                    </div>
+                    <div className="card-meta tabular">Credited: {creditList.join(' · ')}</div>
                   )}
                 </div>
 
                 <div className="card-right">
-                  <div
-                    className={`card-amount tabular ${
-                      isPending ? 'muted' : 'tone-pos'
-                    }`}
-                  >
+                  <div className={`card-amount tabular ${isPending ? 'muted' : 'tone-pos'}`}>
                     -{formatMinor(ref.amount_minor, groupCurrency)}
                   </div>
                   <div
@@ -146,9 +136,7 @@ export function ItemDetailRefunds({
                     title={offline ? 'Requires an internet connection' : undefined}
                     onClick={() => onConfirmRefund(ref.id)}
                   >
-                    {mutatingRefundIds.has(ref.id)
-                      ? 'Working…'
-                      : 'Confirm credit'}
+                    {mutatingRefundIds.has(ref.id) ? 'Working…' : 'Confirm credit'}
                   </button>
                 )}
                 {!ref.is_settled && (

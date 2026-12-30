@@ -76,13 +76,16 @@ export function OpenExpenseCard({
                   {resolveItemIcon(exp.icon, exp.category, groupCategoryIcons)}
                 </span>{' '}
                 {primary}
-                {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                {secondary && (
+                  <span className="card-meta" style={{ fontWeight: 500 }}>
+                    {' '}
+                    · {secondary}
+                  </span>
+                )}
               </span>
             );
           })()}
-          {isChronological && (
-            <span className="badge badge-status-open">Open</span>
-          )}
+          {isChronological && <span className="badge badge-status-open">Open</span>}
           {fxBadge && (
             <span
               className="badge badge-fx tabular"
@@ -95,12 +98,8 @@ export function OpenExpenseCard({
               {fxBadge}
             </span>
           )}
-          {exp.split_mode === 'itemized' && (
-            <span className="badge badge-accent">Itemized</span>
-          )}
-          {exp.split_mode === 'personal' && (
-            <span className="badge">Personal</span>
-          )}
+          {exp.split_mode === 'itemized' && <span className="badge badge-accent">Itemized</span>}
+          {exp.split_mode === 'personal' && <span className="badge">Personal</span>}
           {exp.category_breakdown && exp.category_breakdown.length > 1 ? (
             <span
               className="badge badge-category badge-category-mixed"
@@ -112,21 +111,24 @@ export function OpenExpenseCard({
                 .join(' · ')}
             >
               {exp.category_breakdown
-                .map((sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`)
+                .map(
+                  (sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`,
+                )
                 .join(' · ')}
             </span>
           ) : exp.category ? (
             <span className="badge badge-category">{exp.category}</span>
           ) : null}
-          {exp.comment_count > 0 && (() => {
-            const commentLabel = `${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`;
-            return (
-              <span className="badge badge-comment tabular" title={commentLabel}>
-                <span aria-hidden="true">💬 {exp.comment_count}</span>
-                <span className="visually-hidden">{commentLabel}</span>
-              </span>
-            );
-          })()}
+          {exp.comment_count > 0 &&
+            (() => {
+              const commentLabel = `${exp.comment_count} ${exp.comment_count === 1 ? 'comment' : 'comments'}`;
+              return (
+                <span className="badge badge-comment tabular" title={commentLabel}>
+                  <span aria-hidden="true">💬 {exp.comment_count}</span>
+                  <span className="visually-hidden">{commentLabel}</span>
+                </span>
+              );
+            })()}
         </div>
       </div>
       <ExpenseCardRight
@@ -161,11 +163,7 @@ export function OpenExpenseCard({
           <div className="card-click card-click-static">{cardMain}</div>
         </label>
       ) : (
-        <button
-          type="button"
-          className="card-click"
-          onClick={() => onOpenExpense(exp.id)}
-        >
+        <button type="button" className="card-click" onClick={() => onOpenExpense(exp.id)}>
           {cardMain}
         </button>
       )}
@@ -218,21 +216,16 @@ export function OpenRefundCard({
         isPending ? 'ledger-card-refund-pending' : 'ledger-card-refund-confirmed'
       }${notInvolved ? ' ledger-card-non-participant' : ''}`}
     >
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(ref.expense_id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpenExpense(ref.expense_id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={ref.refund_date} />
           <div className="card-left">
             <div className="card-title-row">
               <span>
-                <span aria-hidden="true">↩</span> {formatRefundTitle(ref.description, ref.expense_description)}
+                <span aria-hidden="true">↩</span>{' '}
+                {formatRefundTitle(ref.description, ref.expense_description)}
               </span>
-              {isChronological && (
-                <span className="badge badge-status-open">Open</span>
-              )}
+              {isChronological && <span className="badge badge-status-open">Open</span>}
               <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                 {isPending ? 'Pending credit' : 'Linked refund'}
               </span>
@@ -325,7 +318,12 @@ export function SettledItemCard({
                   {resolveItemIcon(item.icon, item.category, groupCategoryIcons)}
                 </span>{' '}
                 {primary}
-                {secondary && <span className="card-meta" style={{ fontWeight: 500 }}> · {secondary}</span>}
+                {secondary && (
+                  <span className="card-meta" style={{ fontWeight: 500 }}>
+                    {' '}
+                    · {secondary}
+                  </span>
+                )}
               </span>
             );
           })()}
@@ -333,29 +331,24 @@ export function SettledItemCard({
             <span
               className="badge badge-status-settled"
               title={
-                item.settled_date
-                  ? `Settled ${formatShortDate(item.settled_date)}`
-                  : undefined
+                item.settled_date ? `Settled ${formatShortDate(item.settled_date)}` : undefined
               }
             >
               Settled
             </span>
           )}
-          {isPersonal && (
-              <span className="badge">Personal</span>
-            )}
+          {isPersonal && <span className="badge">Personal</span>}
           {item.category_breakdown && item.category_breakdown.length > 1 ? (
             <span
               className="badge badge-category badge-category-mixed"
               title={item.category_breakdown
-                .map(
-                  (sl) =>
-                    `${sl.category} ${formatMinor(sl.amount_minor, groupCurrency)}`,
-                )
+                .map((sl) => `${sl.category} ${formatMinor(sl.amount_minor, groupCurrency)}`)
                 .join(' · ')}
             >
               {item.category_breakdown
-                .map((sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`)
+                .map(
+                  (sl) => `${resolveItemIcon('', sl.category, groupCategoryIcons)} ${sl.category}`,
+                )
                 .join(' · ')}
             </span>
           ) : item.category ? (
@@ -402,11 +395,7 @@ export function SettledItemCard({
           <div className="card-click card-click-static">{cardMain}</div>
         </label>
       ) : (
-        <button
-          type="button"
-          className="card-click"
-          onClick={() => onOpenExpense(item.expense_id)}
-        >
+        <button type="button" className="card-click" onClick={() => onOpenExpense(item.expense_id)}>
           {cardMain}
         </button>
       )}
@@ -437,11 +426,7 @@ export function SettledRefundCard({
     <article
       className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}`}
     >
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(sr.expense_id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpenExpense(sr.expense_id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={sr.refund_date} />
           <div className="card-left">
@@ -449,9 +434,7 @@ export function SettledRefundCard({
               <span>
                 <span aria-hidden="true">↩</span> {formatRefundTitle(sr.description)}
               </span>
-              {isChronological && (
-                <span className="badge badge-status-settled">Settled</span>
-              )}
+              {isChronological && <span className="badge badge-status-settled">Settled</span>}
               <span className="badge badge-ok">Refund</span>
             </div>
             {settledMeta && <div className="card-meta">{settledMeta}</div>}

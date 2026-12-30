@@ -143,8 +143,7 @@ function AddRefundForm({
   const hasStoredItems = expense.refundable_items.length > 0;
   const isItemizedSplit = expense.split_mode === 'itemized';
   const hasRefundableItems =
-    hasStoredItems &&
-    expense.refundable_items.some((it) => it.remaining_quantity > 0);
+    hasStoredItems && expense.refundable_items.some((it) => it.remaining_quantity > 0);
   const hasActiveRefunds = expense.refunds.length > 0;
   const remainingRefundableMinor = useMemo(
     () => computeRemainingRefundableMinor(expense),
@@ -167,9 +166,7 @@ function AddRefundForm({
   // Items mode state
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
   const [itemQtys, setItemQtys] = useState<Record<string, number>>(() =>
-    Object.fromEntries(
-      expense.refundable_items.map((it) => [it.expense_item_id, 1]),
-    ),
+    Object.fromEntries(expense.refundable_items.map((it) => [it.expense_item_id, 1])),
   );
   const [itemsAmountDollars, setItemsAmountDollars] = useState('');
   const [itemsAmountOverridden, setItemsAmountOverridden] = useState(false);
@@ -266,16 +263,10 @@ function AddRefundForm({
   const selectedItems = useMemo(
     () =>
       expense.refundable_items
-        .filter(
-          (it) =>
-            it.remaining_quantity > 0 && Boolean(checkedItems[it.expense_item_id]),
-        )
+        .filter((it) => it.remaining_quantity > 0 && Boolean(checkedItems[it.expense_item_id]))
         .map((it) => ({
           expenseItemId: it.expense_item_id,
-          quantity: Math.min(
-            Math.max(1, itemQtys[it.expense_item_id] ?? 1),
-            it.remaining_quantity,
-          ),
+          quantity: Math.min(Math.max(1, itemQtys[it.expense_item_id] ?? 1), it.remaining_quantity),
         })),
     [expense.refundable_items, checkedItems, itemQtys],
   );
@@ -285,16 +276,10 @@ function AddRefundForm({
     nextQtys: Record<string, number>,
   ) => {
     const nextSel = expense.refundable_items
-      .filter(
-        (it) =>
-          it.remaining_quantity > 0 && Boolean(nextChecked[it.expense_item_id]),
-      )
+      .filter((it) => it.remaining_quantity > 0 && Boolean(nextChecked[it.expense_item_id]))
       .map((it) => ({
         expenseItemId: it.expense_item_id,
-        quantity: Math.min(
-          Math.max(1, nextQtys[it.expense_item_id] ?? 1),
-          it.remaining_quantity,
-        ),
+        quantity: Math.min(Math.max(1, nextQtys[it.expense_item_id] ?? 1), it.remaining_quantity),
       }));
     if (nextSel.length === 0) {
       setItemsAmountDollars('');
@@ -321,9 +306,7 @@ function AddRefundForm({
     const nextQtys = { ...itemQtys, [itemId]: qty };
     setItemQtys(nextQtys);
     setError('');
-    const nextChecked = checkedItems[itemId]
-      ? checkedItems
-      : { ...checkedItems, [itemId]: true };
+    const nextChecked = checkedItems[itemId] ? checkedItems : { ...checkedItems, [itemId]: true };
     if (!checkedItems[itemId]) {
       setCheckedItems(nextChecked);
     }
@@ -558,7 +541,8 @@ function AddRefundForm({
         </div>
         {hasActiveRefunds && (
           <span className="hint">
-            Entire Order refund is unavailable because an active refund already exists on this expense.
+            Entire Order refund is unavailable because an active refund already exists on this
+            expense.
           </span>
         )}
       </div>
@@ -609,7 +593,8 @@ function AddRefundForm({
                           {it.quantity > 1
                             ? `${formatMinor(unitMinor, currency)} each (${formatMinor(it.amount_minor, currency)} line)`
                             : formatMinor(it.amount_minor, currency)}{' '}
-                          · {isItemizedSplit && it.assigned_user_ids.length > 0 ? (
+                          ·{' '}
+                          {isItemizedSplit && it.assigned_user_ids.length > 0 ? (
                             <>
                               Assigned to{' '}
                               <strong>
@@ -644,14 +629,13 @@ function AddRefundForm({
                               handleChangeItemQty(it.expense_item_id, Number(e.target.value))
                             }
                           >
-                            {Array.from(
-                              { length: it.remaining_quantity },
-                              (_, i) => i + 1,
-                            ).map((n) => (
-                              <option key={n} value={n}>
-                                {n} of {it.remaining_quantity}
-                              </option>
-                            ))}
+                            {Array.from({ length: it.remaining_quantity }, (_, i) => i + 1).map(
+                              (n) => (
+                                <option key={n} value={n}>
+                                  {n} of {it.remaining_quantity}
+                                </option>
+                              ),
+                            )}
                           </select>
                         </label>
                       )}
@@ -710,16 +694,20 @@ function AddRefundForm({
               (preview.rawDefaultAmountMinor ?? preview.defaultAmountMinor) <= 0 &&
               !itemsAmountOverridden && (
                 <span className="hint">
-                  Computed refund is {zeroStr} or less due to proportional discounts — enter an explicit refund amount above.
+                  Computed refund is {zeroStr} or less due to proportional discounts — enter an
+                  explicit refund amount above.
                 </span>
               )}
             {preview.cappedByRemaining && remainingRefundableMinor > 0 && (
               <span className="hint">
-                Capped at remaining refundable amount ({formatMinor(remainingRefundableMinor, currency)}) because of discount/prior refunds.
+                Capped at remaining refundable amount (
+                {formatMinor(remainingRefundableMinor, currency)}) because of discount/prior
+                refunds.
               </span>
             )}
             <span className="hint">
-              Auto-calculated from selected items plus proportional tax, tip &amp; discounts; editable if a return fee was deducted.
+              Auto-calculated from selected items plus proportional tax, tip &amp; discounts;
+              editable if a return fee was deducted.
             </span>
           </div>
         </div>
@@ -727,7 +715,8 @@ function AddRefundForm({
 
       {mode === 'full' && (
         <div className="split-summary-box">
-          Reverses 100% of this expense ({formatMinor(expense.amount_minor, currency)}) using its exact original splits.
+          Reverses 100% of this expense ({formatMinor(expense.amount_minor, currency)}) using its
+          exact original splits.
         </div>
       )}
 
@@ -820,21 +809,13 @@ function AddRefundForm({
 
       <div
         className={`preview-box ${
-          preview.error
-            ? ''
-            : status === 'pending'
-              ? 'preview-box-warn'
-              : 'preview-box-ok'
+          preview.error ? '' : status === 'pending' ? 'preview-box-warn' : 'preview-box-ok'
         }`}
       >
         <div className="flex-between">
-          <strong>
-            Live Credit Breakdown · Received by {memberNames[receivedBy] ?? 'Member'}
-          </strong>
+          <strong>Live Credit Breakdown · Received by {memberNames[receivedBy] ?? 'Member'}</strong>
           {preview.amountMinor > 0 && (
-            <strong className="mono tabular">
-              -{formatMinor(preview.amountMinor, currency)}
-            </strong>
+            <strong className="mono tabular">-{formatMinor(preview.amountMinor, currency)}</strong>
           )}
         </div>
         {preview.error ? (
@@ -858,9 +839,7 @@ function AddRefundForm({
                     <strong className="mono">{formatMinor(credit, currency)}</strong>
                   </span>
                   <span
-                    className={`mono ${
-                      delta > 0 ? 'tone-pos' : delta < 0 ? 'tone-neg' : 'muted'
-                    }`}
+                    className={`mono ${delta > 0 ? 'tone-pos' : delta < 0 ? 'tone-neg' : 'muted'}`}
                   >
                     {status === 'pending'
                       ? `${zeroStr} (pending)`
@@ -973,16 +952,8 @@ function AddRefundForm({
         <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           Cancel
         </button>
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={submitting}
-        >
-          {submitting
-            ? 'Saving…'
-            : status === 'pending'
-              ? 'Save Pending Refund'
-              : 'Add Refund'}
+        <button type="submit" className="btn btn-primary" disabled={submitting}>
+          {submitting ? 'Saving…' : status === 'pending' ? 'Save Pending Refund' : 'Add Refund'}
         </button>
       </div>
     </form>

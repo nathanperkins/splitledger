@@ -279,7 +279,12 @@ export function ItemDetailView({
   return (
     <div className="stack-md">
       <div className="detail-nav">
-        <button type="button" className="btn btn-sm" disabled={edit.saving} onClick={edit.handleRequestBack}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={edit.saving}
+          onClick={edit.handleRequestBack}
+        >
           ← {backLabel}
         </button>
         <CopyLinkButton
@@ -349,7 +354,13 @@ export function ItemDetailView({
                   href={`/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(convertedParentExpenseId)}?refund=${encodeURIComponent(convertedRefundId)}`}
                   className="convert-refund-parent-link"
                   onClick={(e) => {
-                    if (onConvertedToRefund && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    if (
+                      onConvertedToRefund &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      !e.shiftKey &&
+                      !e.altKey
+                    ) {
                       e.preventDefault();
                       onConvertedToRefund(convertedParentExpenseId, convertedRefundId);
                     }

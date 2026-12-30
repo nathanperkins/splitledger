@@ -115,10 +115,7 @@ export function createInitialSplitDraft(
 
   const eqAlloc =
     !hasExactsMap && options.amountMinor && options.amountMinor > 0
-      ? allocateByWeights(
-          options.amountMinor,
-          Object.fromEntries(memberIds.map((id) => [id, 1])),
-        )
+      ? allocateByWeights(options.amountMinor, Object.fromEntries(memberIds.map((id) => [id, 1])))
       : {};
 
   for (const id of memberIds) {
@@ -329,9 +326,7 @@ export function applyGroupDefaultToDraft(
     currency: cur,
   });
   const preserveItems =
-    draft.mode === 'itemized'
-      ? hasMeaningfulDraftItems(draft.items)
-      : Boolean(draft.includeItems);
+    draft.mode === 'itemized' ? hasMeaningfulDraftItems(draft.items) : Boolean(draft.includeItems);
   return {
     ...next,
     includeItems: preserveItems,
@@ -575,8 +570,7 @@ export function compileSplitDraft(
     if (amountMinor === null || amountMinor <= 0) {
       return { error: `Enter an amount greater than ${zeroStr}.` };
     }
-    const payerId =
-      paidByUserId && memberIds.includes(paidByUserId) ? paidByUserId : memberIds[0];
+    const payerId = paidByUserId && memberIds.includes(paidByUserId) ? paidByUserId : memberIds[0];
     return attachNonItemizedItems({
       payload: {
         split_mode: 'personal',
@@ -695,9 +689,7 @@ export function compileSplitDraft(
 
   // itemized
   const compiledItems: ExpenseItemDTO[] = [];
-  const subtotals: Record<string, number> = Object.fromEntries(
-    memberIds.map((id) => [id, 0]),
-  );
+  const subtotals: Record<string, number> = Object.fromEntries(memberIds.map((id) => [id, 0]));
   const allAssigned = new Set<string>();
   let subtotalSum = 0;
   let propItemsSum = 0;
@@ -795,7 +787,9 @@ export function compileSplitDraft(
     const total = (subtotals[id] ?? 0) + Number(propAlloc[id] ?? 0n);
     if (total < 0) {
       const mName = members.find((m) => m.id === id)?.name ?? id;
-      return { error: `Proportional discounts push ${mName}'s share negative (${formatMinor(total, currency)}).` };
+      return {
+        error: `Proportional discounts push ${mName}'s share negative (${formatMinor(total, currency)}).`,
+      };
     }
     breakdown[id] = total;
   }
@@ -935,9 +929,7 @@ export function buildDuplicateExpenseDraft(
     : minorToInputValue(expense.amount_minor, groupCurrency);
 
   const memberIds = new Set(group.members.map((m) => m.id));
-  const paidBy = memberIds.has(expense.paid_by_user_id)
-    ? expense.paid_by_user_id
-    : fallbackUserId;
+  const paidBy = memberIds.has(expense.paid_by_user_id) ? expense.paid_by_user_id : fallbackUserId;
 
   const trimmedCat = (expense.category ?? '').trim();
   const matchedCategory = trimmedCat
@@ -1002,4 +994,3 @@ export function buildDuplicateExpenseDraft(
     openMoreOptions: hasItems || (isForeign && finalSplitDraft.mode === 'exact'),
   };
 }
-

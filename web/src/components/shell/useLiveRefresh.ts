@@ -330,7 +330,11 @@ export function useLiveRefresh({
         if (activeEventSourceRef.current === es) {
           activeEventSourceRef.current = null;
         }
-        if (authLostRef.current || document.visibilityState === 'hidden' || navigator.onLine === false) {
+        if (
+          authLostRef.current ||
+          document.visibilityState === 'hidden' ||
+          navigator.onLine === false
+        ) {
           return;
         }
         const shouldProbe = established || attempt >= 1;
@@ -352,7 +356,10 @@ export function useLiveRefresh({
             if (disposed || pc.signal.aborted) {
               return;
             }
-            if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+            if (
+              err instanceof ApiError &&
+              (err.status === 401 || err.status === 403 || err.status === 404)
+            ) {
               if (err.status === 401) {
                 setAuthLost(true);
               }

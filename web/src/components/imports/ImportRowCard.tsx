@@ -48,10 +48,7 @@ interface ImportRowCardProps {
   isMarkedSaved: boolean;
   rowError: string | undefined;
   globalRowLock: boolean;
-  updateRowField: (
-    rowId: string,
-    updater: (prev: RowFormState) => RowFormState,
-  ) => void;
+  updateRowField: (rowId: string, updater: (prev: RowFormState) => RowFormState) => void;
   onToggleSelected: (row: ImportDraftRowDTO, nextSelected: boolean) => void;
   onToggleReplace: (row: ImportDraftRowDTO, nextReplace: boolean) => void;
   onSaveRow: (row: ImportDraftRowDTO) => void;
@@ -86,27 +83,24 @@ export function ImportRowCard({
   onToggleExpandRow,
 }: ImportRowCardProps) {
   const isCommitted = Boolean(row.committed_at);
-  const local =
-    rowForm ?? buildRowFormState(row, draftMembers, group.currency);
+  const local = rowForm ?? buildRowFormState(row, draftMembers, group.currency);
   const dirty = isRowDirty(row, local, draftMembers, group.currency);
   const isSaved = isMarkedSaved && !dirty;
   const isSettlement = isCommitted ? Boolean(row.is_settlement) : local.isSettlement;
   const isOpeningBalance = row.metadata?.splitwise_opening_balance === 'true';
-  const isDup = !isCommitted && (Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement');
+  const isDup =
+    !isCommitted &&
+    (Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement');
   const isReplace = !isCommitted && !local.isRefund && !isSettlement && local.replaceExisting;
   const replaceTargetMissing =
     isReplace && !row.replace_expense_description && Boolean(row.replace_expense_id);
   const isUnlinkedRefund =
-    !isCommitted &&
-    !isSettlement &&
-    local.isRefund &&
-    !local.suggestedParentExpenseId.trim();
+    !isCommitted && !isSettlement && local.isRefund && !local.suggestedParentExpenseId.trim();
   const needsParentLink = isUnlinkedRefund && local.selected;
-  const controlsDisabled =
-    isCommitted || isSaving || isDeleting || globalRowLock;
+  const controlsDisabled = isCommitted || isSaving || isDeleting || globalRowLock;
   const fromName = draftMemberNames[local.paidByUserId] ?? local.paidByUserId;
   const toName = local.settlementToUserId
-    ? draftMemberNames[local.settlementToUserId] ?? local.settlementToUserId
+    ? (draftMemberNames[local.settlementToUserId] ?? local.settlementToUserId)
     : 'Select recipient';
   const rowTitle = isSettlement
     ? `${fromName} → ${toName}`
@@ -190,51 +184,37 @@ export function ImportRowCard({
 
         <div className="flex-wrap">
           {compactView && !isCommitted && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onToggleExpandRow(row.id)}
-            >
+            <button type="button" className="btn btn-sm" onClick={() => onToggleExpandRow(row.id)}>
               Collapse
             </button>
           )}
-          {isCommitted && (
-            <span className="badge badge-ok">Committed</span>
-          )}
-          {isOpeningBalance && (
-            <span className="badge badge-accent">Opening Balance</span>
-          )}
+          {isCommitted && <span className="badge badge-ok">Committed</span>}
+          {isOpeningBalance && <span className="badge badge-accent">Opening Balance</span>}
           {isSettlement && (
             <span className="badge badge-accent">
               Settlement · {SETTLEMENT_METHOD_LABELS[local.settlementMethod] || 'Bank'}
             </span>
           )}
-          {rowFxBadge && (
-            <span className="badge badge-fx tabular">{rowFxBadge}</span>
-          )}
+          {rowFxBadge && <span className="badge badge-fx tabular">{rowFxBadge}</span>}
           {isDup && (
             <span className="badge badge-warn">
-              {row.duplicate_reason === 'existing_settlement' ? 'Duplicate Settlement' : 'Possible Duplicate'}
+              {row.duplicate_reason === 'existing_settlement'
+                ? 'Duplicate Settlement'
+                : 'Possible Duplicate'}
             </span>
           )}
-          {isReplace && (
-            <span className="badge badge-accent">Will replace</span>
-          )}
+          {isReplace && <span className="badge badge-accent">Will replace</span>}
           {(isCommitted ? row.is_refund : local.isRefund) && (
             <span className="badge badge-accent">Refund</span>
           )}
-          {dirty && (
-            <span className="badge badge-warn">Unsaved changes</span>
-          )}
-          {isSaved && (
-            <span className="badge badge-ok">Saved</span>
-          )}
+          {dirty && <span className="badge badge-warn">Unsaved changes</span>}
+          {isSaved && <span className="badge badge-ok">Saved</span>}
           <span className="import-row-amount mono tabular">
             {(isCommitted ? row.is_refund : local.isRefund) ? '-' : ''}
             {formatMinor(
               isCommitted
                 ? row.amount_minor
-                : parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor,
+                : (parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor),
               rowCur,
             )}
           </span>
@@ -243,8 +223,9 @@ export function ImportRowCard({
 
       {isDup && isSettlement && (
         <div className="import-dup-note">
-          <strong>{row.duplicate_reason_label || 'Matches existing settlement'}:</strong>{' '}
-          A settlement with the same sender, recipient, amount, and date already exists in {group.name}. Unchecked by default to avoid double-counting.
+          <strong>{row.duplicate_reason_label || 'Matches existing settlement'}:</strong> A
+          settlement with the same sender, recipient, amount, and date already exists in{' '}
+          {group.name}. Unchecked by default to avoid double-counting.
         </div>
       )}
 
@@ -253,20 +234,26 @@ export function ImportRowCard({
           <div>
             {replaceTargetMissing ? (
               <>
-                <strong>Replacement target missing:</strong> The selected existing expense is no longer active. Uncheck <strong>Replace existing</strong> below before committing.
+                <strong>Replacement target missing:</strong> The selected existing expense is no
+                longer active. Uncheck <strong>Replace existing</strong> below before committing.
               </>
             ) : isReplace ? (
               <>
                 <strong>Will replace:</strong> Updates existing expense{' '}
-                <strong>{row.replace_expense_description || row.duplicate_of_description || 'in this group'}</strong>{' '}
-                in place — preserving its ID, history, comments, reactions, existing metadata (merging or overwriting any added here), receipt photo, and linked refunds.
+                <strong>
+                  {row.replace_expense_description ||
+                    row.duplicate_of_description ||
+                    'in this group'}
+                </strong>{' '}
+                in place — preserving its ID, history, comments, reactions, existing metadata
+                (merging or overwriting any added here), receipt photo, and linked refunds.
               </>
             ) : (
               <>
-                <strong>{row.duplicate_reason_label || 'Possible duplicate'}:</strong>{' '}
-                Matches existing expense{' '}
-                <strong>{row.duplicate_of_description || 'in this group'}</strong>.
-                Unchecked by default — check the box above to import as a separate expense, or check <strong>Replace existing</strong> below to update it in place.
+                <strong>{row.duplicate_reason_label || 'Possible duplicate'}:</strong> Matches
+                existing expense <strong>{row.duplicate_of_description || 'in this group'}</strong>.
+                Unchecked by default — check the box above to import as a separate expense, or check{' '}
+                <strong>Replace existing</strong> below to update it in place.
               </>
             )}
           </div>
@@ -287,11 +274,13 @@ export function ImportRowCard({
 
       {needsParentLink ? (
         <div className="import-dup-note">
-          <strong>Parent expense required:</strong> Link an existing expense below before committing this refund.
+          <strong>Parent expense required:</strong> Link an existing expense below before committing
+          this refund.
         </div>
       ) : isUnlinkedRefund ? (
         <div className="import-info-note">
-          <strong>Unlinked refund:</strong> No matching parent expense found yet. Link an existing expense below before checking and committing this refund.
+          <strong>Unlinked refund:</strong> No matching parent expense found yet. Link an existing
+          expense below before checking and committing this refund.
         </div>
       ) : null}
 

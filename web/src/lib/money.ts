@@ -99,9 +99,7 @@ export function minorToInputValue(minor: number, currency = 'USD'): string {
 const STRICT_POSITIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const MAX_DECIMAL_RATE_LEN = 64;
 
-function parsePositiveDecimalRational(
-  raw: string,
-): { num: bigint; denom: bigint } | null {
+function parsePositiveDecimalRational(raw: string): { num: bigint; denom: bigint } | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_DECIMAL_RATE_LEN) {
     return null;
@@ -333,7 +331,10 @@ export function parseSignedDecimalToMinor(raw: string, currency = 'USD'): number
  * Deterministic largest-remainder cent allocation matching the Go ledger engine.
  * Tie-breaks remainder cents to sorted user IDs ascending.
  */
-export function allocateByWeights(totalMinor: number, weights: Record<string, number>): Record<string, number> {
+export function allocateByWeights(
+  totalMinor: number,
+  weights: Record<string, number>,
+): Record<string, number> {
   const entries = Object.entries(weights)
     .filter(([, w]) => Number.isFinite(w) && w > 0)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

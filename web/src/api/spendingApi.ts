@@ -110,12 +110,9 @@ export const spendingApi = {
   },
 
   deleteGroupBudgets: async (groupId: string): Promise<{ ok: boolean }> => {
-    return request<{ ok: boolean }>(
-      `/api/groups/${encodeURIComponent(groupId)}/budgets`,
-      {
-        method: 'DELETE',
-      },
-    );
+    return request<{ ok: boolean }>(`/api/groups/${encodeURIComponent(groupId)}/budgets`, {
+      method: 'DELETE',
+    });
   },
 
   getSpendingTrends: async (

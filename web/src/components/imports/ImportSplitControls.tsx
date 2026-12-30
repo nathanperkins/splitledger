@@ -1,7 +1,4 @@
-import type {
-  GroupMemberDTO,
-  ImportDraftRowDTO,
-} from '../../api/client';
+import type { GroupMemberDTO, ImportDraftRowDTO } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import {
   currencyExponent,
@@ -27,10 +24,7 @@ interface ImportSplitControlsProps {
   draftMembers: GroupMemberDTO[];
   draftMemberNames: Record<string, string>;
   disabled: boolean;
-  updateRowField: (
-    rowId: string,
-    updater: (prev: RowFormState) => RowFormState,
-  ) => void;
+  updateRowField: (rowId: string, updater: (prev: RowFormState) => RowFormState) => void;
 }
 
 export function ImportSplitControls({
@@ -161,7 +155,9 @@ export function ImportSplitControls({
               const id = `import-row-${row.id}-exact-${m.id}`;
               return (
                 <div key={m.id} className="import-split-member">
-                  <label htmlFor={id}>{draftMemberNames[m.id] ?? m.name} {rowSym}</label>
+                  <label htmlFor={id}>
+                    {draftMemberNames[m.id] ?? m.name} {rowSym}
+                  </label>
                   <input
                     id={id}
                     type="number"
@@ -225,12 +221,11 @@ export function ImportSplitControls({
       ) : preview.breakdown ? (
         <div className="split-summary-box tabular">
           {draftMembers
-            .filter(
+            .filter((m) => (preview.breakdown?.[m.id] ?? 0) > 0 || local.splitMode !== 'equal')
+            .map(
               (m) =>
-                (preview.breakdown?.[m.id] ?? 0) > 0 ||
-                local.splitMode !== 'equal',
+                `${draftMemberNames[m.id] ?? m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0, rowCur)}`,
             )
-            .map((m) => `${draftMemberNames[m.id] ?? m.name}: ${formatMinor(preview.breakdown?.[m.id] ?? 0, rowCur)}`)
             .join(' · ')}
         </div>
       ) : null}

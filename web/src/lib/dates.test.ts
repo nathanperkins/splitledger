@@ -71,20 +71,11 @@ describe('dates timestamp helpers', () => {
     });
 
     it('formats RFC 3339 instants with date, time, and short timezone without seconds', () => {
-      assert.equal(
-        formatEventDateTime('2026-12-27T04:14:39Z'),
-        'Dec 26, 2026, 8:14 PM PST',
-      );
-      assert.equal(
-        formatEventDateTime('2026-07-15T19:05:00Z'),
-        'Jul 15, 2026, 12:05 PM PDT',
-      );
+      assert.equal(formatEventDateTime('2026-12-27T04:14:39Z'), 'Dec 26, 2026, 8:14 PM PST');
+      assert.equal(formatEventDateTime('2026-07-15T19:05:00Z'), 'Jul 15, 2026, 12:05 PM PDT');
 
       process.env.TZ = 'UTC';
-      assert.equal(
-        formatEventDateTime('2026-12-27T04:14:39Z'),
-        'Dec 27, 2026, 4:14 AM UTC',
-      );
+      assert.equal(formatEventDateTime('2026-12-27T04:14:39Z'), 'Dec 27, 2026, 4:14 AM UTC');
     });
 
     it('returns trimmed input on invalid strings', () => {
@@ -97,10 +88,7 @@ describe('dates timestamp helpers', () => {
       const savedTemporal = globalWithTemporal.Temporal;
       globalWithTemporal.Temporal = undefined;
       try {
-        assert.equal(
-          formatEventDateTime('2026-12-27T04:14:00Z'),
-          'Dec 26, 2026, 8:14 PM PST',
-        );
+        assert.equal(formatEventDateTime('2026-12-27T04:14:00Z'), 'Dec 26, 2026, 8:14 PM PST');
         assert.equal(isTimestampString('2026-02-30T12:00:00Z'), false);
         assert.equal(formatEventDateTime('2026-02-30T12:00:00Z'), '2026-02-30T12:00:00Z');
         assert.equal(isTimestampString('foo 2026'), false);
@@ -114,14 +102,8 @@ describe('dates timestamp helpers', () => {
   describe('formatEventTimeRange', () => {
     it('handles empty or equal timestamps', () => {
       assert.equal(formatEventTimeRange('', ''), '');
-      assert.equal(
-        formatEventTimeRange('', '2026-12-27T04:14:00Z'),
-        'Dec 26, 2026, 8:14 PM PST',
-      );
-      assert.equal(
-        formatEventTimeRange('2026-12-27T04:14:00Z', ''),
-        'Dec 26, 2026, 8:14 PM PST',
-      );
+      assert.equal(formatEventTimeRange('', '2026-12-27T04:14:00Z'), 'Dec 26, 2026, 8:14 PM PST');
+      assert.equal(formatEventTimeRange('2026-12-27T04:14:00Z', ''), 'Dec 26, 2026, 8:14 PM PST');
       assert.equal(
         formatEventTimeRange('2026-12-27T04:14:00Z', '2026-12-27T04:14:00Z'),
         'Dec 26, 2026, 8:14 PM PST',

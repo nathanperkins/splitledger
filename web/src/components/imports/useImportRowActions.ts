@@ -90,10 +90,7 @@ export function useImportRowActions({
     rowFormsRef,
   } = refs;
 
-  const updateRowField = (
-    rowId: string,
-    updater: (prev: RowFormState) => RowFormState,
-  ) => {
+  const updateRowField = (rowId: string, updater: (prev: RowFormState) => RowFormState) => {
     setRowForms((prev) => {
       const cur = prev[rowId];
       if (!cur) {
@@ -119,10 +116,7 @@ export function useImportRowActions({
     });
   };
 
-  const handleToggleRowSelected = async (
-    row: ImportDraftRowDTO,
-    nextSelected: boolean,
-  ) => {
+  const handleToggleRowSelected = async (row: ImportDraftRowDTO, nextSelected: boolean) => {
     if (
       !activeDraft ||
       row.committed_at ||
@@ -202,24 +196,17 @@ export function useImportRowActions({
       });
       setRowErrors((prev) => ({
         ...prev,
-        [row.id]:
-          err instanceof Error ? err.message : 'Failed to update selection.',
+        [row.id]: err instanceof Error ? err.message : 'Failed to update selection.',
       }));
     } finally {
       busyRowIdsRef.current.delete(row.id);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setSavingRowIds(new Set(busyRowIdsRef.current));
       }
     }
   };
 
-  const handleToggleRowReplace = async (
-    row: ImportDraftRowDTO,
-    nextReplace: boolean,
-  ) => {
+  const handleToggleRowReplace = async (row: ImportDraftRowDTO, nextReplace: boolean) => {
     if (
       !activeDraft ||
       row.committed_at ||
@@ -298,7 +285,9 @@ export function useImportRowActions({
           [row.id]: {
             ...cur,
             replaceExisting: refreshedRow ? Boolean(refreshedRow.replace_existing) : nextReplace,
-            replaceExpenseId: refreshedRow ? (refreshedRow.replace_expense_id ?? '') : targetExpenseId,
+            replaceExpenseId: refreshedRow
+              ? (refreshedRow.replace_expense_id ?? '')
+              : targetExpenseId,
             selected: refreshedRow ? refreshedRow.selected : nextSelected,
           },
         };
@@ -331,17 +320,11 @@ export function useImportRowActions({
       });
       setRowErrors((prev) => ({
         ...prev,
-        [row.id]:
-          err instanceof Error
-            ? err.message
-            : 'Failed to update replace option.',
+        [row.id]: err instanceof Error ? err.message : 'Failed to update replace option.',
       }));
     } finally {
       busyRowIdsRef.current.delete(row.id);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setSavingRowIds(new Set(busyRowIdsRef.current));
       }
     }
@@ -428,17 +411,13 @@ export function useImportRowActions({
       ) {
         setRowErrors((prev) => ({
           ...prev,
-          [row.id]:
-            err instanceof Error ? err.message : 'Failed to save row changes.',
+          [row.id]: err instanceof Error ? err.message : 'Failed to save row changes.',
         }));
       }
       return null;
     } finally {
       busyRowIdsRef.current.delete(row.id);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setSavingRowIds(new Set(busyRowIdsRef.current));
       }
     }
@@ -511,17 +490,12 @@ export function useImportRowActions({
         draftSeqRef.current === draftSeq
       ) {
         setDiscardRowTarget(null);
-        setDraftError(
-          err instanceof Error ? err.message : 'Failed to remove draft row.',
-        );
+        setDraftError(err instanceof Error ? err.message : 'Failed to remove draft row.');
       }
     } finally {
       busyDiscardRowRef.current = false;
       busyRowIdsRef.current.delete(rowId);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setDiscardingRow(false);
         setDeletingRowIds((prev) => {
           const next = new Set(prev);
@@ -556,7 +530,8 @@ export function useImportRowActions({
       }
       const local = rowFormsRef.current[row.id];
       const currentSelected = local ? local.selected : row.selected;
-      const isDupRow = Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
+      const isDupRow =
+        Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
       let nextSelected = currentSelected;
       if (mode === 'all') {
         nextSelected = true;
@@ -633,7 +608,9 @@ export function useImportRowActions({
       }
       flushCompleted();
       onDraftsChanged();
-      setStatusMessage(`Updated selection on ${completed.length} ${completed.length === 1 ? 'row' : 'rows'}.`);
+      setStatusMessage(
+        `Updated selection on ${completed.length} ${completed.length === 1 ? 'row' : 'rows'}.`,
+      );
     } catch (err) {
       if (!isCurrentContext()) {
         return;

@@ -59,9 +59,7 @@ export function ActivityFilterBar({
           className="input search-input"
           placeholder="Search summaries, members, or details…"
           value={filters.query}
-          onChange={(e) =>
-            setFilters((prev) => ({ ...prev, query: e.target.value }))
-          }
+          onChange={(e) => setFilters((prev) => ({ ...prev, query: e.target.value }))}
         />
         <label htmlFor="activity-member-filter" className="visually-hidden">
           Filter by member
@@ -71,9 +69,7 @@ export function ActivityFilterBar({
           aria-label="Filter by member"
           className="input activity-filter-select"
           value={filters.actorId}
-          onChange={(e) =>
-            setFilters((prev) => ({ ...prev, actorId: e.target.value }))
-          }
+          onChange={(e) => setFilters((prev) => ({ ...prev, actorId: e.target.value }))}
         >
           <option value="all">All members</option>
           {memberOptions.map((opt) => (
@@ -90,9 +86,7 @@ export function ActivityFilterBar({
           aria-label="Filter by month"
           className="input activity-filter-select"
           value={filters.month}
-          onChange={(e) =>
-            setFilters((prev) => ({ ...prev, month: e.target.value }))
-          }
+          onChange={(e) => setFilters((prev) => ({ ...prev, month: e.target.value }))}
         >
           <option value="all">All months</option>
           {monthOptions.map((ym) => (
@@ -111,19 +105,13 @@ export function ActivityFilterBar({
               type="button"
               className="chip"
               aria-pressed={filters.category === cat.value}
-              onClick={() =>
-                setFilters((prev) => ({ ...prev, category: cat.value }))
-              }
+              onClick={() => setFilters((prev) => ({ ...prev, category: cat.value }))}
             >
               {cat.label}
             </button>
           ))}
         </div>
-        <div
-          className="activity-source-filter"
-          role="group"
-          aria-label="Filter by source"
-        >
+        <div className="activity-source-filter" role="group" aria-label="Filter by source">
           <span className="activity-source-label" aria-hidden="true">
             Source
           </span>
@@ -134,9 +122,7 @@ export function ActivityFilterBar({
                 type="button"
                 className="chip activity-source-chip"
                 aria-pressed={filters.source === opt.value}
-                onClick={() =>
-                  setFilters((prev) => ({ ...prev, source: opt.value }))
-                }
+                onClick={() => setFilters((prev) => ({ ...prev, source: opt.value }))}
               >
                 {opt.label}
               </button>
@@ -152,11 +138,7 @@ export function ActivityFilterBar({
               {activitiesLength} of {totalCount}
             </span>
             {isFiltered && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onResetFilters}
-              >
+              <button type="button" className="btn btn-sm" onClick={onResetFilters}>
                 Clear filters
               </button>
             )}

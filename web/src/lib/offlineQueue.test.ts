@@ -101,7 +101,11 @@ describe('offlineQueue', () => {
 
   it('isolates queues per user and clears other users queues', () => {
     enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload() });
-    enqueueExpense({ userId: 'u_sam', groupId: 'g2', payload: samplePayload({ paid_by_user_id: 'u_sam' }) });
+    enqueueExpense({
+      userId: 'u_sam',
+      groupId: 'g2',
+      payload: samplePayload({ paid_by_user_id: 'u_sam' }),
+    });
 
     assert.equal(loadOfflineQueue('u_alex').length, 1);
     assert.equal(loadOfflineQueue('u_sam').length, 1);
@@ -252,8 +256,16 @@ describe('offlineQueue', () => {
   });
 
   it('pauses without dropping items on network errors and 401', async () => {
-    const one = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'One' }) });
-    const two = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'Two' }) });
+    const one = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'One' }),
+    });
+    const two = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'Two' }),
+    });
     assert.equal(one.ok && two.ok, true);
     if (!one.ok || !two.ok) return;
 
@@ -292,8 +304,16 @@ describe('offlineQueue', () => {
   });
 
   it('pauses without failing items on 5xx and 429 server errors', async () => {
-    const one = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'One' }) });
-    const two = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'Two' }) });
+    const one = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'One' }),
+    });
+    const two = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'Two' }),
+    });
     assert.equal(one.ok && two.ok, true);
     if (!one.ok || !two.ok) return;
 
@@ -317,8 +337,16 @@ describe('offlineQueue', () => {
   });
 
   it('stops mid-flush when isOnline flips false', async () => {
-    const one = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'One' }) });
-    const two = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'Two' }) });
+    const one = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'One' }),
+    });
+    const two = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'Two' }),
+    });
     assert.equal(one.ok && two.ok, true);
     if (!one.ok || !two.ok) return;
 
@@ -334,13 +362,28 @@ describe('offlineQueue', () => {
     });
     assert.equal(res.pausedReason, 'offline');
     assert.deepEqual(calls, [one.item.id]);
-    assert.deepEqual(loadOfflineQueue('u_alex').map((i) => i.id), [two.item.id]);
+    assert.deepEqual(
+      loadOfflineQueue('u_alex').map((i) => i.id),
+      [two.item.id],
+    );
   });
 
   it('respects concurrent discard and filters by groupId, onlyIds, and retryFailed', async () => {
-    const a = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'A' }) });
-    const b = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'B' }) });
-    const c = enqueueExpense({ userId: 'u_alex', groupId: 'g2', payload: samplePayload({ description: 'C' }) });
+    const a = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'A' }),
+    });
+    const b = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'B' }),
+    });
+    const c = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g2',
+      payload: samplePayload({ description: 'C' }),
+    });
     assert.equal(a.ok && b.ok && c.ok, true);
     if (!a.ok || !b.ok || !c.ok) return;
 
@@ -360,7 +403,10 @@ describe('offlineQueue', () => {
     });
     assert.deepEqual(seen, [a.item.id]);
     assert.deepEqual(res1.syncedIds, [a.item.id]);
-    assert.deepEqual(loadOfflineQueue('u_alex').map((i) => i.id), [b.item.id]);
+    assert.deepEqual(
+      loadOfflineQueue('u_alex').map((i) => i.id),
+      [b.item.id],
+    );
 
     const res2 = await flushOfflineQueue({
       userId: 'u_alex',
@@ -412,7 +458,11 @@ describe('offlineQueue', () => {
   });
 
   it('handles QuotaExceededError without pretending updates or removals succeeded', () => {
-    const one = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'Original' }) });
+    const one = enqueueExpense({
+      userId: 'u_alex',
+      groupId: 'g1',
+      payload: samplePayload({ description: 'Original' }),
+    });
     assert.equal(one.ok, true);
     if (!one.ok) return;
 
@@ -427,7 +477,11 @@ describe('offlineQueue', () => {
     };
 
     try {
-      const enqueueRes = enqueueExpense({ userId: 'u_alex', groupId: 'g1', payload: samplePayload({ description: 'Two' }) });
+      const enqueueRes = enqueueExpense({
+        userId: 'u_alex',
+        groupId: 'g1',
+        payload: samplePayload({ description: 'Two' }),
+      });
       assert.equal(enqueueRes.ok, false);
 
       const updated = updateQueuedExpense('u_alex', one.item.id, {
@@ -471,7 +525,14 @@ describe('offlineQueue', () => {
             status: 'pending',
             attempts: 0,
             payload: samplePayload(),
-            summary: { description: 'X', payee: '', amountMinor: 100, currency: 'USD', date: '2026-12-20', splitMode: 'equal' },
+            summary: {
+              description: 'X',
+              payee: '',
+              amountMinor: 100,
+              currency: 'USD',
+              date: '2026-12-20',
+              splitMode: 'equal',
+            },
           },
         ],
       }),
@@ -487,9 +548,7 @@ describe('offlineQueue', () => {
       payload: samplePayload({
         amount_minor: undefined,
         split_mode: 'itemized',
-        items: [
-          { name: 'Burger', amount_minor: 1200, quantity: 2, assigned_user_ids: ['u_alex'] },
-        ],
+        items: [{ name: 'Burger', amount_minor: 1200, quantity: 2, assigned_user_ids: ['u_alex'] }],
         tax_minor: 200,
         tip_minor: 400,
       }),

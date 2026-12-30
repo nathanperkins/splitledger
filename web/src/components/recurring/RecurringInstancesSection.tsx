@@ -60,7 +60,8 @@ export function RecurringInstancesSection({
             Past &amp; Linked Instances
           </h2>
           <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-            Expenses created from this rule or linked manually. Unlinking never deletes the expense or changes balances.
+            Expenses created from this rule or linked manually. Unlinking never deletes the expense
+            or changes balances.
           </p>
         </div>
         <button
@@ -76,7 +77,8 @@ export function RecurringInstancesSection({
 
       {instances.length === 0 ? (
         <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-          No linked expenses yet. Confirm a due occurrence or link past expenses to track price history and trends.
+          No linked expenses yet. Confirm a due occurrence or link past expenses to track price
+          history and trends.
         </p>
       ) : (
         <>
@@ -95,7 +97,11 @@ export function RecurringInstancesSection({
             </label>
 
             {selectedInstanceCount > 0 && (
-              <div className="recurring-instances-batch-bar" role="region" aria-label="Selected expenses actions">
+              <div
+                className="recurring-instances-batch-bar"
+                role="region"
+                aria-label="Selected expenses actions"
+              >
                 <span className="card-meta tabular">
                   {selectedInstanceCount} selected{' · '}
                   <button
@@ -154,14 +160,19 @@ export function RecurringInstancesSection({
                     onClick={() => onOpenExpense(inst.id)}
                   >
                     <span className="recurring-instance-icon" aria-hidden="true">
-                      {resolveItemIcon(inst.icon, inst.category || rule.category, groupCategoryIcons)}
+                      {resolveItemIcon(
+                        inst.icon,
+                        inst.category || rule.category,
+                        groupCategoryIcons,
+                      )}
                     </span>
                     <div className="recurring-instance-main">
                       <div className="recurring-instance-title">
                         <span>{titleParts.primary}</span>
                         {titleParts.secondary && (
                           <span className="card-meta" style={{ fontWeight: 500 }}>
-                            {' '}· {titleParts.secondary}
+                            {' '}
+                            · {titleParts.secondary}
                           </span>
                         )}
                       </div>

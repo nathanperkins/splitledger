@@ -45,9 +45,7 @@ export function useLedgerBulkSelection({
     }
     const openIds = ledger.open_expenses.map((e) => e.id);
     const settledIds =
-      showSettled || isChronological
-        ? ledger.settled_items.map((item) => item.expense_id)
-        : [];
+      showSettled || isChronological ? ledger.settled_items.map((item) => item.expense_id) : [];
     const seen = new Set<string>();
     const ordered: string[] = [];
     const settledSet = new Set<string>();
@@ -70,10 +68,7 @@ export function useLedgerBulkSelection({
     };
   }, [ledger.open_expenses, ledger.settled_items, showSettled, isChronological, viewMismatch]);
 
-  const visibleSelectableSet = useMemo(
-    () => new Set(visibleSelectableIds),
-    [visibleSelectableIds],
-  );
+  const visibleSelectableSet = useMemo(() => new Set(visibleSelectableIds), [visibleSelectableIds]);
 
   // Prune selections that are no longer visible when filters/settled toggle change.
   useEffect(() => {
@@ -97,10 +92,7 @@ export function useLedgerBulkSelection({
     }
   }, [selectionMode, selectedIds, visibleSelectableSet, visibleSelectableIds.length]);
 
-  const selectedExpenseIds = useMemo(
-    () => Array.from(selectedIds),
-    [selectedIds],
-  );
+  const selectedExpenseIds = useMemo(() => Array.from(selectedIds), [selectedIds]);
   const selectedSettledCount = useMemo(() => {
     let n = 0;
     for (const id of selectedIds) {
@@ -183,9 +175,7 @@ export function useLedgerBulkSelection({
     } else {
       const updatedLabel = `${result.updated_count} ${result.updated_count === 1 ? 'expense' : 'expenses'}`;
       const skippedSuffix =
-        result.skipped_count > 0
-          ? ` (${result.skipped_count} unchanged skipped)`
-          : '';
+        result.skipped_count > 0 ? ` (${result.skipped_count} unchanged skipped)` : '';
       setBulkFeedback(`Updated ${updatedLabel}${skippedSuffix}. Balances unaffected.`);
     }
     onBulkEdited?.(result);

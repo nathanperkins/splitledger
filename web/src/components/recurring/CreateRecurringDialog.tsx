@@ -315,8 +315,7 @@ function CreateRecurringForm({
     ? nextRecurringDueDate(sourceExpense.expense_date, initialFrequency)
     : todayPlainDate();
   const defaultPayer =
-    sourceExpense?.paid_by_user_id &&
-    members.some((m) => m.id === sourceExpense.paid_by_user_id)
+    sourceExpense?.paid_by_user_id && members.some((m) => m.id === sourceExpense.paid_by_user_id)
       ? sourceExpense.paid_by_user_id
       : members.some((m) => m.id === currentUserId)
         ? currentUserId
@@ -324,23 +323,20 @@ function CreateRecurringForm({
 
   const hasForeignOriginal = Boolean(
     sourceExpense &&
-      isSupportedCurrency(sourceExpense.original_currency) &&
-      sourceExpense.original_currency.trim().toUpperCase() !== groupCurrency &&
-      sourceExpense.original_amount_minor != null &&
-      sourceExpense.original_amount_minor > 0,
+    isSupportedCurrency(sourceExpense.original_currency) &&
+    sourceExpense.original_currency.trim().toUpperCase() !== groupCurrency &&
+    sourceExpense.original_amount_minor != null &&
+    sourceExpense.original_amount_minor > 0,
   );
 
   const categoriesForSelect = groupCategories.length > 0 ? groupCategories : ['Other'];
   const canonicalSourceCategory = sourceExpense?.category
-    ? (categoriesForSelect.find(
-        (c) => c.toLowerCase() === sourceExpense.category.toLowerCase(),
-      ) ?? sourceExpense.category)
+    ? (categoriesForSelect.find((c) => c.toLowerCase() === sourceExpense.category.toLowerCase()) ??
+      sourceExpense.category)
     : '';
   const isArchivedSourceCategory = Boolean(
     sourceExpense?.category &&
-      !categoriesForSelect.some(
-        (c) => c.toLowerCase() === sourceExpense.category.toLowerCase(),
-      ),
+    !categoriesForSelect.some((c) => c.toLowerCase() === sourceExpense.category.toLowerCase()),
   );
 
   const [payee, setPayee] = useState(sourceExpense?.payee ?? '');
@@ -351,9 +347,7 @@ function CreateRecurringForm({
   );
   const [paidBy, setPaidBy] = useState(defaultPayer);
   const [category, setCategory] = useState(canonicalSourceCategory);
-  const [tagsText, setTagsText] = useState(
-    sourceExpense ? sourceExpense.tags.join(', ') : '',
-  );
+  const [tagsText, setTagsText] = useState(sourceExpense ? sourceExpense.tags.join(', ') : '');
   const [frequency, setFrequency] = useState<RecurringFrequency>(initialFrequency);
   const [nextRunDate, setNextRunDate] = useState(initialNextDate);
   const [nextDateTouched, setNextDateTouched] = useState(false);
@@ -533,9 +527,7 @@ function CreateRecurringForm({
       paid_by_user_id: paidBy,
       frequency,
       next_run_date: trimmedDate,
-      ...(isDayOfMonthAnchored(frequency)
-        ? { day_of_month: dayFromISODate(trimmedDate) }
-        : {}),
+      ...(isDayOfMonthAnchored(frequency) ? { day_of_month: dayFromISODate(trimmedDate) } : {}),
     };
 
     if (useDefaultSplit) {
@@ -568,11 +560,7 @@ function CreateRecurringForm({
       setCreatedRule(created);
       onPartialRuleCreated(created);
       try {
-        const linked = await api.attachExpenseToRecurring(
-          groupId,
-          created.id,
-          sourceExpense.id,
-        );
+        const linked = await api.attachExpenseToRecurring(groupId, created.id, sourceExpense.id);
         onCreated({ rule: linked.rule, linkedExpense: linked.expense });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to link existing expense.';
@@ -656,12 +644,7 @@ function CreateRecurringForm({
       <div className="form-row-currency">
         <div className="field">
           <label htmlFor={currencyId}>Currency</label>
-          <select
-            id={currencyId}
-            className="input"
-            value={groupCurrency}
-            disabled
-          >
+          <select id={currencyId} className="input" value={groupCurrency} disabled>
             <option value={groupCurrency}>{currencyLabel(groupCurrency)}</option>
           </select>
         </div>
@@ -751,9 +734,7 @@ function CreateRecurringForm({
         >
           <option value="">Auto (suggest)</option>
           {isArchivedSourceCategory && sourceExpense?.category && (
-            <option value={sourceExpense.category}>
-              {sourceExpense.category} (archived)
-            </option>
+            <option value={sourceExpense.category}>{sourceExpense.category} (archived)</option>
           )}
           {categoriesForSelect.map((cat) => (
             <option key={cat} value={cat}>
@@ -782,9 +763,7 @@ function CreateRecurringForm({
             disabled={submitting || lockedAfterPartialCreate}
             aria-describedby={scheduleHintId}
             value={frequency}
-            onChange={(e) =>
-              handleFrequencyChange(normalizeRecurringFrequency(e.target.value))
-            }
+            onChange={(e) => handleFrequencyChange(normalizeRecurringFrequency(e.target.value))}
           >
             {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -883,19 +862,10 @@ function CreateRecurringForm({
       )}
 
       <div className="form-actions">
-        <button
-          type="button"
-          className="btn"
-          disabled={submitting}
-          onClick={onCancel}
-        >
+        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
           {lockedAfterPartialCreate ? 'Close' : 'Cancel'}
         </button>
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={submitting}
-        >
+        <button type="submit" className="btn btn-primary" disabled={submitting}>
           {submitting
             ? lockedAfterPartialCreate
               ? 'Linking…'
