@@ -22,7 +22,7 @@ func TestMapTxError(t *testing.T) {
 	t.Run("huma.StatusError passes through unchanged", func(t *testing.T) {
 		orig := huma.Error404NotFound("group not found")
 		got := mapTxError(orig, "load group failed", "failed to load group")
-		if got != orig {
+		if got != orig { //nolint:errorlint // intentionally asserts exact error identity
 			t.Fatalf("mapTxError returned %v, want exact original %v", got, orig)
 		}
 		var statusErr huma.StatusError
@@ -35,7 +35,7 @@ func TestMapTxError(t *testing.T) {
 		inner := huma.Error409Conflict("already exists")
 		wrapped := fmt.Errorf("create row: %w", inner)
 		got := mapTxError(wrapped, "create row failed", "failed to create row")
-		if got != wrapped {
+		if got != wrapped { //nolint:errorlint // intentionally asserts exact error identity
 			t.Fatalf("mapTxError returned %v, want exact wrapped error %v", got, wrapped)
 		}
 		var statusErr huma.StatusError

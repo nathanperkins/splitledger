@@ -5,7 +5,25 @@ run:
 
 linters:
   default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - nilerr
+    - exhaustive
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: true
   exclusions:
     generated: lax
     paths:
       - internal/db/sqlc
+    rules:
+      # Test helpers like doInternalServerJSON close resp.Body before returning (*http.Response, []byte).
+      - path: _test\.go$
+        linters:
+          - bodyclose
+      # Test/BDD helpers frequently format (code, body, err) when err may be nil on non-2xx responses.
+      - path: _test\.go$
+        text: "non-wrapping format verb for fmt\\.Errorf"
+        linters:
+          - errorlint

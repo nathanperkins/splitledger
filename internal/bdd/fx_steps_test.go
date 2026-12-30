@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/fx"
-	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 type fxMockRate struct {
@@ -1191,7 +1191,7 @@ func (sc *scenarioContext) thenJPYExpenseTotalAndTwoOwed(totalRaw, u1Name, u1Raw
 func (sc *scenarioContext) thenCSVExportContainsFXValues(v1, v2, v3, v4, v5 string) error {
 	r := csv.NewReader(strings.NewReader(string(sc.lastExportBody)))
 	records, err := r.ReadAll()
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("parse CSV: %w", err)
 	}
 	if len(records) < 2 {
@@ -1214,7 +1214,6 @@ func (sc *scenarioContext) thenCSVExportContainsFXValues(v1, v2, v3, v4, v5 stri
 	}
 	for _, row := range records[1:] {
 		if colIdx < len(row) && row[colIdx] == v2 {
-			_ = ledger.DefaultCurrency
 			return nil
 		}
 	}

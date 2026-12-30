@@ -198,6 +198,8 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 			patchIn.Body.Percents = cfg.Percents
 		case ledger.SplitShares:
 			patchIn.Body.Shares = cfg.Shares
+		default:
+			return fail("validation_error", fmt.Sprintf("unsupported default split mode %q", cfg.Mode))
 		}
 	} else if in.SplitMode != nil {
 		sm := strings.TrimSpace(*in.SplitMode)

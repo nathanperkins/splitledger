@@ -55,6 +55,19 @@ jobs:
             end
           '
 
+      - name: Lint GitHub Actions workflows with actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL -o "${tmp}/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${tmp}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp}/actionlint.tar.gz" -C "${tmp}" actionlint
+          "${tmp}/actionlint" .github/workflows/*.yml
+
       - name: Run ShellCheck on deploy scripts
         run: shellcheck -x -P deploy/scripts deploy/entrypoint.sh deploy/scripts/*.sh deploy/terraform/bootstrap.sh
 
@@ -109,12 +122,17 @@ jobs:
 
       - name: Check Go formatting
         run: |
-          unformatted=$(find . -path ./vendor -prune -o -name '*.go' -print | xargs -r gofmt -l)
+          unformatted=$(find . -path ./vendor -prune -o -name '*.go' -exec gofmt -l {} +)
           if [ -n "$unformatted" ]; then
             echo "Files not formatted with gofmt:"
             echo "$unformatted"
             exit 1
           fi
+
+      - name: Check go.mod and go.sum tidiness
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
 
       - name: Run go vet
         run: go vet ./...
@@ -129,7 +147,8 @@ jobs:
       - name: Check sqlc generated code freshness
         run: |
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gopath="$(go env GOPATH)"
+          export PATH="${gopath}/bin:$PATH"
           sqlc diff
 
       - name: Check OpenAPI spec freshness

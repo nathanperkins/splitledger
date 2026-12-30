@@ -506,6 +506,8 @@ func ApplyDefaultSplit(cfg DefaultSplitConfig, groupMemberIDs []string, amountMi
 		in.Percents = cloneFloat64Map(cfg.Percents)
 	case SplitShares:
 		in.Shares = cloneFloat64Map(cfg.Shares)
+	default:
+		return SplitResult{}, fmt.Errorf("unsupported default split mode %q", cfg.Mode)
 	}
 	return ComputeSplits(in)
 }

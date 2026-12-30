@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -1131,12 +1132,11 @@ func TestOAuthOpportunisticCleanupAndCheckConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &server{deps: Deps{Queries: h.queries}}
-	if err := s.cleanupExpiredOAuthData(ctx, now); err != nil {
+	if err := (&server{deps: Deps{Queries: h.queries}}).cleanupExpiredOAuthData(ctx, now); err != nil {
 		t.Fatalf("cleanupExpiredOAuthData: %v", err)
 	}
 
-	if _, err := h.queries.GetOAuthClient(ctx, "unused-old"); err != sql.ErrNoRows {
+	if _, err := h.queries.GetOAuthClient(ctx, "unused-old"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected unused-old client pruned even with expired pending auth, err=%v", err)
 	}
 	if _, err := h.queries.GetOAuthClient(ctx, "unused-with-live-pending"); err != nil {
@@ -1145,13 +1145,13 @@ func TestOAuthOpportunisticCleanupAndCheckConstraints(t *testing.T) {
 	if _, err := h.queries.GetOAuthClient(ctx, "unused-new"); err != nil {
 		t.Fatalf("expected unused-new client kept, err=%v", err)
 	}
-	if _, err := h.queries.GetOAuthPendingAuth(ctx, "pend-exp"); err != sql.ErrNoRows {
+	if _, err := h.queries.GetOAuthPendingAuth(ctx, "pend-exp"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected expired pending auth pruned, err=%v", err)
 	}
-	if _, err := h.queries.GetOAuthAuthCode(ctx, "code-exp"); err != sql.ErrNoRows {
+	if _, err := h.queries.GetOAuthAuthCode(ctx, "code-exp"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected expired auth code pruned, err=%v", err)
 	}
-	if _, err := h.queries.GetOAuthTokenByID(ctx, "tok-rev-old"); err != sql.ErrNoRows {
+	if _, err := h.queries.GetOAuthTokenByID(ctx, "tok-rev-old"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected old revoked token pruned, err=%v", err)
 	}
 	if _, err := h.queries.GetOAuthTokenByID(ctx, "tok-keep"); err != nil {

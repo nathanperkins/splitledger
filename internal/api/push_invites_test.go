@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -314,7 +315,7 @@ func TestPushSubscribeSSRFKeyRotationCapCSRFAndIsolation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("alex unsubscribe failed: %d", resp.StatusCode)
 	}
-	if _, err := env.q.GetPushSubscriptionByEndpoint(context.Background(), alexEp); err != sql.ErrNoRows {
+	if _, err := env.q.GetPushSubscriptionByEndpoint(context.Background(), alexEp); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected alex subscription deleted, got %v", err)
 	}
 
@@ -400,7 +401,7 @@ func TestPushEventFanOutAndGonePruning(t *testing.T) {
 			t.Fatalf("unexpected expense create push url: got %q, want %q", ev.msg.URL, wantExpURL)
 		}
 	}
-	if _, err := env.q.GetPushSubscriptionByEndpoint(context.Background(), "https://push.example.com/sam-gone"); err != sql.ErrNoRows {
+	if _, err := env.q.GetPushSubscriptionByEndpoint(context.Background(), "https://push.example.com/sam-gone"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected gone subscription pruned, got %v", err)
 	}
 
