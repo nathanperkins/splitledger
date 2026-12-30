@@ -46,7 +46,6 @@
     "internal/api/spending_aggregation.go": 2438,
     "internal/api/splitwise.go": 902,
     "internal/bdd/fx_steps_test.go": 1222,
-    "internal/bdd/mcp_steps_test.go": 2789,
     "internal/bdd/phase2_extras_steps_test.go": 1203,
     "internal/bdd/receipt_steps_test.go": 1214,
     "internal/bdd/refund_steps_test.go": 1206,
