@@ -25,9 +25,10 @@ const (
 	// DefaultModel is the default Gemini model used for receipt extraction.
 	DefaultModel = "gemini-3.5-flash-lite"
 
-	// DefaultAPIVersion targets the GA v1 Gemini API by default.
-	// Override with GOOGLE_GENAI_API_VERSION (e.g. "v1beta" when using rolling *-latest aliases).
-	DefaultAPIVersion = "v1"
+	// DefaultAPIVersion targets v1beta so rolling *-latest model aliases (e.g. gemini-flash-latest)
+	// resolve out of the box (google.golang.org/genai defaults BackendGeminiAPI to v1, which 404s on them).
+	// Override with GOOGLE_GENAI_API_VERSION (e.g. "v1" for GA-only pinned models).
+	DefaultAPIVersion = "v1beta"
 
 	// ModeGemini indicates live Gemini API extraction was used.
 	ModeGemini = "gemini"
