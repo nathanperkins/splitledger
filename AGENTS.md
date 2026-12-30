@@ -13,7 +13,7 @@ SplitLedger is a shared expense ledger and installable PWA built with a single-b
 | `internal/auth/` | HMAC-SHA256 session cookies, Google OAuth2, OAuth 2.1 + PKCE + DCR for `/mcp`. |
 | `internal/bdd/` | Godog `@api` BDD runner and step definitions executing `specs/*.feature` against the HTTP API and SQLite. |
 | `internal/receipt/`, `internal/statement/` | Gemini receipt & PDF extractors (`v1beta` Interactions API, `store: false`), local CSV/PDF/Splitwise JSON parsers. |
-| `internal/fx/`, `internal/push/`, `internal/storage/`, `internal/seed/` | Frankfurter FX cache, Web Push (VAPID), `os.Root`-confined local storage, dev demo seeding. |
+| `internal/fx/`, `internal/push/`, `internal/reconcile/`, `internal/storage/`, `internal/seed/` | Frankfurter FX cache, Web Push (VAPID), daily data reconciliation worker, `os.Root`-confined local storage, dev demo seeding. |
 | `web/src/` | React SPA (`App.tsx`, `components/`, `lib/` offline cache/queue/liveRefresh/splitDraft + `*.test.ts`, `api/client.ts` & generated `api/schema.d.ts`, `styles/`). |
 | `web/public/sw.js` | Service Worker: `SHELL_CACHE` (`splitledger-shell-v1`), Web Push + `postMessage` relay, Android Web Share Target (`POST /share-receipt` → IndexedDB). |
 | `e2e/` | Playwright Python E2E scripts (`test_*.py`) covering desktop & mobile viewports. |
@@ -66,6 +66,6 @@ Prefer fast targeted checks while iterating, then run full gates before wrapping
 
 Several existing files remain large monoliths (see `scripts/hygiene_baseline.json` for the complete grandfathered list) — avoid growing them further when adding features or fixing bugs; extract focused modules instead:
 - **Hard `>= 1,000`-line freeze:** Any file at or above `1,000` lines is frozen by `scripts/check_hygiene.py` (`HARD_FREEZE_LINES = 1000`). Raising or adding a `file_line_ceilings` entry `>= 1,000` (even with a `"reason"` dict) fails CI (`--base-ref origin/<base_ref>`); split the file into smaller cohesive modules first.
-- **Backend (`internal/api/`):** `ledger_tx.go`, `reconciliation.go`, `refunds.go`.
-- **Frontend (`web/src/`):** `components/expenses/AddExpenseDialog.tsx`, `components/recurring/RecurringDetailView.tsx`.
+- **Backend (`internal/api/`):** `ledger_tx.go`, `oauth_server.go`, `refunds.go`.
+- **Frontend (`web/src/`):** `components/expenses/SplitEditor.tsx`, `components/groups/GroupSettingsView.tsx`.
 - Prefer small, self-contained files (`internal/api/budgets.go`, `internal/api/live_refresh.go`, `web/src/lib/*.ts`, focused `web/src/components/*/*.tsx`) with unit tests colocated alongside domain helpers.
