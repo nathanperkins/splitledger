@@ -33,7 +33,6 @@
     "internal/api/mcp_spending_summary_test.go": 1036,
     "internal/api/mcp_window.go": 1037,
     "internal/api/mcp_write_tools.go": 2687,
-    "internal/api/mcp_write_tools_test.go": 3388,
     "internal/api/merge_stub.go": 1320,
     "internal/api/oauth_server.go": 1789,
     "internal/api/oauth_server_test.go": 1216,
