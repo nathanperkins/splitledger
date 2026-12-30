@@ -432,6 +432,7 @@ func registerMCPSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	registerMCPWriteSteps(ctx, sc)
 	registerMCPWindowSteps(ctx, sc)
 	registerMCPReconcileSteps(ctx, sc)
+	registerMCPPreviewSteps(ctx, sc)
 }
 
 func (sc *scenarioContext) givenMCPGroupDefaultSplit(name, currency, defaultSplit string, tbl *godog.Table) error {

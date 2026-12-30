@@ -120,7 +120,7 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 		t.Fatalf("found %d write tools (%v), want %d", len(foundWrite), foundWrite, len(allWriteTools))
 	}
 
-	// 2. Read-only token omits ALL 19 write tools from tools/list (returns 16 read tools).
+	// 2. Read-only token omits ALL 19 write tools from tools/list (returns 17 read tools).
 	_, roTok := seedOAuthGrant(t, h.queries, h.clientID, h.alex.ID, "ledger:read", time.Now().UTC().Add(time.Hour))
 	roRec := h.postMCP(t, roTok, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
@@ -142,8 +142,8 @@ func TestMCPWriteToolsAnnotationsAndScopeGating(t *testing.T) {
 	if err := json.Unmarshal(roRPC.Result, &roRes); err != nil {
 		t.Fatalf("decode ro tools: %v", err)
 	}
-	if len(roRes.Tools) != 16 {
-		t.Fatalf("read-only tools/list returned %d tools (%+v), want 16 read tools", len(roRes.Tools), roRes.Tools)
+	if len(roRes.Tools) != 17 {
+		t.Fatalf("read-only tools/list returned %d tools (%+v), want 17 read tools", len(roRes.Tools), roRes.Tools)
 	}
 	for _, tool := range roRes.Tools {
 		if _, isWrite := mcpWriteToolNames[tool.Name]; isWrite {

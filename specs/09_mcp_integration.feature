@@ -279,3 +279,11 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     When Gemini calls MCP "resources/list" and reads a card resource
     Then all 6 ui:// card resources are listed and readable as "text/html;profile=mcp-app"
 
+  Scenario: Read-only preview_mutations validates add, update, and refund batches without mutating state
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read"
+    When "Alex" calls MCP tool "preview_mutations" with add_expenses, update_expenses, and add_refunds entries
+    Then "preview_mutations" returns dry_run true with per-item statuses, computed splits, diffs, and refund caps
+    And out-of-window update or refund targets return "outside_mcp_window" without leaking expense fields
+    And duplicate warnings on add_expenses redact out-of-window matches to outside_mcp_window true
+    And no rows are written to expenses, expense_splits, expense_items, refunds, activity_logs, or fx_rates
+

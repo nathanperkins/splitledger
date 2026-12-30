@@ -32,6 +32,29 @@ func (s *server) prepareExpensePatchFX(
 	expenseID string,
 	fields expenseEditFieldsBody,
 ) (expensePatchFXPrep, error) {
+	return s.prepareExpensePatchFXMode(ctx, groupID, expenseID, fields, false, nil, nil)
+}
+
+func (s *server) prepareExpensePatchFXReadOnly(
+	ctx context.Context,
+	groupID string,
+	expenseID string,
+	fields expenseEditFieldsBody,
+	guard expenseWindowGuard,
+	memo fxRateMemo,
+) (expensePatchFXPrep, error) {
+	return s.prepareExpensePatchFXMode(ctx, groupID, expenseID, fields, true, guard, memo)
+}
+
+func (s *server) prepareExpensePatchFXMode(
+	ctx context.Context,
+	groupID string,
+	expenseID string,
+	fields expenseEditFieldsBody,
+	readOnly bool,
+	guard expenseWindowGuard,
+	memo fxRateMemo,
+) (expensePatchFXPrep, error) {
 	touchesFX := fields.Currency != nil || fields.AmountMinor != nil || fields.FXRate != nil || fields.FXRateDate != nil
 	if !touchesFX {
 		return expensePatchFXPrep{}, nil
@@ -49,7 +72,7 @@ func (s *server) prepareExpensePatchFX(
 		existing sqlc.Expense
 	)
 	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		_, g, err := s.requireGroupMemberTx(ctx, q, groupID)
+		caller, g, err := s.requireGroupMemberTx(ctx, q, groupID)
 		if err != nil {
 			return err
 		}
@@ -62,6 +85,15 @@ func (s *server) prepareExpensePatchFX(
 				return huma.Error404NotFound("expense not found")
 			}
 			return err
+		}
+		if guard != nil {
+			spRows, err := q.ListExpenseSplits(ctx, exp.ID)
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, q, caller, g, exp, spRows); err != nil {
+				return err
+			}
 		}
 		if exp.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot edit a deleted expense")
@@ -129,7 +161,7 @@ func (s *server) prepareExpensePatchFX(
 		manualRate = &r
 	}
 
-	fxRes, err := s.resolveFXInput(ctx, inputCurr, groupCurr, effDate, origAmt, manualRate, fields.FXRateDate)
+	fxRes, err := s.resolveFXInputMode(ctx, inputCurr, groupCurr, effDate, origAmt, manualRate, fields.FXRateDate, readOnly, memo)
 	if err != nil {
 		return expensePatchFXPrep{}, err
 	}

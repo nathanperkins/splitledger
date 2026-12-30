@@ -52,9 +52,26 @@ func (s *server) registerFXRoutes(humaAPI huma.API) {
 	}, s.handleGetFXRate)
 }
 
+type fxRateMemoEntry struct {
+	rate fx.Rate
+	err  error
+}
+
+type fxRateMemo map[string]fxRateMemoEntry
+
 func (s *server) getFXRateLimited(ctx context.Context, userID, baseCode, quoteCode, reqDate string) (fx.Rate, error) {
+	return s.getFXRateLimitedMode(ctx, userID, baseCode, quoteCode, reqDate, false, nil)
+}
+
+func (s *server) getFXRateLimitedMode(ctx context.Context, userID, baseCode, quoteCode, reqDate string, readOnly bool, memo fxRateMemo) (fx.Rate, error) {
 	if s.deps.FXService == nil {
 		return fx.Rate{}, huma.Error503ServiceUnavailable("FX rate service unavailable")
+	}
+	memoKey := baseCode + "|" + quoteCode + "|" + reqDate
+	if memo != nil && baseCode != quoteCode {
+		if entry, ok := memo[memoKey]; ok {
+			return entry.rate, entry.err
+		}
 	}
 	var gate func() error
 	if s.fxUserLimiter != nil && userID != "" {
@@ -68,7 +85,19 @@ func (s *server) getFXRateLimited(ctx context.Context, userID, baseCode, quoteCo
 			return nil
 		}
 	}
-	return s.deps.FXService.GetRateWithGate(ctx, baseCode, quoteCode, reqDate, gate)
+	var (
+		rate fx.Rate
+		err  error
+	)
+	if readOnly {
+		rate, err = s.deps.FXService.GetRateReadOnly(ctx, baseCode, quoteCode, reqDate, gate)
+	} else {
+		rate, err = s.deps.FXService.GetRateWithGate(ctx, baseCode, quoteCode, reqDate, gate)
+	}
+	if memo != nil && baseCode != quoteCode && ctx.Err() == nil {
+		memo[memoKey] = fxRateMemoEntry{rate: rate, err: err}
+	}
+	return rate, err
 }
 
 func fxRateLimitHumaError(err error) error {
@@ -196,6 +225,33 @@ func (s *server) resolveFXInput(
 	manualRate *string,
 	manualRateDate *string,
 ) (resolvedFX, error) {
+	return s.resolveFXInputMode(ctx, inputCurrency, groupCurrency, rateDate, origAmountMinor, manualRate, manualRateDate, false, nil)
+}
+
+func (s *server) resolveFXInputReadOnly(
+	ctx context.Context,
+	inputCurrency string,
+	groupCurrency string,
+	rateDate string,
+	origAmountMinor int64,
+	manualRate *string,
+	manualRateDate *string,
+	memo fxRateMemo,
+) (resolvedFX, error) {
+	return s.resolveFXInputMode(ctx, inputCurrency, groupCurrency, rateDate, origAmountMinor, manualRate, manualRateDate, true, memo)
+}
+
+func (s *server) resolveFXInputMode(
+	ctx context.Context,
+	inputCurrency string,
+	groupCurrency string,
+	rateDate string,
+	origAmountMinor int64,
+	manualRate *string,
+	manualRateDate *string,
+	readOnly bool,
+	memo fxRateMemo,
+) (resolvedFX, error) {
 	srcCurr, err := ledger.ValidateSupportedCurrency(inputCurrency)
 	if err != nil {
 		return resolvedFX{}, huma.Error422UnprocessableEntity(err.Error())
@@ -266,7 +322,7 @@ func (s *server) resolveFXInput(
 		if caller, ok := auth.UserFromContext(ctx); ok && caller != nil {
 			userID = caller.ID
 		}
-		rate, err := s.getFXRateLimited(ctx, userID, srcCurr, dstCurr, rateDate)
+		rate, err := s.getFXRateLimitedMode(ctx, userID, srcCurr, dstCurr, rateDate, readOnly, memo)
 		if err != nil {
 			var rlErr *fx.RateLimitError
 			if errors.As(err, &rlErr) || errors.Is(err, fx.ErrRateLimited) {

@@ -260,6 +260,16 @@ func (s *Service) GetRate(ctx context.Context, base, quote, dateISO string) (Rat
 // and singleflight coalescing checks). Cache hits and coalesced waiters never call
 // beforeFetch or consume the global outbound limiter.
 func (s *Service) GetRateWithGate(ctx context.Context, base, quote, dateISO string, beforeFetch func() error) (Rate, error) {
+	return s.getRate(ctx, base, quote, dateISO, beforeFetch, true)
+}
+
+// GetRateReadOnly behaves like GetRateWithGate except that it never writes fetched
+// rates to the SQLite fx_rates cache table (used by read-only dry-run previews).
+func (s *Service) GetRateReadOnly(ctx context.Context, base, quote, dateISO string, beforeFetch func() error) (Rate, error) {
+	return s.getRate(ctx, base, quote, dateISO, beforeFetch, false)
+}
+
+func (s *Service) getRate(ctx context.Context, base, quote, dateISO string, beforeFetch func() error, persist bool) (Rate, error) {
 	if s == nil {
 		return Rate{}, errors.New("fx service is nil")
 	}
@@ -321,6 +331,33 @@ func (s *Service) GetRateWithGate(ctx context.Context, base, quote, dateISO stri
 			}
 			delete(s.errCache, key)
 		}
+	}
+	if !persist {
+		// Never coalesce read-only lookups with s.inflight so a preview call cannot
+		// suppress caching for a concurrent write caller, and never call UpsertFXRate.
+		s.mu.Unlock()
+		if beforeFetch != nil {
+			if gateErr := beforeFetch(); gateErr != nil {
+				return Rate{}, gateErr
+			}
+		}
+		if ok, retrySec := s.outboundLim.allow(s.now()); !ok {
+			return Rate{}, &RateLimitError{
+				RetryAfterSec: retrySec,
+				Message:       fmt.Sprintf("FX provider rate limit exceeded (retry in %ds)", retrySec),
+			}
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, s.fetchTimeout())
+		defer cancel()
+		rate, fetchErr := s.fetchFrankfurterV2(fetchCtx, baseCode, quoteCode, reqDate)
+		if fetchErr != nil {
+			if ctx.Err() == nil {
+				s.storeCachedError(key, fetchErr)
+			}
+			return Rate{}, fetchErr
+		}
+		s.clearCachedError(key)
+		return rate, nil
 	}
 	// Note: s.mu is intentionally released before invoking beforeFetch so caller-supplied
 	// limiters never run under the FX service lock (avoiding lock-ordering inversions).

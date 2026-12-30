@@ -29,10 +29,10 @@ Turn a receipt photo pasted into Gemini into a verified, duplicate-checked Split
      - **Split mode / assignments**: group default split, `equal`, `exact`, `percent`, `shares`, `personal` (100% owed by the payer; optional receipt `items[]`, `tax`, and `tip` are allowed without `assigned_to`), or `itemized` assignment of each extracted line item to specific members (noting that `items[]`, `tax`, and `tip` are group-currency only, and tax/tip are split proportionally across items).
      - Optional **category** (from the group's `categories`; if existing configured categories are too generic for this purchase, propose a specific new category name and emoji icon — and offer to add it via `update_group_categories` if `ledger:write` is granted), **tags**, and `metadata` (`{"order_id": "..."}` when present).
 
-3. **Check for duplicates**
-   - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee }]`:
-     - `currency` must match the target group's `primary_currency` (`check_duplicate_expenses` only accepts the group's primary currency; if the receipt is in a foreign currency, skip `check_duplicate_expenses` or note that FX conversion happens when creating the expense).
-   - If `summary.with_matches > 0` (or any entry in `results[]` has `has_matches: true`), show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue, update an existing entry, or cancel.
+3. **Check for duplicates and dry-run validate**
+   - Once you have `group_id`, `date`, `amount`, and `payee`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee, order_id? }]` (foreign-currency debits are matched against `original_amount_minor`/`original_currency` and `order_id`).
+   - For itemized receipts, negative `proportional` discounts, or foreign-currency entries, call `preview_mutations` (`group_id`, `add_expenses: [...]`) to validate line-item totals, compute exact per-member splits, category breakdown, read-only FX conversion, and duplicate warnings without writing to the ledger.
+   - If `summary.with_matches > 0` (or any entry in `results[]` has `has_matches: true` / `status: "possible_duplicate"`), show every returned match (including `{ "outside_mcp_window": true }` if a match falls outside the MCP visibility window) and ask whether to continue, update an existing entry, or cancel.
 
 4. **Log the expense (or hand off for read-only connections)**
    - **If write tools (`add_expenses`, `update_expenses`, `update_group_categories`) are available (`ledger:write` scope granted):**

@@ -366,7 +366,7 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		t.Fatalf("instructions should remain concise (got %d chars): %q", len(initRes.Instructions), initRes.Instructions)
 	}
 
-	// 2. tools/list lists all 16 read tools + 19 write tools (35 total) for a read+write token, and NO excluded surfaces.
+	// 2. tools/list lists all 17 read tools + 19 write tools (36 total) for a read+write token, and NO excluded surfaces.
 	listRec := h.postMCP(t, h.alexToken, "2025-11-25", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -411,41 +411,21 @@ func TestMCPHandshakeBrandingAnd2025Protocol(t *testing.T) {
 		"list_suggestions":                 true,
 		"list_settlements":                 true,
 		"get_fx_rate":                      true,
+		"preview_mutations":                true,
 	}
-	wantWrite := map[string]bool{
-		"add_expenses":                        true,
-		"update_expenses":                     true,
-		"delete_expenses":                     true,
-		"restore_expenses":                    true,
-		"add_refunds":                         true,
-		"update_refunds":                      true,
-		"delete_refunds":                      true,
-		"record_settlement":                   true,
-		"delete_settlement":                   true,
-		"confirm_recurring_bill":              true,
-		"skip_recurring_bill":                 true,
-		"create_recurring_bills":              true,
-		"update_recurring_bills":              true,
-		"stop_recurring_bills":                true,
-		"link_expenses_to_recurring_bill":     true,
-		"unlink_expenses_from_recurring_bill": true,
-		"update_group_categories":             true,
-		"merge_tags":                          true,
-		"add_comments":                        true,
-	}
-	if len(listRes.Tools) != len(wantRead)+len(wantWrite) {
-		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(wantWrite))
+	if len(listRes.Tools) != len(wantRead)+len(mcpWriteToolNames) {
+		t.Fatalf("got %d tools (%+v), want %d", len(listRes.Tools), listRes.Tools, len(wantRead)+len(mcpWriteToolNames))
 	}
 	for _, tool := range listRes.Tools {
-		if !wantRead[tool.Name] && !wantWrite[tool.Name] {
+		if _, isWrite := mcpWriteToolNames[tool.Name]; !wantRead[tool.Name] && !isWrite {
 			t.Fatalf("unexpected tool exposed: %q", tool.Name)
 		}
 		if tool.Title == "" {
 			t.Fatalf("tool %q missing human-readable title", tool.Name)
 		}
-		if tool.Name == "get_fx_rate" {
+		if tool.Name == "get_fx_rate" || tool.Name == "preview_mutations" {
 			if tool.Annotations.OpenWorldHint == nil || !*tool.Annotations.OpenWorldHint {
-				t.Fatalf("get_fx_rate expected openWorldHint=true")
+				t.Fatalf("%s expected openWorldHint=true", tool.Name)
 			}
 		} else if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("tool %q expected openWorldHint=false", tool.Name)
