@@ -199,6 +199,37 @@ func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 	return applyBatch(regularBatch, false)
 }
 
+// RunWriteConnTx acquires a connection from sqlDB, executes fn inside a SQLite
+// BEGIN IMMEDIATE write transaction, rolls back using context.Background() if
+// fn or COMMIT fails, and propagates any connection, begin, callback, or commit error.
+func RunWriteConnTx(ctx context.Context, sqlDB *sql.DB, fn func(ctx context.Context, conn *sql.Conn) error) error {
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire write connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin immediate tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	if err := fn(ctx, conn); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	committed = true
+	return nil
+}
+
 // NewID returns a cryptographically random UUIDv4 string.
 func NewID() string {
 	var b [16]byte

@@ -230,8 +230,12 @@ class CheckHygieneTests(unittest.TestCase):
             "package api\n"
             "func f(r *http.Request) {\n"
             "  _ = r.URL.Query()\n"
+            "  _ = r.URL.Query( )\n"
             "  _ = redirectURL.Query()\n"
+            "  _ = u.Query()\n"
+            "  _ = db.Query(q)\n"
             "  _ = db.QueryRowContext(ctx, q)\n"
+            '  _, _ = conn.ExecContext(ctx, "BEGIN IMMEDIATE")\n'
             "  if errors.As(readErr, &statusErr) {}\n"
             "}\n",
             encoding="utf-8",
@@ -240,7 +244,7 @@ class CheckHygieneTests(unittest.TestCase):
         self.assertEqual(code, 0, msg=err)
 
         data = json.loads(self.baseline.read_text(encoding="utf-8"))
-        self.assertEqual(data["metrics"]["internal_api_raw_sql_calls"], 1)
+        self.assertEqual(data["metrics"]["internal_api_raw_sql_calls"], 3)
         self.assertEqual(data["metrics"]["internal_api_status_err_blocks"], 1)
 
     def test_reason_entries_parsed_preserved_and_malformed_rejected(self) -> None:

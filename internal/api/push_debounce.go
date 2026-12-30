@@ -75,107 +75,88 @@ func enqueueGroupPushAt(
 	nowStr := nowUTC.Format(db.FixedWidthRFC3339Layout)
 	safeURL := push.ValidateRelativeURL(msg.URL)
 
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire write connection: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
+	return db.RunWriteConnTx(ctx, sqlDB, func(ctx context.Context, conn *sql.Conn) error {
+		q := sqlc.New(conn)
+		actorName := lookupActorNameTx(ctx, q, actorUserID)
+		groupName := lookupGroupNameTx(ctx, q, groupID, msg.Title)
 
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return fmt.Errorf("begin immediate tx: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
-	q := sqlc.New(conn)
-	actorName := lookupActorNameTx(ctx, q, actorUserID)
-	groupName := lookupGroupNameTx(ctx, q, groupID, msg.Title)
-
-	existing, err := q.GetPendingPushNotification(ctx, sqlc.GetPendingPushNotificationParams{
-		GroupID:     groupID,
-		ActorUserID: actorUserID,
-	})
-
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		var userURLsJSON sql.NullString
-		if urlForUser != nil {
-			members, memErr := q.ListGroupMembers(ctx, groupID)
-			if memErr != nil {
-				return fmt.Errorf("list group members for push urls: %w", memErr)
-			}
-			perUser := make(map[string]string)
-			for _, m := range members {
-				if m.ID == actorUserID || m.IsStub != 0 {
-					continue
-				}
-				perUser[m.ID] = push.ValidateRelativeURL(urlForUser(m.ID))
-			}
-			if len(perUser) > 0 {
-				encoded, marshalErr := json.Marshal(perUser)
-				if marshalErr != nil {
-					return fmt.Errorf("marshal per-user push urls: %w", marshalErr)
-				}
-				if len(encoded) <= maxUserURLsJSONBytes {
-					userURLsJSON = sql.NullString{String: string(encoded), Valid: true}
-				}
-			}
-		}
-
-		delay := idle
-		if maxWait < delay {
-			delay = maxWait
-		}
-		sendAfter := nowUTC.Add(delay).Format(db.FixedWidthRFC3339Layout)
-		if err := q.CreatePendingPushNotification(ctx, sqlc.CreatePendingPushNotificationParams{
-			GroupID:      groupID,
-			ActorUserID:  actorUserID,
-			FirstAt:      nowStr,
-			SendAfter:    sendAfter,
-			ActorName:    actorName,
-			GroupName:    groupName,
-			Title:        msg.Title,
-			Body:         msg.Body,
-			Url:          safeURL,
-			Tag:          msg.Tag,
-			UserUrlsJson: userURLsJSON,
-		}); err != nil {
-			return fmt.Errorf("insert pending push notification: %w", err)
-		}
-
-	case err != nil:
-		return fmt.Errorf("query pending push notification: %w", err)
-
-	default:
-		firstAt, parseErr := time.Parse(db.FixedWidthRFC3339Layout, existing.FirstAt)
-		if parseErr != nil {
-			firstAt = nowUTC
-		}
-		nextSendAfter := nowUTC.Add(idle)
-		maxSendAfter := firstAt.Add(maxWait)
-		if nextSendAfter.After(maxSendAfter) {
-			nextSendAfter = maxSendAfter
-		}
-		if err := q.BumpPendingPushNotification(ctx, sqlc.BumpPendingPushNotificationParams{
-			SendAfter:   nextSendAfter.Format(db.FixedWidthRFC3339Layout),
-			ActorName:   actorName,
-			GroupName:   groupName,
+		existing, err := q.GetPendingPushNotification(ctx, sqlc.GetPendingPushNotificationParams{
 			GroupID:     groupID,
 			ActorUserID: actorUserID,
-		}); err != nil {
-			return fmt.Errorf("update pending push notification: %w", err)
-		}
-	}
+		})
 
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return fmt.Errorf("commit pending push notification: %w", err)
-	}
-	committed = true
-	return nil
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			var userURLsJSON sql.NullString
+			if urlForUser != nil {
+				members, memErr := q.ListGroupMembers(ctx, groupID)
+				if memErr != nil {
+					return fmt.Errorf("list group members for push urls: %w", memErr)
+				}
+				perUser := make(map[string]string)
+				for _, m := range members {
+					if m.ID == actorUserID || m.IsStub != 0 {
+						continue
+					}
+					perUser[m.ID] = push.ValidateRelativeURL(urlForUser(m.ID))
+				}
+				if len(perUser) > 0 {
+					encoded, marshalErr := json.Marshal(perUser)
+					if marshalErr != nil {
+						return fmt.Errorf("marshal per-user push urls: %w", marshalErr)
+					}
+					if len(encoded) <= maxUserURLsJSONBytes {
+						userURLsJSON = sql.NullString{String: string(encoded), Valid: true}
+					}
+				}
+			}
+
+			delay := idle
+			if maxWait < delay {
+				delay = maxWait
+			}
+			sendAfter := nowUTC.Add(delay).Format(db.FixedWidthRFC3339Layout)
+			if err := q.CreatePendingPushNotification(ctx, sqlc.CreatePendingPushNotificationParams{
+				GroupID:      groupID,
+				ActorUserID:  actorUserID,
+				FirstAt:      nowStr,
+				SendAfter:    sendAfter,
+				ActorName:    actorName,
+				GroupName:    groupName,
+				Title:        msg.Title,
+				Body:         msg.Body,
+				Url:          safeURL,
+				Tag:          msg.Tag,
+				UserUrlsJson: userURLsJSON,
+			}); err != nil {
+				return fmt.Errorf("insert pending push notification: %w", err)
+			}
+
+		case err != nil:
+			return fmt.Errorf("query pending push notification: %w", err)
+
+		default:
+			firstAt, parseErr := time.Parse(db.FixedWidthRFC3339Layout, existing.FirstAt)
+			if parseErr != nil {
+				firstAt = nowUTC
+			}
+			nextSendAfter := nowUTC.Add(idle)
+			maxSendAfter := firstAt.Add(maxWait)
+			if nextSendAfter.After(maxSendAfter) {
+				nextSendAfter = maxSendAfter
+			}
+			if err := q.BumpPendingPushNotification(ctx, sqlc.BumpPendingPushNotificationParams{
+				SendAfter:   nextSendAfter.Format(db.FixedWidthRFC3339Layout),
+				ActorName:   actorName,
+				GroupName:   groupName,
+				GroupID:     groupID,
+				ActorUserID: actorUserID,
+			}); err != nil {
+				return fmt.Errorf("update pending push notification: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func lookupActorNameTx(ctx context.Context, q *sqlc.Queries, actorUserID string) string {
@@ -203,50 +184,35 @@ func claimDuePendingPushNotifications(ctx context.Context, sqlDB *sql.DB, now ti
 	claimCtx, cancel := context.WithTimeout(ctx, pushClaimTimeout)
 	defer cancel()
 
-	conn, err := sqlDB.Conn(claimCtx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire write connection: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.ExecContext(claimCtx, "BEGIN IMMEDIATE"); err != nil {
-		return nil, fmt.Errorf("begin immediate tx: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
-	q := sqlc.New(conn)
-	nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
 	var claimed []sqlc.PendingPushNotification
-	if flushAll {
-		claimed, err = q.ListAllPendingPushNotifications(claimCtx)
-	} else {
-		claimed, err = q.ListDuePendingPushNotifications(claimCtx, nowStr)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("query due pending push notifications: %w", err)
-	}
-
-	if len(claimed) > 0 {
+	if err := db.RunWriteConnTx(claimCtx, sqlDB, func(claimCtx context.Context, conn *sql.Conn) error {
+		q := sqlc.New(conn)
+		nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
+		var err error
 		if flushAll {
-			if err := q.DeleteAllPendingPushNotifications(claimCtx); err != nil {
-				return nil, fmt.Errorf("delete claimed pending push notifications: %w", err)
-			}
+			claimed, err = q.ListAllPendingPushNotifications(claimCtx)
 		} else {
-			if err := q.DeleteDuePendingPushNotifications(claimCtx, nowStr); err != nil {
-				return nil, fmt.Errorf("delete due pending push notifications: %w", err)
+			claimed, err = q.ListDuePendingPushNotifications(claimCtx, nowStr)
+		}
+		if err != nil {
+			return fmt.Errorf("query due pending push notifications: %w", err)
+		}
+
+		if len(claimed) > 0 {
+			if flushAll {
+				if err := q.DeleteAllPendingPushNotifications(claimCtx); err != nil {
+					return fmt.Errorf("delete claimed pending push notifications: %w", err)
+				}
+			} else {
+				if err := q.DeleteDuePendingPushNotifications(claimCtx, nowStr); err != nil {
+					return fmt.Errorf("delete due pending push notifications: %w", err)
+				}
 			}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-
-	if _, err := conn.ExecContext(claimCtx, "COMMIT"); err != nil {
-		return nil, fmt.Errorf("commit claim pending push notifications: %w", err)
-	}
-	committed = true
 	return claimed, nil
 }
 
@@ -303,50 +269,31 @@ func requeuePendingPushNotifications(sqlDB *sql.DB, items []sqlc.PendingPushNoti
 	requeueCtx, cancel := context.WithTimeout(context.Background(), pushRequeueTimeout)
 	defer cancel()
 
-	conn, err := sqlDB.Conn(requeueCtx)
-	if err != nil {
-		log.Printf("push: requeue acquire connection failed for %d burst(s): %v", len(items), err)
-		return
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.ExecContext(requeueCtx, "BEGIN IMMEDIATE"); err != nil {
-		log.Printf("push: requeue begin tx failed for %d burst(s): %v", len(items), err)
-		return
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+	if err := db.RunWriteConnTx(requeueCtx, sqlDB, func(requeueCtx context.Context, conn *sql.Conn) error {
+		q := sqlc.New(conn)
+		nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
+		for _, item := range items {
+			if err := q.RequeuePendingPushNotification(requeueCtx, sqlc.RequeuePendingPushNotificationParams{
+				GroupID:      item.GroupID,
+				ActorUserID:  item.ActorUserID,
+				FirstAt:      item.FirstAt,
+				SendAfter:    nowStr,
+				EventCount:   item.EventCount,
+				ActorName:    item.ActorName,
+				GroupName:    item.GroupName,
+				Title:        item.Title,
+				Body:         item.Body,
+				Url:          item.Url,
+				Tag:          item.Tag,
+				UserUrlsJson: item.UserUrlsJson,
+			}); err != nil {
+				log.Printf("push: requeue insert failed for group=%s actor=%s: %v", item.GroupID, item.ActorUserID, err)
+			}
 		}
-	}()
-
-	q := sqlc.New(conn)
-	nowStr := now.UTC().Format(db.FixedWidthRFC3339Layout)
-	for _, item := range items {
-		if err := q.RequeuePendingPushNotification(requeueCtx, sqlc.RequeuePendingPushNotificationParams{
-			GroupID:      item.GroupID,
-			ActorUserID:  item.ActorUserID,
-			FirstAt:      item.FirstAt,
-			SendAfter:    nowStr,
-			EventCount:   item.EventCount,
-			ActorName:    item.ActorName,
-			GroupName:    item.GroupName,
-			Title:        item.Title,
-			Body:         item.Body,
-			Url:          item.Url,
-			Tag:          item.Tag,
-			UserUrlsJson: item.UserUrlsJson,
-		}); err != nil {
-			log.Printf("push: requeue insert failed for group=%s actor=%s: %v", item.GroupID, item.ActorUserID, err)
-		}
+		return nil
+	}); err != nil {
+		log.Printf("push: requeue pending push notifications failed for %d burst(s): %v", len(items), err)
 	}
-
-	if _, err := conn.ExecContext(requeueCtx, "COMMIT"); err != nil {
-		log.Printf("push: requeue commit failed for %d burst(s): %v", len(items), err)
-		return
-	}
-	committed = true
 }
 
 func flushPendingPushNotificationsAt(ctx context.Context, sqlDB *sql.DB, pushSvc *push.Service, now time.Time, flushAll bool) int {

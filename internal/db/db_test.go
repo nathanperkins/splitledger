@@ -501,3 +501,80 @@ func TestMultiCurrencyFXMigrationAndQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestRunWriteConnTx(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "tx.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	q := sqlc.New(sqlDB)
+	now := db.NowRFC3339()
+
+	// Commit persists writes.
+	if err := db.RunWriteConnTx(ctx, sqlDB, func(ctx context.Context, conn *sql.Conn) error {
+		return sqlc.New(conn).UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+			BaseCurrency:  "JPY",
+			QuoteCurrency: "USD",
+			RateDate:      "2026-12-20",
+			EffectiveDate: "2026-12-18",
+			RateText:      "0.0065",
+			Source:        "frankfurter_v2",
+			FetchedAt:     now,
+		})
+	}); err != nil {
+		t.Fatalf("commit tx: %v", err)
+	}
+	if _, err := q.GetFXRate(ctx, sqlc.GetFXRateParams{BaseCurrency: "JPY", QuoteCurrency: "USD", RateDate: "2026-12-20"}); err != nil {
+		t.Fatalf("expected committed row, got %v", err)
+	}
+
+	// Callback error rolls back writes and propagates the original error.
+	sentinel := errors.New("abort tx")
+	err = db.RunWriteConnTx(ctx, sqlDB, func(ctx context.Context, conn *sql.Conn) error {
+		if err := sqlc.New(conn).UpsertFXRate(ctx, sqlc.UpsertFXRateParams{
+			BaseCurrency:  "JPY",
+			QuoteCurrency: "USD",
+			RateDate:      "2026-12-21",
+			EffectiveDate: "2026-12-21",
+			RateText:      "0.0066",
+			Source:        "frankfurter_v2",
+			FetchedAt:     now,
+		}); err != nil {
+			return err
+		}
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel error, got %v", err)
+	}
+	if _, err := q.GetFXRate(ctx, sqlc.GetFXRateParams{BaseCurrency: "JPY", QuoteCurrency: "USD", RateDate: "2026-12-21"}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected rolled back row to be absent, got %v", err)
+	}
+
+	// Canceled context still rolls back via context.Background(), leaving the pool usable.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	err = db.RunWriteConnTx(canceledCtx, sqlDB, func(txCtx context.Context, conn *sql.Conn) error {
+		if err := sqlc.New(conn).UpsertFXRate(txCtx, sqlc.UpsertFXRateParams{
+			BaseCurrency:  "JPY",
+			QuoteCurrency: "USD",
+			RateDate:      "2026-12-22",
+			EffectiveDate: "2026-12-22",
+			RateText:      "0.0067",
+			Source:        "frankfurter_v2",
+			FetchedAt:     now,
+		}); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on commit, got %v", err)
+	}
+	if _, err := q.GetFXRate(ctx, sqlc.GetFXRateParams{BaseCurrency: "JPY", QuoteCurrency: "USD", RateDate: "2026-12-22"}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected canceled tx row to be rolled back, got %v", err)
+	}
+}
