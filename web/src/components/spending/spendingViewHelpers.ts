@@ -1,0 +1,202 @@
+import type {
+  CategorySpendingDTO,
+  SpendingSummaryDTO,
+  TagSpendingDTO,
+} from '../../api/client';
+import {
+  formatDateWithYear,
+  formatQuarterMonthsRange,
+  formatYearMonth,
+  formatYearQuarter,
+} from '../../lib/dates';
+import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+
+export const PERIOD_TITLES: Record<SpendingPeriod, string> = {
+  month: 'Monthly Net Spending',
+  quarter: 'Quarterly Net Spending',
+  year: 'Yearly Net Spending',
+  all_time: 'All-Time Net Spending',
+};
+
+export function getActivePeriodKey(
+  period: SpendingPeriod,
+  month: string,
+  quarter: string,
+  year: string,
+): string {
+  if (period === 'month') {
+    return month;
+  }
+  if (period === 'quarter') {
+    return quarter;
+  }
+  if (period === 'year') {
+    return year;
+  }
+  return 'all_time';
+}
+
+export function getPeriodHeadingLabel(
+  period: SpendingPeriod,
+  month: string,
+  quarter: string,
+  year: string,
+): string {
+  if (period === 'month') {
+    return formatYearMonth(month);
+  }
+  if (period === 'quarter') {
+    return formatYearQuarter(quarter);
+  }
+  if (period === 'year') {
+    return year;
+  }
+  return 'All Time';
+}
+
+export function getPeriodSubLabel(
+  period: SpendingPeriod,
+  month: string,
+  quarter: string,
+  summary: SpendingSummaryDTO | null,
+): string {
+  if (period === 'month') {
+    return month;
+  }
+  if (period === 'quarter') {
+    return formatQuarterMonthsRange(quarter);
+  }
+  if (period === 'year') {
+    return 'Jan – Dec';
+  }
+  if (summary?.from_date && summary?.to_date) {
+    const startYear = summary.from_date.slice(0, 4);
+    const endYear = summary.to_date.slice(0, 4);
+    return startYear === endYear ? startYear : `${startYear} – ${endYear}`;
+  }
+  return 'All recorded history';
+}
+
+export function getPeriodSubtitle(period: SpendingPeriod, scope: SpendingScope): string {
+  const lead =
+    scope === 'my_share'
+      ? 'Your owed share minus confirmed refund credits'
+      : 'Gross spend minus confirmed linked refunds';
+  switch (period) {
+    case 'month':
+      return `${lead} by calendar month`;
+    case 'quarter':
+      return `${lead} by calendar quarter`;
+    case 'year':
+      return `${lead} by calendar year (Jan–Dec)`;
+    case 'all_time':
+      return `${lead} across all recorded history`;
+  }
+}
+
+export function sortSpendingCategories(
+  categories: CategorySpendingDTO[] | undefined,
+): CategorySpendingDTO[] {
+  if (!categories) {
+    return [];
+  }
+  return [...categories].sort((a, b) => {
+    if (b.net_spend_minor !== a.net_spend_minor) {
+      return b.net_spend_minor - a.net_spend_minor;
+    }
+    return a.category.localeCompare(b.category);
+  });
+}
+
+export function sortSpendingTags(tags: TagSpendingDTO[] | undefined): TagSpendingDTO[] {
+  if (!tags) {
+    return [];
+  }
+  return [...tags].sort((a, b) => {
+    if (b.net_spend_minor !== a.net_spend_minor) {
+      return b.net_spend_minor - a.net_spend_minor;
+    }
+    if (Boolean(a.untagged) !== Boolean(b.untagged)) {
+      return a.untagged ? 1 : -1;
+    }
+    return a.tag.localeCompare(b.tag);
+  });
+}
+
+export function formatTagCountLabel(sortedTags: TagSpendingDTO[]): string {
+  const realTagCount = sortedTags.filter((t) => !t.untagged).length;
+  const hasUntaggedBar = sortedTags.some((t) => t.untagged);
+  if (hasUntaggedBar) {
+    return realTagCount === 0
+      ? 'untagged only'
+      : `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'} + untagged`;
+  }
+  return `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'}`;
+}
+
+export function buildActiveFilterLabel(params: {
+  isMyShare: boolean;
+  activeCategory: string;
+  activeTag: string;
+  activeUntagged: boolean;
+  effectiveInvolvedOnly: boolean;
+  activeMerchantKey: string;
+  selectedMerchantName: string;
+  selectedDay: string;
+  summaryMatchesFilters: boolean;
+  summary: SpendingSummaryDTO | null;
+}): string {
+  const parts: string[] = [];
+  if (params.isMyShare) {
+    parts.push('My Share');
+  }
+  if (params.activeCategory) {
+    parts.push(
+      params.summaryMatchesFilters && params.summary?.active_category
+        ? params.summary.active_category
+        : params.activeCategory,
+    );
+  }
+  if (params.activeUntagged) {
+    parts.push('No tag');
+  } else if (params.activeTag) {
+    parts.push(
+      `#${params.summaryMatchesFilters && params.summary?.active_tag ? params.summary.active_tag : params.activeTag}`,
+    );
+  }
+  if (params.effectiveInvolvedOnly) {
+    parts.push('Involving you');
+  }
+  if (params.activeMerchantKey) {
+    parts.push(params.selectedMerchantName || params.activeMerchantKey);
+  }
+  if (params.selectedDay) {
+    parts.push(formatDateWithYear(params.selectedDay));
+  }
+  return parts.join(' · ');
+}
+
+export function getEmptyPeriodMessage(params: {
+  isMyShare: boolean;
+  effectiveInvolvedOnly: boolean;
+  hasBreakdownFilter: boolean;
+  emptyContextLabel: string;
+}): string {
+  const { isMyShare, effectiveInvolvedOnly, hasBreakdownFilter, emptyContextLabel } = params;
+  if (isMyShare && hasBreakdownFilter) {
+    return `No expenses or refund credits in your share match the selected filter for ${emptyContextLabel}.`;
+  }
+  if (isMyShare) {
+    return `No expenses or refund credits recorded for your share in ${emptyContextLabel}.`;
+  }
+  if (effectiveInvolvedOnly && hasBreakdownFilter) {
+    return `No expenses or refunds involving you match the selected filter for ${emptyContextLabel}.`;
+  }
+  if (effectiveInvolvedOnly) {
+    return `No expenses or refunds involving you recorded for ${emptyContextLabel}.`;
+  }
+  if (hasBreakdownFilter) {
+    return `No expenses or refunds match the selected filter for ${emptyContextLabel}.`;
+  }
+  return `No expenses or refunds recorded for ${emptyContextLabel}.`;
+}
