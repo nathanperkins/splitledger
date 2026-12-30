@@ -47,7 +47,9 @@ EXCLUDED_EXACT_FILES: frozenset[str] = frozenset({
     "web/src/api/schema.d.ts",
 })
 
-RAW_SQL_RE = re.compile(r"\.(Exec|Query|QueryRow)(Context)?\((?!\))")
+RAW_SQL_RE = re.compile(
+    r"(?:\.(?:Exec|QueryRow)(?:Context)?|\.QueryContext|(?<!URL)(?<!url)\.Query)\((?!\s*\))"
+)
 STATUS_ERR_RE = re.compile(r"errors\.As\([^,]+,\s*&statusErr\)")
 WAIT_FOR_TIMEOUT_RE = re.compile(r"wait_for_timeout\(")
 

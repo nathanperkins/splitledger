@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
@@ -318,6 +319,8 @@ func loadAttachmentCreatedAtMap(ctx context.Context, sqlDB *sql.DB) (map[string]
 	return out, nil
 }
 
+var errAttachmentNotSafe = errors.New("attachment not safe to delete")
+
 func claimAndDeleteUnreferencedAttachment(
 	ctx context.Context,
 	sqlDB *sql.DB,
@@ -325,58 +328,46 @@ func claimAndDeleteUnreferencedAttachment(
 	expectRow bool,
 	expectedCreatedAt string,
 ) (safeToDelete bool, deletedRow bool, err error) {
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return false, false, err
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return false, false, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
-	q := sqlc.New(conn)
-	refCount, err := q.CountAttachmentReferences(ctx, uri)
-	if err != nil {
-		return false, false, err
-	}
-	if refCount > 0 {
-		return false, false, nil
-	}
-
-	if expectRow {
-		affected, err := q.DeleteUnreferencedAttachmentIfMatch(ctx, sqlc.DeleteUnreferencedAttachmentIfMatchParams{
-			Uri:       uri,
-			CreatedAt: expectedCreatedAt,
-		})
+	err = db.RunWriteConnTx(ctx, sqlDB, func(ctx context.Context, conn *sql.Conn) error {
+		q := sqlc.New(conn)
+		refCount, err := q.CountAttachmentReferences(ctx, uri)
 		if err != nil {
-			return false, false, err
+			return err
 		}
-		if affected == 0 {
-			// Row either disappeared or changed timestamp concurrently; skip safely until next sweep.
+		if refCount > 0 {
+			return errAttachmentNotSafe
+		}
+
+		if expectRow {
+			affected, err := q.DeleteUnreferencedAttachmentIfMatch(ctx, sqlc.DeleteUnreferencedAttachmentIfMatchParams{
+				Uri:       uri,
+				CreatedAt: expectedCreatedAt,
+			})
+			if err != nil {
+				return err
+			}
+			if affected == 0 {
+				// Row either disappeared or changed timestamp concurrently; skip safely until next sweep.
+				return errAttachmentNotSafe
+			}
+			deletedRow = true
+		} else {
+			// Disk-only orphan: verify no attachment row appeared concurrently before removing file.
+			attCount, err := q.CountAttachmentsByURI(ctx, uri)
+			if err != nil {
+				return err
+			}
+			if attCount > 0 {
+				return errAttachmentNotSafe
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errAttachmentNotSafe) {
 			return false, false, nil
 		}
-		deletedRow = true
-	} else {
-		// Disk-only orphan: verify no attachment row appeared concurrently before removing file.
-		attCount, err := q.CountAttachmentsByURI(ctx, uri)
-		if err != nil {
-			return false, false, err
-		}
-		if attCount > 0 {
-			return false, false, nil
-		}
-	}
-
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return false, false, err
 	}
-	committed = true
 	return true, deletedRow, nil
 }

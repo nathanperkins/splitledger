@@ -339,32 +339,9 @@ func (s *server) runWriteConnTx(ctx context.Context, fn func(ctx context.Context
 	if s.deps.DB == nil {
 		return huma.Error503ServiceUnavailable("database unavailable")
 	}
-	conn, err := s.deps.DB.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire write connection: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return fmt.Errorf("begin immediate tx: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
-	qtx := sqlc.New(conn)
-	if err := fn(ctx, conn, qtx); err != nil {
-		return err
-	}
-
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-	committed = true
-	return nil
+	return db.RunWriteConnTx(ctx, s.deps.DB, func(ctx context.Context, conn *sql.Conn) error {
+		return fn(ctx, conn, sqlc.New(conn))
+	})
 }
 
 const (

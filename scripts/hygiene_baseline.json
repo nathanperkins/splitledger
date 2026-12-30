@@ -7,10 +7,10 @@
       "reason": "Added cohesive internal/api/openapi_raw_routes.go to document raw chi /api routes and MCP-gated oauth-apps routes in OpenAPI 3.1 (#418)"
     },
     "internal_api_prod_lines": {
-      "limit": 48639,
+      "limit": 48554,
       "reason": "+562 lines for internal/api/openapi_raw_routes.go and 1-line wiring in router.go to document 14 previously undocumented /api routes in OpenAPI 3.1 (#418)"
     },
-    "internal_api_raw_sql_calls": 18,
+    "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,
     "web_components_flat_files": 0
   },
@@ -20,7 +20,7 @@
     "internal/api/convert_refund_test.go": 1248,
     "internal/api/export.go": 1565,
     "internal/api/groups.go": 1293,
-    "internal/api/ledger_tx.go": 1914,
+    "internal/api/ledger_tx.go": 1891,
     "internal/api/mcp_extra_read_tools.go": 1608,
     "internal/api/mcp_extra_write_tools.go": 1609,
     "internal/api/mcp_recurring_tools.go": 1434,
