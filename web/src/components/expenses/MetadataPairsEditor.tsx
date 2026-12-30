@@ -42,10 +42,6 @@ export function createMetadataPairsFromRecord(
   return entries.map(([key, value]) => makeMetadataPairRow(key, value));
 }
 
-export function hasFilledMetadataPairs(pairs: MetadataPairRow[]): boolean {
-  return pairs.some((row) => row.key.trim() !== '' || row.value.trim() !== '');
-}
-
 /** Stable serialization of metadata rows ignoring ephemeral rowIds and empty blank rows. */
 export function serializeMetadataPairs(pairs: MetadataPairRow[]): string {
   return JSON.stringify(

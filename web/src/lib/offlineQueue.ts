@@ -184,13 +184,6 @@ export function loadOfflineQueue(userId: string): QueuedExpenseItem[] {
   }
 }
 
-export function loadOfflineQueueForGroup(userId: string, groupId: string): QueuedExpenseItem[] {
-  if (!userId || !groupId) {
-    return [];
-  }
-  return loadOfflineQueue(userId).filter((item) => item.groupId === groupId);
-}
-
 export function countOfflineQueue(userId: string): number {
   return loadOfflineQueue(userId).length;
 }
@@ -405,10 +398,6 @@ export interface FlushOfflineQueueResult {
   failedIds: string[];
   pausedReason?: 'offline' | 'network' | 'unauthorized' | 'server_error';
   items: QueuedExpenseItem[];
-}
-
-export function isOfflineQueueFlushing(userId: string): boolean {
-  return inflightUsers.has(userId);
 }
 
 /**
