@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -567,7 +568,7 @@ func (sc *scenarioContext) ensureUser(id, name, email, venmo string) (sqlc.User,
 	cleanVenmo := strings.TrimPrefix(strings.TrimSpace(venmo), "@")
 
 	u, err := sc.queries.GetUserByEmail(ctx, email)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		u, err = sc.queries.CreateUser(ctx, sqlc.CreateUserParams{
 			ID:          id,
 			Email:       email,

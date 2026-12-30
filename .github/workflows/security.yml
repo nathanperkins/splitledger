@@ -55,7 +55,8 @@ jobs:
       - name: Run govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gopath="$(go env GOPATH)"
+          export PATH="${gopath}/bin:$PATH"
           govulncheck ./...
 
       - name: Save Go module cache (main only)

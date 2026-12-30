@@ -86,6 +86,7 @@ func ParseCSV(data []byte) (ParseResult, error) {
 
 		row, skipReason, ok := parseCSVRecord(mapping, rec)
 		switch skipReason {
+		case csvSkipNone:
 		case csvSkipPayment:
 			skippedPayments++
 			continue

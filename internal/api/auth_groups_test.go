@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -176,7 +177,6 @@ func TestGoogleOAuthAllowedEmails(t *testing.T) {
 		if stateCookie == nil {
 			t.Fatal("missing state cookie")
 		}
-
 		cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?state="+stateCookie.Value+"&code=stranger", nil)
 		cbReq.AddCookie(stateCookie)
 		cbRec := httptest.NewRecorder()
@@ -189,7 +189,7 @@ func TestGoogleOAuthAllowedEmails(t *testing.T) {
 				t.Fatalf("unexpected session cookie set: %+v", c)
 			}
 		}
-		if _, err := h.queries.GetUserByEmail(context.Background(), "stranger@example.com"); err != sql.ErrNoRows {
+		if _, err := h.queries.GetUserByEmail(context.Background(), "stranger@example.com"); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("expected no user row for stranger@example.com, got err=%v", err)
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -163,7 +164,7 @@ func TestAvatarUploadFormatsStripMetadataReplaceAndClear(t *testing.T) {
 				t.Fatal("expected avatar_uri to be persisted")
 			}
 			if prevURI != "" {
-				if _, err := h.store.Open(context.Background(), prevURI); err != storage.ErrNotFound {
+				if _, err := h.store.Open(context.Background(), prevURI); !errors.Is(err, storage.ErrNotFound) {
 					t.Fatalf("expected replaced avatar %q to be deleted, got err=%v", prevURI, err)
 				}
 			}
@@ -226,7 +227,7 @@ func TestAvatarUploadFormatsStripMetadataReplaceAndClear(t *testing.T) {
 	if cleared.AvatarPhotoURL != "" {
 		t.Fatalf("expected empty avatar_photo_url after clear, got %q", cleared.AvatarPhotoURL)
 	}
-	if _, err := h.store.Open(context.Background(), prevURI); err != storage.ErrNotFound {
+	if _, err := h.store.Open(context.Background(), prevURI); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("expected cleared avatar %q to be deleted, got err=%v", prevURI, err)
 	}
 }
@@ -426,7 +427,7 @@ func TestAvatarProfileValidationSharedGroupAuthAndTamperedBlob(t *testing.T) {
 	if patched.AvatarEmoji != "🦊" || patched.AvatarColor != "#0f766e" || patched.AvatarPhotoURL != "" {
 		t.Fatalf("unexpected patched dto: %+v", patched)
 	}
-	if _, err := h.store.Open(context.Background(), uploadedURI); err != storage.ErrNotFound {
+	if _, err := h.store.Open(context.Background(), uploadedURI); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("expected photo %q to be deleted after switching to emoji, got err=%v", uploadedURI, err)
 	}
 

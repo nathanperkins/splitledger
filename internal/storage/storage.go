@@ -49,7 +49,7 @@ func ParseLocalURI(uri string) (string, error) {
 	}
 	id := strings.TrimPrefix(uri, localSchemePrefix)
 	if err := ValidateAttachmentID(id); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidURI, err)
+		return "", fmt.Errorf("%w: %w", ErrInvalidURI, err)
 	}
 	return id, nil
 }

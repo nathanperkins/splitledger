@@ -1277,14 +1277,11 @@ func validateAndMarshalDefaultSplit(mode string, dto DefaultSplitConfigDTO, memb
 		sanitized.Percents = dto.Percents
 	case ledger.SplitShares:
 		sanitized.Shares = dto.Shares
+	default:
+		// Unsupported modes are rejected below by ledger.ValidateDefaultSplitConfig.
 	}
 
-	cfg := ledger.DefaultSplitConfig{
-		Mode:         splitMode,
-		Participants: sanitized.Participants,
-		Percents:     sanitized.Percents,
-		Shares:       sanitized.Shares,
-	}
+	cfg := ledger.DefaultSplitConfig{Mode: splitMode, Participants: sanitized.Participants, Percents: sanitized.Percents, Shares: sanitized.Shares}
 	if err := ledger.ValidateDefaultSplitConfig(cfg, memberIDs); err != nil {
 		return "", err
 	}

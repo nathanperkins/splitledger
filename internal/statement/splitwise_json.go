@@ -198,7 +198,7 @@ func decodeSplitwiseExport(data []byte) (swExport, error) {
 	}
 	var doc swExport
 	if err := json.Unmarshal(trimmed, &doc); err != nil {
-		return swExport{}, fmt.Errorf("%w: %v", ErrInvalidSplitwiseJSON, err)
+		return swExport{}, fmt.Errorf("%w: %w", ErrInvalidSplitwiseJSON, err)
 	}
 	if doc.Expenses == nil && doc.Groups == nil && doc.Friends == nil && doc.User == nil {
 		return swExport{}, fmt.Errorf("%w: missing groups, friends, or expenses", ErrInvalidSplitwiseJSON)
@@ -1149,7 +1149,7 @@ func ParseSplitwiseJSON(data []byte, opts SplitwiseParseOptions) (SplitwiseParse
 	if strings.TrimSpace(opts.TargetCurrency) != "" {
 		tc, tcErr := ledger.ValidateSupportedCurrency(opts.TargetCurrency)
 		if tcErr != nil {
-			return SplitwiseParseResult{}, fmt.Errorf("%w: %v", ErrInvalidSplitwiseJSON, tcErr)
+			return SplitwiseParseResult{}, fmt.Errorf("%w: %w", ErrInvalidSplitwiseJSON, tcErr)
 		}
 		targetCurrency = tc
 	}
