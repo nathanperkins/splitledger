@@ -192,7 +192,7 @@ function safeRelativeUrl(raw) {
 async function networkFirstShell(request, fallbackKey) {
   try {
     const response = await fetch(request);
-    if (response && response.ok && response.type === 'basic') {
+    if (response && response.ok && response.type === 'basic' && request.cache !== 'no-store') {
       const cache = await caches.open(SHELL_CACHE);
       await cache.put(fallbackKey, response.clone());
     }
@@ -235,8 +235,22 @@ self.addEventListener('install', (event) => {
           ),
         ),
       )
-      .then(() => self.skipWaiting()),
+      .then(() => {
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+        return undefined;
+      }),
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.origin && event.origin !== self.location.origin) {
+    return;
+  }
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

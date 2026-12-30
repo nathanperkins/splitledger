@@ -435,6 +435,34 @@
   }
 }
 
+/* ===== PWA App Update Pill ===== */
+.app-update-pill {
+  border-color: var(--color-ok-border);
+}
+
+.app-update-pill-dot {
+  background: var(--color-ok-fg);
+}
+
+.app-update-pill-above-live {
+  bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 3.5rem);
+}
+
+.app-update-pill.live-refresh-pill-in-dialog.app-update-pill-above-live {
+  bottom: 4.25rem;
+}
+
+.app-update-pill .live-refresh-pill-action:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+@media (forced-colors: active) {
+  .app-update-pill {
+    border-color: Highlight;
+  }
+}
+
 .pending-sync-card {
   margin-bottom: 0.9rem;
   border-color: var(--color-warn-border, var(--color-border));
