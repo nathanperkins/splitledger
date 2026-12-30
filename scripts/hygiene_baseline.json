@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 84,
-      "reason": "Split 2283-line internal/api/settlements.go into 6 cohesive files (settlements.go, settlements_ledger.go, settlements_create.go, settlements_settled_page.go, settlements_chronological.go, settlements_activity.go)"
+      "limit": 85,
+      "reason": "Added cohesive internal/api/openapi_raw_routes.go to document raw chi /api routes and MCP-gated oauth-apps routes in OpenAPI 3.1 (#418)"
     },
     "internal_api_prod_lines": {
-      "limit": 49916,
-      "reason": "+50 lines for package headers and imports across 5 new files splitting internal/api/settlements.go (2283L -> 313L..560L)"
+      "limit": 50479,
+      "reason": "+562 lines for internal/api/openapi_raw_routes.go and 1-line wiring in router.go to document 14 previously undocumented /api routes in OpenAPI 3.1 (#418)"
     },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 1,
