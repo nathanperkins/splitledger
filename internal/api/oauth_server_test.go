@@ -16,55 +16,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
 
 type oauthTestHarness struct {
-	router   *chi.Mux
-	srvDB    *sql.DB
-	queries  *sqlc.Queries
-	sessions *auth.SessionManager
-	alex     sqlc.User
-	sam      sqlc.User
+	internalAPITestBase
 }
 
 func newOAuthTestHarness(t *testing.T, env string, mcpEnabled bool, publicURL string, allowedEmails []string, oauthCfg auth.OAuthConfig) *oauthTestHarness {
 	t.Helper()
-	ctx := context.Background()
-	sqlDB := openTestDB(t)
-
-	queries := sqlc.New(sqlDB)
-	alex := seedInternalTestUser(t, ctx, queries, "u_alex", "alex@example.com", "Alex", "")
-	sam := seedInternalTestUser(t, ctx, queries, "u_sam", "sam@example.com", "Sam", "")
-	sessions := newInternalTestSessions(t, env == "production")
-
-	r, _ := NewRouter(Deps{
-		DB:            sqlDB,
-		Queries:       queries,
-		Sessions:      sessions,
-		OAuth:         oauthCfg,
-		AllowedEmails: allowedEmails,
-		Env:           env,
-		MCPEnabled:    mcpEnabled,
-		PublicURL:     publicURL,
-	})
 	return &oauthTestHarness{
-		router:   r,
-		srvDB:    sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		alex:     alex,
-		sam:      sam,
+		internalAPITestBase: newInternalAPITestBase(t, env, "", "", func(_ *sql.DB, _ *sqlc.Queries, deps *Deps) {
+			deps.OAuth = oauthCfg
+			deps.AllowedEmails = allowedEmails
+			deps.MCPEnabled = mcpEnabled
+			deps.PublicURL = publicURL
+		}),
 	}
-}
-
-func (h *oauthTestHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signInternalSessionCookie(t, h.sessions, userID)
 }
 
 func (h *oauthTestHarness) registerClient(t *testing.T, payload map[string]any) *httptest.ResponseRecorder {

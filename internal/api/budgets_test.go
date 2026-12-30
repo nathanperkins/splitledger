@@ -19,20 +19,6 @@ func mustDecodeJSON[T any](t *testing.T, body []byte) T {
 	return out
 }
 
-func subscribePush(t *testing.T, env *pushInviteEnv, userID, endpoint string) {
-	t.Helper()
-	resp, raw := env.do(t, http.MethodPost, "/api/push/subscribe", map[string]any{
-		"endpoint": endpoint,
-		"keys": map[string]any{
-			"p256dh": "BLhN5v1",
-			"auth":   "tBHItJI",
-		},
-	}, userID)
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		t.Fatalf("subscribe push %s status=%d body=%s", userID, resp.StatusCode, string(raw))
-	}
-}
-
 func createTestExpense(t *testing.T, env *pushInviteEnv, userID, desc, cat, date, splitMode string, amountMinor int64) string {
 	t.Helper()
 	body := map[string]any{
@@ -205,8 +191,8 @@ func TestGroupBudgetsCRUDValidationAuthAndSharedNetSpend(t *testing.T) {
 
 func TestBudgetThresholdPushAlertsAndDedup(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribePush(t, env, env.alex.ID, "https://fcm.googleapis.com/fcm/send/alex-device")
-	subscribePush(t, env, env.sam.ID, "https://fcm.googleapis.com/fcm/send/sam-device")
+	env.subscribePush(t, env.alex.ID, "https://fcm.googleapis.com/fcm/send/alex-device")
+	env.subscribePush(t, env.sam.ID, "https://fcm.googleapis.com/fcm/send/sam-device")
 
 	now := time.Now().UTC()
 	firstOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

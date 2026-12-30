@@ -9,13 +9,67 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 const internalTestSessionSecret = "0123456789abcdef0123456789abcdef" //gitleaks:allow
+
+// internalAPITestBase holds shared SQLite, sqlc, session, router, and Alex/Sam
+// fixtures for internal package-api test harnesses (MCP, OAuth, etc.).
+type internalAPITestBase struct {
+	router   *chi.Mux
+	srvDB    *sql.DB
+	queries  *sqlc.Queries
+	sessions *auth.SessionManager
+	alex     sqlc.User
+	sam      sqlc.User
+}
+
+func newInternalAPITestBase(
+	t *testing.T,
+	env string,
+	alexVenmo string,
+	samVenmo string,
+	configure func(sqlDB *sql.DB, queries *sqlc.Queries, deps *Deps),
+) internalAPITestBase {
+	t.Helper()
+	ctx := context.Background()
+	sqlDB := testdb.Open(t)
+	queries := sqlc.New(sqlDB)
+	alex := seedInternalTestUser(t, ctx, queries, "u_alex", "alex@example.com", "Alex", alexVenmo)
+	sam := seedInternalTestUser(t, ctx, queries, "u_sam", "sam@example.com", "Sam", samVenmo)
+	sessions := newInternalTestSessions(t, env == "production")
+
+	deps := Deps{
+		DB:       sqlDB,
+		Queries:  queries,
+		Sessions: sessions,
+		Env:      env,
+	}
+	if configure != nil {
+		configure(sqlDB, queries, &deps)
+	}
+	r, _ := NewRouter(deps)
+	return internalAPITestBase{
+		router:   r,
+		srvDB:    sqlDB,
+		queries:  queries,
+		sessions: sessions,
+		alex:     alex,
+		sam:      sam,
+	}
+}
+
+func (b *internalAPITestBase) sessionCookie(t *testing.T, userID string) *http.Cookie {
+	t.Helper()
+	return signInternalSessionCookie(t, b.sessions, userID)
+}
 
 func newInternalTestStorage(t *testing.T) (*storage.LocalStorage, string) {
 	t.Helper()
@@ -100,7 +154,7 @@ func doInternalJSON(
 
 func newInternalTestServer(t *testing.T) (*httptest.Server, *sql.DB, *sqlc.Queries, *auth.SessionManager) {
 	t.Helper()
-	sqlDB := openTestDB(t)
+	sqlDB := testdb.Open(t)
 	q := sqlc.New(sqlDB)
 	sessions := newInternalTestSessions(t, false)
 	router, _ := NewRouter(Deps{

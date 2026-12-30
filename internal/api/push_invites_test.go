@@ -9,14 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/push"
@@ -58,16 +56,13 @@ func (s *spyPushSender) events() []spyPushEvent {
 }
 
 type pushInviteEnv struct {
-	sqlDB    *sql.DB
-	q        *sqlc.Queries
-	sessions *auth.SessionManager
-	sender   *spyPushSender
-	pushSvc  *push.Service
-	server   *httptest.Server
-	alex     sqlc.User
-	sam      sqlc.User
-	jordan   sqlc.User
-	group    sqlc.Group
+	testServerBase
+	sender  *spyPushSender
+	pushSvc *push.Service
+	alex    sqlc.User
+	sam     sqlc.User
+	jordan  sqlc.User
+	group   sqlc.Group
 }
 
 func (e *pushInviteEnv) flushPush(t *testing.T) int {
@@ -75,77 +70,51 @@ func (e *pushInviteEnv) flushPush(t *testing.T) int {
 	return api.FlushPendingPushNotifications(context.Background(), e.sqlDB, e.pushSvc, true)
 }
 
+func (e *pushInviteEnv) subscribePush(t *testing.T, userID, endpoint string) {
+	t.Helper()
+	resp, body := e.do(t, http.MethodPost, "/api/push/subscribe", map[string]any{
+		"endpoint": endpoint,
+		"keys":     map[string]string{"p256dh": "p256dh-" + userID, "auth": "auth-" + userID},
+	}, userID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("subscribe %s failed (%d): %s", userID, resp.StatusCode, string(body))
+	}
+}
+
 func newPushInviteEnv(t *testing.T, enablePush bool) *pushInviteEnv {
 	t.Helper()
-	ctx := context.Background()
-	sqlDB := api.OpenTestDB(t)
 
-	q := sqlc.New(sqlDB)
-	sessions := newTestSessionManager(t, false)
-
-	now := db.NowRFC3339()
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", VenmoHandle: "alex-demo", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", VenmoHandle: "sam-demo", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	jordan, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", VenmoHandle: "jordan-demo", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create jordan: %v", err)
-	}
-	grp, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
-		ID:                     "g_home",
-		Name:                   "Household",
-		Icon:                   "🏠",
-		DefaultSplitMode:       "equal",
-		DefaultSplitConfigJson: "{}",
-		SimplifyDebts:          1,
-		CreatedAt:              now,
-	})
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
-	for _, u := range []struct {
-		id   string
-		role string
-	}{{alex.ID, "owner"}, {sam.ID, "member"}} {
-		if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
-			GroupID: grp.ID, UserID: u.id, Role: u.role, JoinedAt: now,
-		}); err != nil {
-			t.Fatalf("add member %s: %v", u.id, err)
+	var (
+		sender            *spyPushSender
+		pushSvc           *push.Service
+		alex, sam, jordan sqlc.User
+		grp               sqlc.Group
+	)
+	base := newTestServerBase(t, func(_ *sql.DB, q *sqlc.Queries, deps *api.Deps) {
+		now := db.NowRFC3339()
+		alex = seedTestUserWithVenmo(t, q, "u_alex", "alex@example.com", "Alex", "alex-demo", now)
+		sam = seedTestUserWithVenmo(t, q, "u_sam", "sam@example.com", "Sam", "sam-demo", now)
+		jordan = seedTestUserWithVenmo(t, q, "u_jordan", "jordan@example.com", "Jordan", "jordan-demo", now)
+		grp = seedTestGroup(t, q, "g_home", "Household", "🏠", "", now,
+			testGroupMember{alex.ID, "owner"},
+			testGroupMember{sam.ID, "member"},
+		)
+		sender = &spyPushSender{errFor: make(map[string]error)}
+		if enablePush {
+			pushSvc = push.NewService(push.NewSQLCStore(q), sender, "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U")
 		}
-	}
-
-	sender := &spyPushSender{errFor: make(map[string]error)}
-	var pushSvc *push.Service
-	if enablePush {
-		pushSvc = push.NewService(push.NewSQLCStore(q), sender, "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U")
-	}
-	r, _ := api.NewRouter(api.Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Push:     pushSvc,
-		Env:      "test",
-		DevAuth:  true,
+		deps.Push = pushSvc
+		deps.DevAuth = true
 	})
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
 
 	return &pushInviteEnv{
-		sqlDB:    sqlDB,
-		q:        q,
-		sessions: sessions,
-		sender:   sender,
-		pushSvc:  pushSvc,
-		server:   srv,
-		alex:     alex,
-		sam:      sam,
-		jordan:   jordan,
-		group:    grp,
+		testServerBase: base,
+		sender:         sender,
+		pushSvc:        pushSvc,
+		alex:           alex,
+		sam:            sam,
+		jordan:         jordan,
+		group:          grp,
 	}
 }
 
@@ -158,24 +127,6 @@ func (e *pushInviteEnv) do(t *testing.T, method, path string, body any, userID s
 	return doServerJSON(t, e.server.URL, e.sessions, method, path, body, userID, nil)
 }
 
-func assertPrivateNoStoreAndVaryCookie(t *testing.T, resp *http.Response, label string) {
-	t.Helper()
-	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
-		t.Fatalf("%s: expected Cache-Control private, no-store, got %q", label, got)
-	}
-	hasVaryCookie := false
-	for _, v := range resp.Header.Values("Vary") {
-		for _, tok := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tok), "Cookie") {
-				hasVaryCookie = true
-			}
-		}
-	}
-	if !hasVaryCookie {
-		t.Fatalf("%s: expected Vary: Cookie, got %v", label, resp.Header.Values("Vary"))
-	}
-}
-
 func TestPushConfigDisabledAndEnabled(t *testing.T) {
 	disabledEnv := newPushInviteEnv(t, false)
 	resp, _ := disabledEnv.do(t, http.MethodGet, "/api/push/config", nil, "")
@@ -186,7 +137,7 @@ func TestPushConfigDisabledAndEnabled(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 push config, got %d: %s", resp.StatusCode, string(body))
 	}
-	assertPrivateNoStoreAndVaryCookie(t, resp, "GET /api/push/config")
+	assertPrivateNoStoreHeaders(t, resp.Header, "GET /api/push/config")
 	var cfg api.PushConfigDTO
 	if err := json.Unmarshal(body, &cfg); err != nil {
 		t.Fatalf("decode config: %v", err)
@@ -271,7 +222,7 @@ func TestPushSubscribeSSRFKeyRotationCapCSRFAndIsolation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("alex subscribe failed (%d): %s", resp.StatusCode, string(body))
 	}
-	assertPrivateNoStoreAndVaryCookie(t, resp, "POST /api/push/subscribe")
+	assertPrivateNoStoreHeaders(t, resp.Header, "POST /api/push/subscribe")
 	var firstSub api.PushSubscriptionDTO
 	_ = json.Unmarshal(body, &firstSub)
 
@@ -596,7 +547,7 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create invite failed (%d): %s", resp.StatusCode, string(body))
 	}
-	assertPrivateNoStoreAndVaryCookie(t, resp, "POST /api/groups/{id}/invites")
+	assertPrivateNoStoreHeaders(t, resp.Header, "POST /api/groups/{id}/invites")
 	var created api.GroupInviteCreatedDTO
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatalf("decode invite: %v", err)
@@ -637,7 +588,7 @@ func TestGroupInvitesSecurityConcurrencyAndRateLimit(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("preview as Sam failed (%d): %s", resp.StatusCode, string(body))
 	}
-	assertPrivateNoStoreAndVaryCookie(t, resp, "GET /api/invites/{token}")
+	assertPrivateNoStoreHeaders(t, resp.Header, "GET /api/invites/{token}")
 	var preview api.InvitePreviewDTO
 	_ = json.Unmarshal(body, &preview)
 	if preview.Status != "valid" || !preview.AlreadyMember {

@@ -11,68 +11,34 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
 
 type maintenanceHarness struct {
-	router   *chi.Mux
-	db       *sql.DB
-	queries  *sqlc.Queries
-	sessions *auth.SessionManager
-	alex     sqlc.User
-	sam      sqlc.User
-	stub     sqlc.User
+	testRouterBase
+	alex sqlc.User
+	sam  sqlc.User
+	stub sqlc.User
 }
 
 func newMaintenanceHarness(t *testing.T, env string, devAuth bool, adminEmails []string) *maintenanceHarness {
 	t.Helper()
-	ctx := context.Background()
-
-	sqlDB := api.OpenTestDB(t)
-	store := newTestLocalStorage(t)
-	sessions := newTestSessionManager(t, env == "production")
-
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex := seedTestUser(t, queries, "u_alex", "alex@example.com", "Alex", now)
-	sam := seedTestUser(t, queries, "u_sam", "sam@example.com", "Sam", now)
-	stub, err := queries.CreateStubUser(ctx, sqlc.CreateStubUserParams{
-		ID: "u_stub_admin", Email: "admin-stub@example.com", Name: "Stub Admin", CreatedAt: now,
+	var alex, sam, stub sqlc.User
+	base := newTestRouterBase(t, env, devAuth, func(_ *sql.DB, queries *sqlc.Queries, deps *api.Deps) {
+		now := db.NowRFC3339()
+		alex = seedTestUser(t, queries, "u_alex", "alex@example.com", "Alex", now)
+		sam = seedTestUser(t, queries, "u_sam", "sam@example.com", "Sam", now)
+		stub = seedTestStubUser(t, queries, "u_stub_admin", "admin-stub@example.com", "Stub Admin", now)
+		deps.AdminEmails = adminEmails
 	})
-	if err != nil {
-		t.Fatalf("seed stub: %v", err)
-	}
-
-	r, _ := api.NewRouter(api.Deps{
-		DB:          sqlDB,
-		Queries:     queries,
-		Sessions:    sessions,
-		AdminEmails: adminEmails,
-		Storage:     store,
-		Env:         env,
-		DevAuth:     devAuth,
-	})
-
 	return &maintenanceHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		alex:     alex,
-		sam:      sam,
-		stub:     stub,
+		testRouterBase: base,
+		alex:           alex,
+		sam:            sam,
+		stub:           stub,
 	}
-}
-
-func (h *maintenanceHarness) cookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signTestSessionCookie(t, h.sessions, userID)
 }
 
 func (h *maintenanceHarness) do(t *testing.T, method, path string, body any, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
@@ -84,7 +50,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 	t.Run("DEV_AUTH=true with ADMIN_EMAILS unset defaults alex to admin", func(t *testing.T) {
 		h := newMaintenanceHarness(t, "development", true, nil)
 
-		recAlex := h.do(t, http.MethodGet, "/api/auth/me", nil, h.cookie(t, h.alex.ID), nil)
+		recAlex := h.do(t, http.MethodGet, "/api/auth/me", nil, h.sessionCookie(t, h.alex.ID), nil)
 		if recAlex.Code != http.StatusOK {
 			t.Fatalf("alex /api/auth/me status = %d: %s", recAlex.Code, recAlex.Body.String())
 		}
@@ -96,7 +62,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 			t.Fatal("expected alex to be admin in DEV_AUTH mode when ADMIN_EMAILS is unset")
 		}
 
-		recSam := h.do(t, http.MethodGet, "/api/auth/me", nil, h.cookie(t, h.sam.ID), nil)
+		recSam := h.do(t, http.MethodGet, "/api/auth/me", nil, h.sessionCookie(t, h.sam.ID), nil)
 		var meSam api.UserDTO
 		if err := json.Unmarshal(recSam.Body.Bytes(), &meSam); err != nil {
 			t.Fatalf("decode sam: %v", err)
@@ -108,7 +74,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 
 	t.Run("DEV_AUTH=false with ADMIN_EMAILS unset grants no admin", func(t *testing.T) {
 		h := newMaintenanceHarness(t, "production", false, nil)
-		recAlex := h.do(t, http.MethodGet, "/api/auth/me", nil, h.cookie(t, h.alex.ID), nil)
+		recAlex := h.do(t, http.MethodGet, "/api/auth/me", nil, h.sessionCookie(t, h.alex.ID), nil)
 		var meAlex api.UserDTO
 		if err := json.Unmarshal(recAlex.Body.Bytes(), &meAlex); err != nil {
 			t.Fatalf("decode alex: %v", err)
@@ -121,7 +87,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 	t.Run("explicit ADMIN_EMAILS overrides dev default and matches case-insensitively", func(t *testing.T) {
 		h := newMaintenanceHarness(t, "development", true, []string{"SAM@Example.com", "admin-stub@example.com"})
 
-		recAlex := h.do(t, http.MethodGet, "/api/auth/session", nil, h.cookie(t, h.alex.ID), nil)
+		recAlex := h.do(t, http.MethodGet, "/api/auth/session", nil, h.sessionCookie(t, h.alex.ID), nil)
 		var sessAlex struct {
 			User api.UserDTO `json:"user"`
 		}
@@ -132,7 +98,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 			t.Fatal("expected alex NOT to be admin when ADMIN_EMAILS explicitly lists sam")
 		}
 
-		recSam := h.do(t, http.MethodGet, "/api/auth/me", nil, h.cookie(t, h.sam.ID), nil)
+		recSam := h.do(t, http.MethodGet, "/api/auth/me", nil, h.sessionCookie(t, h.sam.ID), nil)
 		var meSam api.UserDTO
 		if err := json.Unmarshal(recSam.Body.Bytes(), &meSam); err != nil {
 			t.Fatalf("decode sam: %v", err)
@@ -145,7 +111,7 @@ func TestIsAdminFlagRules(t *testing.T) {
 		recStub := h.do(t, http.MethodPut, "/api/admin/maintenance", map[string]any{
 			"enabled":                   true,
 			"expected_duration_minutes": 15,
-		}, h.cookie(t, h.stub.ID), nil)
+		}, h.sessionCookie(t, h.stub.ID), nil)
 		if recStub.Code != http.StatusUnauthorized && recStub.Code != http.StatusForbidden {
 			t.Fatalf("expected stub user to be rejected with 401/403, got %d", recStub.Code)
 		}
@@ -154,8 +120,8 @@ func TestIsAdminFlagRules(t *testing.T) {
 
 func TestMaintenanceModeLifecycleAndEnforcement(t *testing.T) {
 	h := newMaintenanceHarness(t, "production", false, []string{"alex@example.com"})
-	adminCookie := h.cookie(t, h.alex.ID)
-	userCookie := h.cookie(t, h.sam.ID)
+	adminCookie := h.sessionCookie(t, h.alex.ID)
+	userCookie := h.sessionCookie(t, h.sam.ID)
 
 	// 1. Default disabled state on public GET /api/maintenance.
 	rec := h.do(t, http.MethodGet, "/api/maintenance", nil, nil, nil)

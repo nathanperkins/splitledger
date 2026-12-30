@@ -18,21 +18,10 @@ import (
 	"github.com/nathanperkins/splitledger/internal/push"
 )
 
-func subscribeUserForPush(t *testing.T, env *pushInviteEnv, userID, endpoint string) {
-	t.Helper()
-	resp, body := env.do(t, http.MethodPost, "/api/push/subscribe", map[string]any{
-		"endpoint": endpoint,
-		"keys":     map[string]string{"p256dh": "p256dh-" + userID, "auth": "auth-" + userID},
-	}, userID)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("subscribe %s failed (%d): %s", userID, resp.StatusCode, string(body))
-	}
-}
-
 func TestBulkEditPushNotifications(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
 
 	createExp := func(desc string, amt int64) api.ExpenseDetailDTO {
 		resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{
@@ -213,8 +202,8 @@ func TestBulkEditPushNotifications(t *testing.T) {
 
 func TestRestoreExpensePushNotification(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
 
 	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{
 		"payee":           "Blue Bottle",
@@ -327,8 +316,8 @@ func TestRestoreExpensePushNotification(t *testing.T) {
 
 func TestDeleteRefundPushNotification(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
 
 	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{
 		"payee":           "Amazon",
@@ -458,8 +447,8 @@ func TestDeleteRefundPushNotification(t *testing.T) {
 
 func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
 
 	// 1. Default split change notifies Sam with clear percent breakdown.
 	env.sender.reset()
@@ -684,9 +673,9 @@ func TestGroupSettingsAndDefaultSplitPushNotifications(t *testing.T) {
 
 func TestInviteAcceptAndMergeStubPushNotifications(t *testing.T) {
 	env := newPushInviteEnv(t, true)
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
-	subscribeUserForPush(t, env, env.jordan.ID, "https://push.example.com/jordan")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.jordan.ID, "https://push.example.com/jordan")
 
 	wantURL := "/groups/" + env.group.ID + "/settings"
 
@@ -821,10 +810,10 @@ func TestPushTestEndpoint(t *testing.T) {
 	}
 
 	// 4. Sends ONLY to caller's own subscriptions, prunes gone, and reports exact counts + last_error.
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-ok")
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-gone")
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex-fail")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam-other")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex-ok")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex-gone")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex-fail")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam-other")
 
 	env.sender.mu.Lock()
 	env.sender.errFor["https://push.example.com/alex-gone"] = push.ErrSubscriptionGone
@@ -888,9 +877,9 @@ func TestSettlementPushDeepLinks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add jordan: %v", err)
 	}
-	subscribeUserForPush(t, env, env.alex.ID, "https://push.example.com/alex")
-	subscribeUserForPush(t, env, env.sam.ID, "https://push.example.com/sam")
-	subscribeUserForPush(t, env, env.jordan.ID, "https://push.example.com/jordan")
+	env.subscribePush(t, env.alex.ID, "https://push.example.com/alex")
+	env.subscribePush(t, env.sam.ID, "https://push.example.com/sam")
+	env.subscribePush(t, env.jordan.ID, "https://push.example.com/jordan")
 
 	// Sam pays $100 split equally between Alex and Sam (Alex owes Sam $50; Jordan unaffected at $0).
 	resp, body := env.do(t, http.MethodPost, fmt.Sprintf("/api/groups/%s/expenses", env.group.ID), map[string]any{

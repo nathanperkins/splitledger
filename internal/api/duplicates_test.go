@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
@@ -13,16 +12,6 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 )
-
-func assertPrivateNoStoreHeaders(t *testing.T, code int, hdr http.Header, label string) {
-	t.Helper()
-	if cc := hdr.Get("Cache-Control"); cc != "private, no-store" {
-		t.Errorf("%s (status %d): Cache-Control = %q, want %q", label, code, cc, "private, no-store")
-	}
-	if !strings.Contains(hdr.Get("Vary"), "Cookie") {
-		t.Errorf("%s (status %d): Vary = %q, want to include Cookie", label, code, hdr.Get("Vary"))
-	}
-}
 
 func TestCheckDuplicatesAPI(t *testing.T) {
 	h := newTestHarness(t, "development", true, auth.OAuthConfig{})
@@ -42,7 +31,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	if unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated check-duplicates = %d, want 401", unauthRec.Code)
 	}
-	assertPrivateNoStoreHeaders(t, unauthRec.Code, unauthRec.Header(), "unauthenticated")
+	assertPrivateNoStoreHeaders(t, unauthRec.Header(), "unauthenticated")
 
 	// 2. Non-member 403 + cache headers enforced.
 	nonMemberRec := h.doJSON(t, http.MethodPost, checkURL, map[string]any{
@@ -53,7 +42,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	if nonMemberRec.Code != http.StatusForbidden {
 		t.Fatalf("non-member check-duplicates = %d, want 403", nonMemberRec.Code)
 	}
-	assertPrivateNoStoreHeaders(t, nonMemberRec.Code, nonMemberRec.Header(), "non-member")
+	assertPrivateNoStoreHeaders(t, nonMemberRec.Header(), "non-member")
 
 	// 3. Unknown group 404 + cache headers enforced.
 	notFoundRec := h.doJSON(t, http.MethodPost, "/api/groups/does-not-exist/expenses/check-duplicates", map[string]any{
@@ -64,7 +53,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 	if notFoundRec.Code != http.StatusNotFound {
 		t.Fatalf("unknown group check-duplicates = %d, want 404", notFoundRec.Code)
 	}
-	assertPrivateNoStoreHeaders(t, notFoundRec.Code, notFoundRec.Header(), "unknown group")
+	assertPrivateNoStoreHeaders(t, notFoundRec.Header(), "unknown group")
 
 	// 4. Invalid inputs return 422 + cache headers enforced.
 	invalidPayloads := []struct {
@@ -82,7 +71,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422 (body=%s)", tc.name, rec.Code, rec.Body.String())
 		}
-		assertPrivateNoStoreHeaders(t, rec.Code, rec.Header(), tc.name)
+		assertPrivateNoStoreHeaders(t, rec.Header(), tc.name)
 	}
 
 	// 5. CreateExpense persists import_fingerprint in SQLite.
@@ -161,7 +150,7 @@ func TestCheckDuplicatesAPI(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("check-duplicates = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
-		assertPrivateNoStoreHeaders(t, rec.Code, rec.Header(), "check-duplicates ok")
+		assertPrivateNoStoreHeaders(t, rec.Header(), "check-duplicates ok")
 		var out api.CheckDuplicatesResponse
 		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
 			t.Fatalf("decode response: %v", err)
@@ -320,7 +309,7 @@ func TestCheckDuplicatesRateLimit(t *testing.T) {
 			"amount_minor": 1000,
 		}, alexCookie)
 		if rec.Code == http.StatusTooManyRequests {
-			assertPrivateNoStoreHeaders(t, rec.Code, rec.Header(), "rate-limited")
+			assertPrivateNoStoreHeaders(t, rec.Header(), "rate-limited")
 			got429 = true
 			break
 		}

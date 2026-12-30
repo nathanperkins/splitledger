@@ -12,10 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
@@ -23,106 +20,63 @@ import (
 )
 
 type reconcileHarness struct {
-	router   *chi.Mux
-	db       *sql.DB
-	queries  *sqlc.Queries
-	sessions *auth.SessionManager
-	pushSvc  *push.Service
-	sender   *spyPushSender
-	guard    *api.ReconciliationGuard
-	admin    sqlc.User
-	member   sqlc.User
-	stubAdm  sqlc.User
-	groupID  string
+	testRouterBase
+	pushSvc *push.Service
+	sender  *spyPushSender
+	guard   *api.ReconciliationGuard
+	admin   sqlc.User
+	member  sqlc.User
+	stubAdm sqlc.User
+	groupID string
 }
 
 func newReconcileHarness(t *testing.T, adminEmails []string) *reconcileHarness {
 	t.Helper()
-	ctx := context.Background()
 
-	sqlDB := api.OpenTestDB(t)
-	store := newTestLocalStorage(t)
-	sessions := newTestSessionManager(t, false)
+	var (
+		pushSvc             *push.Service
+		sender              *spyPushSender
+		guard               *api.ReconciliationGuard
+		admin, member, stub sqlc.User
+		groupID             string
+	)
+	base := newTestRouterBase(t, "test", false, func(_ *sql.DB, queries *sqlc.Queries, deps *api.Deps) {
+		sender = &spyPushSender{}
+		pushSvc = push.NewService(push.NewSQLCStore(queries), sender, "test-vapid-public-key")
+		guard = &api.ReconciliationGuard{}
 
-	queries := sqlc.New(sqlDB)
-	sender := &spyPushSender{}
-	pushSvc := push.NewService(push.NewSQLCStore(queries), sender, "test-vapid-public-key")
-	guard := &api.ReconciliationGuard{}
+		now := db.NowRFC3339()
+		admin = seedTestUser(t, queries, "u_admin", "admin@example.com", "SecretAdminName", now)
+		member = seedTestUser(t, queries, "u_member", "member@example.com", "SecretMemberName", now)
+		stub = seedTestStubUser(t, queries, "u_stub", "stub-admin@example.com", "SecretStubName", now)
 
-	now := db.NowRFC3339()
-	admin := seedTestUser(t, queries, "u_admin", "admin@example.com", "SecretAdminName", now)
-	member := seedTestUser(t, queries, "u_member", "member@example.com", "SecretMemberName", now)
-	stubAdm, err := queries.CreateStubUser(ctx, sqlc.CreateStubUserParams{
-		ID: "u_stub", Email: "stub-admin@example.com", Name: "SecretStubName", CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed stub: %v", err)
-	}
+		// Subscribe both admin and non-admin member (and stub admin) to Web Push.
+		seedTestPushSubscription(t, queries, "sub_admin", admin.ID, "https://push.example.com/admin-device", "test-p256dh-key", "test-push-auth", now)
+		seedTestPushSubscription(t, queries, "sub_member", member.ID, "https://push.example.com/member-device", "test-p256dh-key", "test-push-auth", now)
+		seedTestPushSubscription(t, queries, "sub_stub", stub.ID, "https://push.example.com/stub-device", "test-p256dh-key", "test-push-auth", now)
 
-	// Subscribe both admin and non-admin member (and stub admin) to Web Push.
-	for _, sub := range []struct {
-		id, uid, ep string
-	}{
-		{"sub_admin", admin.ID, "https://push.example.com/admin-device"},
-		{"sub_member", member.ID, "https://push.example.com/member-device"},
-		{"sub_stub", stubAdm.ID, "https://push.example.com/stub-device"},
-	} {
-		if _, err := queries.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
-			ID: sub.id, UserID: sub.uid, Endpoint: sub.ep,
-			P256dh: "test-p256dh-key",
-			Auth:   "test-push-auth", UserAgent: "test", CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			t.Fatalf("seed push sub %s: %v", sub.id, err)
-		}
-	}
+		iconsJSON, _ := json.Marshal(ledger.StarterCategoryIcons())
+		grp := seedTestGroup(t, queries, "g_main", "SecretHouseholdName", "", string(iconsJSON), now,
+			testGroupMember{admin.ID, "member"},
+			testGroupMember{member.ID, "member"},
+		)
+		groupID = grp.ID
 
-	iconsJSON, _ := json.Marshal(ledger.StarterCategoryIcons())
-	grp, err := queries.CreateGroup(ctx, sqlc.CreateGroupParams{
-		ID: "g_main", Name: "SecretHouseholdName", DefaultSplitMode: "equal",
-		DefaultSplitConfigJson: "{}", CategoryIconsJson: string(iconsJSON),
-		SimplifyDebts: 1, CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed group: %v", err)
-	}
-	for _, uid := range []string{admin.ID, member.ID} {
-		if err := queries.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
-			GroupID: grp.ID, UserID: uid, Role: "member", JoinedAt: now,
-		}); err != nil {
-			t.Fatalf("add group member %s: %v", uid, err)
-		}
-	}
-
-	r, _ := api.NewRouter(api.Deps{
-		DB:                  sqlDB,
-		Queries:             queries,
-		Sessions:            sessions,
-		AdminEmails:         adminEmails,
-		Storage:             store,
-		Push:                pushSvc,
-		Env:                 "test",
-		DevAuth:             false,
-		ReconciliationGuard: guard,
+		deps.AdminEmails = adminEmails
+		deps.Push = pushSvc
+		deps.ReconciliationGuard = guard
 	})
 
 	return &reconcileHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		pushSvc:  pushSvc,
-		sender:   sender,
-		guard:    guard,
-		admin:    admin,
-		member:   member,
-		stubAdm:  stubAdm,
-		groupID:  grp.ID,
+		testRouterBase: base,
+		pushSvc:        pushSvc,
+		sender:         sender,
+		guard:          guard,
+		admin:          admin,
+		member:         member,
+		stubAdm:        stub,
+		groupID:        groupID,
 	}
-}
-
-func (h *reconcileHarness) cookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signTestSessionCookie(t, h.sessions, userID)
 }
 
 func (h *reconcileHarness) do(t *testing.T, method, path string, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
@@ -605,8 +559,8 @@ func TestReconciliationAlertDeduplicationEscalationAndRecurrence(t *testing.T) {
 
 func TestReconciliationAdminEndpointsAuthCSRFAndRateLimit(t *testing.T) {
 	h := newReconcileHarness(t, []string{"admin@example.com"})
-	adminCookie := h.cookie(t, h.admin.ID)
-	memberCookie := h.cookie(t, h.member.ID)
+	adminCookie := h.sessionCookie(t, h.admin.ID)
+	memberCookie := h.sessionCookie(t, h.member.ID)
 
 	// Unauthenticated => 401.
 	if rr := h.do(t, http.MethodGet, "/api/admin/reconciliation", nil, nil); rr.Code != http.StatusUnauthorized {

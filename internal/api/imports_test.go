@@ -9,7 +9,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"slices"
@@ -18,12 +17,10 @@ import (
 	"testing"
 
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/statement"
-	"github.com/nathanperkins/splitledger/internal/storage"
 	"google.golang.org/genai"
 	"google.golang.org/genai/interactions/models/apierrors"
 	"google.golang.org/genai/interactions/models/interactions"
@@ -41,15 +38,11 @@ func (s *spyStatementPDFExtractor) Extract(_ context.Context, _ statement.PDFExt
 }
 
 type importTestEnv struct {
-	sqlDB      *sql.DB
-	q          *sqlc.Queries
-	sessions   *auth.SessionManager
+	testServerBase
 	storageDir string
-	store      *storage.LocalStorage
 	pdfSpy     *spyStatementPDFExtractor
 	pushSpy    *spyPushSender
 	pushSvc    *push.Service
-	server     *httptest.Server
 	alex       sqlc.User
 	sam        sqlc.User
 	group      sqlc.Group
@@ -57,115 +50,58 @@ type importTestEnv struct {
 
 func newImportTestEnv(t *testing.T, enablePush bool) *importTestEnv {
 	t.Helper()
-	ctx := context.Background()
 
-	sqlDB := api.OpenTestDB(t)
-
-	dir := t.TempDir()
-	store, err := storage.NewLocalStorage(dir)
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	sessions := newTestSessionManager(t, false)
-
-	q := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-	alex := seedTestUser(t, q, "u_alex", "alex@example.com", "Alex", now)
-	sam := seedTestUser(t, q, "u_sam", "sam@example.com", "Sam", now)
-	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
-		ID:                     "g_home",
-		Name:                   "Household",
-		DefaultSplitMode:       "equal",
-		DefaultSplitConfigJson: "{}",
-		SimplifyDebts:          1,
-		CreatedAt:              now,
-	})
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
-	for _, uid := range []string{alex.ID, sam.ID} {
-		if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
-			GroupID:  group.ID,
-			UserID:   uid,
-			Role:     "member",
-			JoinedAt: now,
-		}); err != nil {
-			t.Fatalf("add member %s: %v", uid, err)
-		}
-	}
-
-	pdfSpy := &spyStatementPDFExtractor{
-		res: statement.ParseResult{
-			Source:     statement.SourcePDF,
-			ParserMode: statement.ModeGeminiPDF,
-			Rows: []statement.ParsedRow{
-				{Date: "2026-12-20", Description: "BILT DINING", AmountMinor: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
-			},
-		},
-	}
-
+	store, dir := newTestLocalStorageWithDir(t)
 	var (
+		pdfSpy  *spyStatementPDFExtractor
 		pushSpy *spyPushSender
 		pushSvc *push.Service
+		alex    sqlc.User
+		sam     sqlc.User
+		group   sqlc.Group
 	)
-	if enablePush {
-		pushSpy = &spyPushSender{errFor: map[string]error{}}
-		pushSvc = push.NewService(push.NewSQLCStore(q), pushSpy, "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U")
-		for _, sub := range []struct {
-			id, userID, ep string
-		}{
-			{"ps_alex", alex.ID, "https://push.example.com/alex"},
-			{"ps_sam", sam.ID, "https://push.example.com/sam"},
-		} {
-			if _, err := q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
-				ID:        sub.id,
-				UserID:    sub.userID,
-				Endpoint:  sub.ep,
-				P256dh:    "k_" + sub.userID,
-				Auth:      "a_" + sub.userID,
-				UserAgent: "test",
-				CreatedAt: now,
-				UpdatedAt: now,
-			}); err != nil {
-				t.Fatalf("insert push sub %s: %v", sub.id, err)
-			}
-		}
-	}
+	base := newTestServerBase(t, func(_ *sql.DB, q *sqlc.Queries, deps *api.Deps) {
+		now := db.NowRFC3339()
+		alex = seedTestUser(t, q, "u_alex", "alex@example.com", "Alex", now)
+		sam = seedTestUser(t, q, "u_sam", "sam@example.com", "Sam", now)
+		group = seedTestGroup(t, q, "g_home", "Household", "", "{}", now,
+			testGroupMember{alex.ID, "member"},
+			testGroupMember{sam.ID, "member"},
+		)
 
-	router, _ := api.NewRouter(api.Deps{
-		DB:           sqlDB,
-		Queries:      q,
-		Sessions:     sessions,
-		Storage:      store,
-		StatementPDF: pdfSpy,
-		Push:         pushSvc,
-		Env:          "test",
-		DevAuth:      true,
+		pdfSpy = &spyStatementPDFExtractor{
+			res: statement.ParseResult{
+				Source:     statement.SourcePDF,
+				ParserMode: statement.ModeGeminiPDF,
+				Rows: []statement.ParsedRow{
+					{Date: "2026-12-20", Description: "BILT DINING", AmountMinor: 4500, IsRefund: false, SuggestedTags: []string{"dining"}},
+				},
+			},
+		}
+
+		if enablePush {
+			pushSpy = &spyPushSender{errFor: map[string]error{}}
+			pushSvc = push.NewService(push.NewSQLCStore(q), pushSpy, "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U")
+			seedTestPushSubscription(t, q, "ps_alex", alex.ID, "https://push.example.com/alex", "k_"+alex.ID, "a_"+alex.ID, now)
+			seedTestPushSubscription(t, q, "ps_sam", sam.ID, "https://push.example.com/sam", "k_"+sam.ID, "a_"+sam.ID, now)
+		}
+
+		deps.Storage = store
+		deps.StatementPDF = pdfSpy
+		deps.Push = pushSvc
+		deps.DevAuth = true
 	})
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
 
 	return &importTestEnv{
-		sqlDB:      sqlDB,
-		q:          q,
-		sessions:   sessions,
-		storageDir: dir,
-		store:      store,
-		pdfSpy:     pdfSpy,
-		pushSpy:    pushSpy,
-		pushSvc:    pushSvc,
-		server:     srv,
-		alex:       alex,
-		sam:        sam,
-		group:      group,
+		testServerBase: base,
+		storageDir:     dir,
+		pdfSpy:         pdfSpy,
+		pushSpy:        pushSpy,
+		pushSvc:        pushSvc,
+		alex:           alex,
+		sam:            sam,
+		group:          group,
 	}
-}
-
-func (e *importTestEnv) cookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signTestSessionCookie(t, e.sessions, userID)
 }
 
 func (e *importTestEnv) assertNoStoredFiles(t *testing.T) {
@@ -188,12 +124,7 @@ func (e *importTestEnv) assertNoStoredFiles(t *testing.T) {
 
 func (e *importTestEnv) assertPrivateNoStore(t *testing.T, resp *http.Response) {
 	t.Helper()
-	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
-		t.Fatalf("Cache-Control = %q, want private, no-store", got)
-	}
-	if !strings.Contains(resp.Header.Get("Vary"), "Cookie") {
-		t.Fatalf("Vary header = %q, want Cookie", resp.Header.Get("Vary"))
-	}
+	assertPrivateNoStoreHeaders(t, resp.Header, resp.Request.Method+" "+resp.Request.URL.Path)
 }
 
 func (e *importTestEnv) uploadStatement(t *testing.T, userID, filename string, data []byte, allowGeminiField string, fileFirst bool, extraHeaders map[string]string) (*http.Response, []byte) {
