@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 69,
-      "reason": "Split 2687-line internal/api/mcp_write_tools.go into 7 cohesive files (mcp_write_tools.go, mcp_write_helpers.go, mcp_write_add_expenses.go, mcp_write_update_expenses.go, mcp_write_delete_restore.go, mcp_write_refunds.go, mcp_write_group_actions.go)"
+      "limit": 74,
+      "reason": "Split 2515-line internal/api/recurring.go into 6 cohesive files (recurring.go, recurring_helpers.go, recurring_crud.go, recurring_links_attach.go, recurring_links_detach.go, recurring_lifecycle.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 49818,
-      "reason": "+86 lines for package headers and import blocks across 6 new files splitting internal/api/mcp_write_tools.go (2687L -> 312L..520L)"
+      "limit": 49883,
+      "reason": "+65 lines for package headers and import blocks across 5 new files splitting internal/api/recurring.go (2515L -> 256L..632L)"
     },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 33,
@@ -34,7 +34,6 @@
     "internal/api/oauth_server_test.go": 1216,
     "internal/api/receipts_test.go": 1220,
     "internal/api/reconciliation.go": 1793,
-    "internal/api/recurring.go": 2515,
     "internal/api/recurring_export_test.go": 1125,
     "internal/api/recurring_management_test.go": 1218,
     "internal/api/refunds.go": 1942,
