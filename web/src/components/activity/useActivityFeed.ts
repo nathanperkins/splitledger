@@ -40,6 +40,7 @@ export function useActivityFeed({
   const [activities, setActivities] = useState<ActivityLogDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
   const lastActivityQueryKeyRef = useRef('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState('');
@@ -94,7 +95,7 @@ export function useActivityFeed({
       filters.source,
     ]);
     const isSilentRefresh =
-      hasLoadedOnce && lastActivityQueryKeyRef.current === requestKey;
+      hasLoadedOnceRef.current && lastActivityQueryKeyRef.current === requestKey;
     lastActivityQueryKeyRef.current = requestKey;
 
     const controller = new AbortController();
@@ -135,6 +136,7 @@ export function useActivityFeed({
         setServerMonthOptions(res.month_options);
         setHasOtherCategory(res.has_other_category);
         setLastResponseFiltered(requestIsFiltered);
+        hasLoadedOnceRef.current = true;
         setHasLoadedOnce(true);
         setLoading(false);
       })
@@ -146,6 +148,7 @@ export function useActivityFeed({
           setError(
             err instanceof Error ? err.message : 'Failed to load activity log.',
           );
+          hasLoadedOnceRef.current = true;
           setHasLoadedOnce(true);
           setLoading(false);
         }

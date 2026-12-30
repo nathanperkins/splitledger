@@ -44,10 +44,16 @@ export function ImportBatchItemsSection({
   const batchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    setPagedBatchItems(null);
+    setPagedBatchTotal(null);
+    setPagedBatchHasMore(false);
+    setBatchLoadingMore(false);
+    setBatchLoadError('');
     return () => {
       batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
     };
-  }, []);
+  }, [groupId, batchDraftId]);
 
   const batchItems = pagedBatchItems ?? previewBatchItems;
   const batchTotalItems = pagedBatchTotal ?? previewBatchTotalItems;

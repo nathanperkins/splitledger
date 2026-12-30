@@ -305,7 +305,7 @@ export function ImportView({
 
   const draftStats = useMemo(
     () => (activeDraft ? computeDraftStats(activeDraft, rowForms, draftMembers, group.currency) : null),
-    [activeDraft, rowForms, draftMembers],
+    [activeDraft, rowForms, draftMembers, group.currency],
   );
 
   const filteredRows = useMemo(
