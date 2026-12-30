@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useRef,
   useState,
   type Dispatch,
@@ -64,7 +65,7 @@ export function useItemDetailActions({
   const [confirmUnlinkRuleOpen, setConfirmUnlinkRuleOpen] = useState(false);
   const [unlinkRuleError, setUnlinkRuleError] = useState('');
 
-  const resetActionState = () => {
+  const resetActionState = useCallback(() => {
     actionEpochRef.current += 1;
     mutatingRefundIdsRef.current.clear();
     setMutatingRefundIds(new Set());
@@ -83,7 +84,7 @@ export function useItemDetailActions({
     setSelectedRuleId('');
     setPostingComment(false);
     setCommentText('');
-  };
+  }, []);
 
   const handleDeleteOrRestore = async () => {
     if (!detail || mutatingDeleteRef.current) {

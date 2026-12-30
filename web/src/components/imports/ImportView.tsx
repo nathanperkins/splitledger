@@ -220,7 +220,10 @@ export function ImportView({
       draftSeqRef.current += 1;
       activeDraftIdRef.current = null;
       ledgerController.abort();
+      // Abort whichever parse/draft request is currently in flight at unmount or group switch.
+      // oxlint-disable-next-line react-hooks/exhaustive-deps
       parseAbortRef.current?.abort();
+      // oxlint-disable-next-line react-hooks/exhaustive-deps
       draftAbortRef.current?.abort();
       mutationController.abort();
     };

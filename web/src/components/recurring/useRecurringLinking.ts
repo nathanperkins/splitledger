@@ -315,7 +315,7 @@ export function useRecurringLinking({
     });
   }, [detail?.instances]);
 
-  const instanceList = detail?.instances ?? [];
+  const instanceList = useMemo(() => detail?.instances ?? [], [detail?.instances]);
   const selectedInstances = useMemo(
     () => instanceList.filter((inst) => selectedInstanceIds.has(inst.id)),
     [instanceList, selectedInstanceIds],

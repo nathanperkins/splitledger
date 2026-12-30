@@ -128,6 +128,9 @@ export function ItemDetailView({
     onMutated,
   });
 
+  const { resetActionState } = actions;
+  const { resetEditState, isEditingRef } = edit;
+
   useEffect(() => {
     if (!focusRefundId) {
       lastScrolledRefundRef.current = null;
@@ -159,11 +162,11 @@ export function ItemDetailView({
     const mountedKey = `${groupId}:${expenseId}`;
     activeKeyRef.current = mountedKey;
     refreshSeqRef.current += 1;
-    actions.resetActionState();
+    resetActionState();
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
-    edit.resetEditState();
+    resetEditState();
     setAddRefundOpen(false);
     setConvertToRefundOpen(false);
     setCreateRecurringOpen(false);
@@ -192,10 +195,10 @@ export function ItemDetailView({
       activeKeyRef.current = '';
       controller.abort();
     };
-  }, [groupId, expenseId]);
+  }, [groupId, expenseId, resetActionState, resetEditState]);
 
   useEffect(() => {
-    if (refreshTick <= 0 || !detailLoadedRef.current || edit.isEditingRef.current) {
+    if (refreshTick <= 0 || !detailLoadedRef.current || isEditingRef.current) {
       return;
     }
     const mountedKey = `${groupId}:${expenseId}`;
@@ -208,7 +211,7 @@ export function ItemDetailView({
           !controller.signal.aborted &&
           activeKeyRef.current === mountedKey &&
           refreshSeqRef.current === seq &&
-          !edit.isEditingRef.current
+          !isEditingRef.current
         ) {
           setDetail(res);
         }
@@ -217,7 +220,7 @@ export function ItemDetailView({
         // Leave existing detail intact during silent live refreshes.
       });
     return () => controller.abort();
-  }, [groupId, expenseId, refreshTick]);
+  }, [groupId, expenseId, refreshTick, isEditingRef]);
 
   useEffect(() => {
     setFailedAttachmentIds({});

@@ -11,7 +11,7 @@
     "react/preserve-manual-memoization": "off",
     "react/refs": "off",
     "react/set-state-in-effect": "off",
-    "react-hooks/exhaustive-deps": "off",
+    "react-hooks/exhaustive-deps": "error",
     "react-hooks/rules-of-hooks": "error",
     "unicorn/no-useless-fallback-in-spread": "off"
   },

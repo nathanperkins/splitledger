@@ -76,13 +76,12 @@ export function SpendingTagsView({
   }, [groupId, scope, activeTag, activeUntagged]);
 
   const lastTagsQueryKeyRef = useRef('');
-
+  const hasDataRef = useRef(false);
+  hasDataRef.current = data !== null;
   useEffect(() => {
-    if (!groupId) {
-      return;
-    }
+    if (!groupId) return;
     const requestKey = JSON.stringify([groupId, scope, activeTag, activeUntagged]);
-    const isSilentRefresh = data !== null && lastTagsQueryKeyRef.current === requestKey;
+    const isSilentRefresh = hasDataRef.current && lastTagsQueryKeyRef.current === requestKey;
     lastTagsQueryKeyRef.current = requestKey;
     const controller = new AbortController();
     if (!isSilentRefresh) {
@@ -127,7 +126,7 @@ export function SpendingTagsView({
   const hasSelection = Boolean(activeUntagged || normalizedActiveTag);
   const matchesScope =
     data !== null && data.group_id === groupId && data.scope === scope;
-  const tagsList = matchesScope ? data.tags : [];
+  const tagsList = useMemo(() => (matchesScope ? data.tags : []), [matchesScope, data]);
 
   const detailMatches =
     matchesScope &&
@@ -181,7 +180,7 @@ export function SpendingTagsView({
     ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
   );
 
-  const allItems = detailMatches && data?.items ? data.items : [];
+  const allItems = useMemo(() => (detailMatches && data?.items ? data.items : []), [detailMatches, data]);
   const filteredItems = useMemo(
     () => filterSpendingItemsByCategory(allItems, selectedCategory),
     [allItems, selectedCategory],

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import {
   api,
   ApiError,
@@ -120,7 +120,7 @@ export function useItemDetailEdit({
     setPreviewNote('');
   };
 
-  const resetEditState = () => {
+  const resetEditState = useCallback(() => {
     editEpochRef.current += 1;
     setIsEditing(false);
     setEditMissingName(false);
@@ -130,7 +130,7 @@ export function useItemDetailEdit({
     setPreview(null);
     setPreviewNote('');
     setSaving(false);
-  };
+  }, []);
 
   const startEdit = () => {
     if (!detail) {
@@ -260,6 +260,7 @@ export function useItemDetailEdit({
     groupId,
     expenseId,
     contextKey,
+    activeKeyRef,
     editPayee,
     editDesc,
     editDate,
