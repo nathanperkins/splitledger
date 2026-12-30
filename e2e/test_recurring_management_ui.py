@@ -17,10 +17,6 @@ from harness import (
 )
 from nav_helpers import select_group
 
-DEFAULT_SHOT_DIR = pathlib.Path(
-    "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d2a8a706-daf3-4801-a271-f6a6d1d45105/scratch/recurring-shots"
-)
-
 
 def save_shot(page: Page, shot_dir: pathlib.Path, filename: str, *, full_page: bool = True) -> None:
     maybe_shot(page, shot_dir, filename, full_page=full_page)
@@ -364,7 +360,7 @@ def run_create_recurring_flows_test(
 
 
 def main() -> None:
-    shot_dir = get_shot_dir(default=DEFAULT_SHOT_DIR)
+    shot_dir = get_shot_dir()
     with run_server(
         temp_prefix="splitledger-e2e-rec-mgmt-",
         db_name="test.db",
