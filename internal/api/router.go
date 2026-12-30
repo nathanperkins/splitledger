@@ -24,6 +24,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/reconcile"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 )
@@ -49,7 +50,7 @@ type Deps struct {
 	MCPHistoryDays      int
 	MCPIconURL          string
 	Quota               *QuotaConfig
-	ReconciliationGuard *ReconciliationGuard
+	ReconciliationGuard *reconcile.Guard
 	GroupEvents         *GroupEventHub
 	ShutdownCtx         context.Context
 }
@@ -80,7 +81,7 @@ type server struct {
 	oauthTokenLimiter         *receiptRateLimiter
 	mcpLimiter                *receiptRateLimiter
 	reconciliationRunLimiter  *receiptRateLimiter
-	reconciliationGuard       *ReconciliationGuard
+	reconciliationGuard       *reconcile.Guard
 	groupEvents               *GroupEventHub
 	shutdownCtx               context.Context
 	sseHeartbeatInterval      time.Duration
@@ -149,7 +150,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	}
 	reconcileGuard := deps.ReconciliationGuard
 	if reconcileGuard == nil {
-		reconcileGuard = &ReconciliationGuard{}
+		reconcileGuard = &reconcile.Guard{}
 	}
 	groupEvents := deps.GroupEvents
 	if groupEvents == nil {

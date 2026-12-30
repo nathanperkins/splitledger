@@ -26,6 +26,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/reconcile"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
 	"github.com/nathanperkins/splitledger/internal/testdb"
@@ -392,7 +393,7 @@ type scenarioContext struct {
 	oauthState            *http.Cookie
 	allowedEmails         []string
 	adminEmails           []string
-	reconciliationGuard   *api.ReconciliationGuard
+	reconciliationGuard   *reconcile.Guard
 	env                   string
 	balanceBeforeDue      map[string]int64
 	receiptExtractor      receipt.Extractor
