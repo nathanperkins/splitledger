@@ -20,7 +20,6 @@
     "internal/api/convert_refund_test.go": 1248,
     "internal/api/export.go": 1566,
     "internal/api/groups.go": 1296,
-    "internal/api/imports_test.go": 2048,
     "internal/api/ledger_tx.go": 1914,
     "internal/api/mcp_extra_read_tools.go": 1634,
     "internal/api/mcp_extra_write_tools.go": 1620,
