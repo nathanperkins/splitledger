@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -164,46 +165,57 @@ func (s *server) readSplitwiseMultipartFile(w http.ResponseWriter, r *http.Reque
 	return data, filenameHint, fields, nil
 }
 
-func (s *server) handleInspectSplitwiseImport(w http.ResponseWriter, r *http.Request) {
+func (s *server) authorizeSplitwiseUpload(w http.ResponseWriter, r *http.Request, authErrMsg, rateLimitMsg string) (*sqlc.User, sqlc.Group, []byte, string, map[string]string, func(), bool) {
 	user, ok := auth.UserFromContext(r.Context())
 	if !ok {
 		writeProblemError(w, http.StatusUnauthorized, "authentication required")
-		return
+		return nil, sqlc.Group{}, nil, "", nil, nil, false
 	}
 	if s.deps.DB == nil || s.deps.Queries == nil {
 		writeProblemError(w, http.StatusServiceUnavailable, "database unavailable")
-		return
+		return nil, sqlc.Group{}, nil, "", nil, nil, false
 	}
-
 	groupID := strings.TrimSpace(chi.URLParam(r, "groupId"))
 	_, group, err := s.requireGroupMember(r.Context(), groupID)
 	if err != nil {
-		writeImportStatusError(w, err, "failed to authorize Splitwise inspect")
-		return
+		writeImportStatusError(w, err, authErrMsg)
+		return nil, sqlc.Group{}, nil, "", nil, nil, false
 	}
-
 	if allowed, retrySec := s.importLimiter.allow(user.ID); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-		writeProblemError(w, http.StatusTooManyRequests, "rate limit exceeded: please wait before inspecting more files")
-		return
+		writeProblemError(w, http.StatusTooManyRequests, rateLimitMsg)
+		return nil, sqlc.Group{}, nil, "", nil, nil, false
 	}
+	release := func() {}
 	if s.importSem != nil {
 		select {
 		case s.importSem <- struct{}{}:
-			defer func() { <-s.importSem }()
+			release = func() { <-s.importSem }
 		default:
 			w.Header().Set("Retry-After", "1")
 			writeProblemError(w, http.StatusServiceUnavailable, "statement parser is busy; please retry shortly")
-			return
+			return nil, sqlc.Group{}, nil, "", nil, nil, false
 		}
 	}
-
-	data, _, _, err := s.readSplitwiseMultipartFile(w, r)
-	defer func() { clear(data) }()
+	data, filenameHint, fields, err := s.readSplitwiseMultipartFile(w, r)
 	if err != nil {
+		clear(data)
+		release()
 		writeImportStatusError(w, err, "failed to read Splitwise upload")
+		return nil, sqlc.Group{}, nil, "", nil, nil, false
+	}
+	return user, group, data, filenameHint, fields, release, true
+}
+
+func (s *server) handleInspectSplitwiseImport(w http.ResponseWriter, r *http.Request) {
+	_, group, data, _, _, release, ok := s.authorizeSplitwiseUpload(
+		w, r, "failed to authorize Splitwise inspect", "rate limit exceeded: please wait before inspecting more files",
+	)
+	if !ok {
 		return
 	}
+	defer release()
+	defer func() { clear(data) }()
 
 	inspected, err := statement.InspectSplitwiseJSON(data)
 	if err != nil {
@@ -319,91 +331,70 @@ func parseOptionalBoolField(raw string, defaultVal bool, name string) (bool, err
 	return v, nil
 }
 
-func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Request) {
-	user, ok := auth.UserFromContext(r.Context())
-	if !ok {
-		writeProblemError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-	if s.deps.DB == nil || s.deps.Queries == nil {
-		writeProblemError(w, http.StatusServiceUnavailable, "database unavailable")
-		return
-	}
+type splitwiseImportOptions struct {
+	swGroupID              int64
+	friendUserIDs          []int64
+	dateFrom               string
+	dateTo                 string
+	includeSettlements     bool
+	includeOpeningBalance  bool
+	tempMemberMap          map[int64]string
+	excludedUsers          map[int64]bool
+	stubNamesByPlaceholder map[string]string
+	mapTargets             map[int64]string
+}
 
-	groupID := strings.TrimSpace(chi.URLParam(r, "groupId"))
-	_, group, err := s.requireGroupMember(r.Context(), groupID)
-	if err != nil {
-		writeImportStatusError(w, err, "failed to authorize Splitwise import")
-		return
-	}
+type splitwiseSettlementDupKey struct {
+	from   string
+	to     string
+	amount int64
+	date   string
+}
 
-	if allowed, retrySec := s.importLimiter.allow(user.ID); !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-		writeProblemError(w, http.StatusTooManyRequests, "rate limit exceeded: please wait before importing more statements")
-		return
-	}
-	if s.importSem != nil {
-		select {
-		case s.importSem <- struct{}{}:
-			defer func() { <-s.importSem }()
-		default:
-			w.Header().Set("Retry-After", "1")
-			writeProblemError(w, http.StatusServiceUnavailable, "statement parser is busy; please retry shortly")
-			return
-		}
-	}
+type splitwiseDraftRowContext struct {
+	targetCurrency         string
+	resolveUserID          func(string) string
+	existingSettlementKeys map[splitwiseSettlementDupKey]bool
+	merchantHistory        map[string][]string
+	categoryHistory        map[string]string
+	groupCats              []string
+	existing               []ledger.DuplicateExisting
+}
 
-	data, filenameHint, fields, err := s.readSplitwiseMultipartFile(w, r)
-	defer func() { clear(data) }()
-	if err != nil {
-		writeImportStatusError(w, err, "failed to read Splitwise upload")
-		return
-	}
-
+func parseSplitwiseImportOptions(fields map[string]string) (splitwiseImportOptions, error) {
 	swGroupIDStr := strings.TrimSpace(fields["splitwise_group_id"])
 	if swGroupIDStr == "" {
-		writeProblemError(w, http.StatusUnprocessableEntity, "splitwise_group_id is required")
-		return
+		return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("splitwise_group_id is required")
 	}
 	swGroupID, err := strconv.ParseInt(swGroupIDStr, 10, 64)
 	if err != nil || swGroupID < 0 {
-		writeProblemError(w, http.StatusUnprocessableEntity, "splitwise_group_id must be a non-negative integer")
-		return
+		return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("splitwise_group_id must be a non-negative integer")
 	}
-
 	var friendUserIDs []int64
 	if rawFriends := strings.TrimSpace(fields["friend_user_ids_json"]); rawFriends != "" {
 		if err := json.Unmarshal([]byte(rawFriends), &friendUserIDs); err != nil {
-			writeProblemError(w, http.StatusUnprocessableEntity, "friend_user_ids_json must be a JSON array of integer IDs")
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("friend_user_ids_json must be a JSON array of integer IDs")
 		}
 	}
-
 	rawMappings := make(map[string]SplitwiseMemberMappingAction)
 	if rawMapStr := strings.TrimSpace(fields["member_mappings_json"]); rawMapStr != "" {
 		if err := json.Unmarshal([]byte(rawMapStr), &rawMappings); err != nil {
-			writeProblemError(w, http.StatusUnprocessableEntity, "member_mappings_json must be a JSON object")
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("member_mappings_json must be a JSON object")
 		}
 	}
-
 	includeSettlements, err := parseOptionalBoolField(fields["include_settlements"], true, "include_settlements")
 	if err != nil {
-		writeImportStatusError(w, err, "invalid include_settlements")
-		return
+		return splitwiseImportOptions{}, err
 	}
 	includeOpeningBalance, err := parseOptionalBoolField(fields["include_opening_balance"], true, "include_opening_balance")
 	if err != nil {
-		writeImportStatusError(w, err, "invalid include_opening_balance")
-		return
+		return splitwiseImportOptions{}, err
 	}
-
 	dateFrom := strings.TrimSpace(fields["date_from"])
 	if dateFrom != "" {
 		validated, vErr := validateISODate(dateFrom)
 		if vErr != nil {
-			writeProblemError(w, http.StatusUnprocessableEntity, "invalid date_from: "+vErr.Error())
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("invalid date_from: " + vErr.Error())
 		}
 		dateFrom = validated
 	}
@@ -411,61 +402,52 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 	if dateTo != "" {
 		validated, vErr := validateISODate(dateTo)
 		if vErr != nil {
-			writeProblemError(w, http.StatusUnprocessableEntity, "invalid date_to: "+vErr.Error())
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity("invalid date_to: " + vErr.Error())
 		}
 		dateTo = validated
 	}
 
-	// Build temporary parser member map using placeholders for create_stub so we never create
-	// orphan stub rows when parsing fails or a stub has zero in-scope rows.
-	tempMemberMap := make(map[int64]string)
-	excludedUsers := make(map[int64]bool)
-	stubNamesByPlaceholder := make(map[string]string)
-	mapTargets := make(map[int64]string)
-
+	opts := splitwiseImportOptions{
+		swGroupID: swGroupID, friendUserIDs: friendUserIDs,
+		dateFrom: dateFrom, dateTo: dateTo,
+		includeSettlements: includeSettlements, includeOpeningBalance: includeOpeningBalance,
+		tempMemberMap: make(map[int64]string), excludedUsers: make(map[int64]bool),
+		stubNamesByPlaceholder: make(map[string]string), mapTargets: make(map[int64]string),
+	}
+	// Use placeholders for create_stub so we never create orphan stub rows on parse failure or zero in-scope rows.
 	for swIDStr, action := range rawMappings {
 		swID, pErr := strconv.ParseInt(strings.TrimSpace(swIDStr), 10, 64)
 		if pErr != nil || swID <= 0 {
-			writeProblemError(w, http.StatusUnprocessableEntity, fmt.Sprintf("invalid Splitwise user id %q in member_mappings_json", swIDStr))
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid Splitwise user id %q in member_mappings_json", swIDStr))
 		}
 		switch strings.ToLower(strings.TrimSpace(action.Action)) {
 		case "map":
 			uid := strings.TrimSpace(action.UserID)
 			if uid == "" {
-				writeProblemError(w, http.StatusUnprocessableEntity, fmt.Sprintf("member mapping for Splitwise user %d requires user_id", swID))
-				return
+				return splitwiseImportOptions{}, huma.Error422UnprocessableEntity(fmt.Sprintf("member mapping for Splitwise user %d requires user_id", swID))
 			}
-			tempMemberMap[swID] = uid
-			mapTargets[swID] = uid
+			opts.tempMemberMap[swID] = uid
+			opts.mapTargets[swID] = uid
 		case "create_stub":
 			name := sanitizeStubName(action.Name)
 			if name == "" {
-				writeProblemError(w, http.StatusUnprocessableEntity, fmt.Sprintf("placeholder name is required for Splitwise user %d", swID))
-				return
+				return splitwiseImportOptions{}, huma.Error422UnprocessableEntity(fmt.Sprintf("placeholder name is required for Splitwise user %d", swID))
 			}
 			placeholder := splitwiseStubPlaceholderPref + strconv.FormatInt(swID, 10)
-			tempMemberMap[swID] = placeholder
-			stubNamesByPlaceholder[placeholder] = name
+			opts.tempMemberMap[swID] = placeholder
+			opts.stubNamesByPlaceholder[placeholder] = name
 		case "skip":
-			excludedUsers[swID] = true
+			opts.excludedUsers[swID] = true
 		default:
-			writeProblemError(w, http.StatusUnprocessableEntity, fmt.Sprintf("invalid mapping action %q for Splitwise user %d", action.Action, swID))
-			return
+			return splitwiseImportOptions{}, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid mapping action %q for Splitwise user %d", action.Action, swID))
 		}
 	}
+	return opts, nil
+}
 
-	targetCurrency := strings.TrimSpace(group.Currency)
-	if targetCurrency == "" {
-		targetCurrency = ledger.DefaultCurrency
-	}
-	type fxCacheKey struct {
-		base, quote, date string
-	}
-	type fxCacheVal struct {
-		rate, effDate, source string
-	}
+func (s *server) parseSplitwiseJSONWithFX(ctx context.Context, userID string, data []byte, opts splitwiseImportOptions, targetCurrency string) (statement.SplitwiseParseResult, int, int, string) {
+	type fxCacheKey struct{ base, quote, date string }
+	type fxCacheVal struct{ rate, effDate, source string }
 	fxMemo := make(map[fxCacheKey]fxCacheVal)
 	var (
 		fxUnavailableErr bool
@@ -484,7 +466,7 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 			fxUnavailableErr = true
 			return "", "", "", errors.New("FX rate service unavailable")
 		}
-		rate, fxErr := s.getFXRateLimited(r.Context(), user.ID, baseCurrency, quoteCurrency, dateISO)
+		rate, fxErr := s.getFXRateLimited(ctx, userID, baseCurrency, quoteCurrency, dateISO)
 		if fxErr != nil {
 			var rlErr *fx.RateLimitError
 			if errors.As(fxErr, &rlErr) {
@@ -509,37 +491,213 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 	}
 
 	parsed, err := statement.ParseSplitwiseJSON(data, statement.SplitwiseParseOptions{
-		SplitwiseGroupID:      swGroupID,
-		FriendUserIDs:         friendUserIDs,
-		DateFrom:              dateFrom,
-		DateTo:                dateTo,
-		IncludeSettlements:    includeSettlements,
-		IncludeOpeningBalance: includeOpeningBalance,
-		MemberMap:             tempMemberMap,
-		ExcludedUserIDs:       excludedUsers,
-		TargetCurrency:        targetCurrency,
-		FXResolver:            fxResolver,
+		SplitwiseGroupID: opts.swGroupID, FriendUserIDs: opts.friendUserIDs,
+		DateFrom: opts.dateFrom, DateTo: opts.dateTo,
+		IncludeSettlements: opts.includeSettlements, IncludeOpeningBalance: opts.includeOpeningBalance,
+		MemberMap: opts.tempMemberMap, ExcludedUserIDs: opts.excludedUsers,
+		TargetCurrency: targetCurrency, FXResolver: fxResolver,
 	})
-	if err != nil {
-		if fxUnavailableErr {
-			writeProblemError(w, http.StatusServiceUnavailable, "FX rate service unavailable")
-			return
+	if err == nil {
+		return parsed, 0, 0, ""
+	}
+	if fxUnavailableErr {
+		return statement.SplitwiseParseResult{}, http.StatusServiceUnavailable, 0, "FX rate service unavailable"
+	}
+	if fxRateLimitErr != nil {
+		return statement.SplitwiseParseResult{}, http.StatusTooManyRequests, fxRateLimitErr.RetryAfterSec, fxRateLimitErr.Error()
+	}
+	if fxUpstreamErr {
+		return statement.SplitwiseParseResult{}, http.StatusBadGateway, 0, "failed to fetch exchange rate for Splitwise import"
+	}
+	return statement.SplitwiseParseResult{}, http.StatusUnprocessableEntity, 0, err.Error()
+}
+
+// createSplitwiseStubUsersTx creates stub user rows ONLY for placeholder IDs referenced by parsed rows.
+// They are intentionally NOT added to group_members until the draft is committed.
+func createSplitwiseStubUsersTx(ctx context.Context, q *sqlc.Queries, rows []statement.ParsedRow, stubNamesByPlaceholder map[string]string, now string) (map[string]string, map[string]string, []string, error) {
+	referenced := make(map[string]bool)
+	for _, row := range rows {
+		if strings.HasPrefix(row.PaidByUserID, splitwiseStubPlaceholderPref) {
+			referenced[row.PaidByUserID] = true
 		}
-		if fxRateLimitErr != nil {
-			if fxRateLimitErr.RetryAfterSec > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(fxRateLimitErr.RetryAfterSec))
+		if strings.HasPrefix(row.SettlementToUserID, splitwiseStubPlaceholderPref) {
+			referenced[row.SettlementToUserID] = true
+		}
+		for uid := range row.ExactMinor {
+			if strings.HasPrefix(uid, splitwiseStubPlaceholderPref) {
+				referenced[uid] = true
 			}
-			writeProblemError(w, http.StatusTooManyRequests, fxRateLimitErr.Error())
-			return
 		}
-		if fxUpstreamErr {
-			writeProblemError(w, http.StatusBadGateway, "failed to fetch exchange rate for Splitwise import")
-			return
+	}
+	stubKeys := make([]string, 0, len(referenced))
+	for ph := range referenced {
+		stubKeys = append(stubKeys, ph)
+	}
+	slices.Sort(stubKeys)
+	placeholderToReal := make(map[string]string, len(stubKeys))
+	stubNames := make(map[string]string, len(stubKeys))
+	createdStubIDs := make([]string, 0, len(stubKeys))
+	for _, ph := range stubKeys {
+		stubID := db.NewID()
+		stubUser, err := q.CreateStubUser(ctx, sqlc.CreateStubUserParams{
+			ID: stubID, Email: fmt.Sprintf("stub+%s@stub.splitledger.local", stubID),
+			Name: stubNamesByPlaceholder[ph], CreatedAt: now,
+		})
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		writeProblemError(w, http.StatusUnprocessableEntity, err.Error())
-		return
+		placeholderToReal[ph] = stubUser.ID
+		createdStubIDs = append(createdStubIDs, stubUser.ID)
+		stubNames[stubUser.ID] = stubUser.Name
+	}
+	return placeholderToReal, stubNames, createdStubIDs, nil
+}
+
+func insertSplitwiseDraftRowTx(ctx context.Context, q *sqlc.Queries, draftID string, idx int, row statement.ParsedRow, rc splitwiseDraftRowContext) (sqlc.ImportDraftRow, error) {
+	paidBy := rc.resolveUserID(row.PaidByUserID)
+	meta := row.Metadata
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	var (
+		isSettlementInt  int64
+		settlementToNull sql.NullString
+		settlementMethod string
+		splitMode        = "default"
+		splitCfgJSON     = "{}"
+		rowCategory      = ledger.DefaultFallbackCategory
+		normTags         []string
+		dupExpID         sql.NullString
+		dupReason        string
+		selectedInt      int64 = 1
+		fp               string
+	)
+	if row.IsSettlement {
+		isSettlementInt = 1
+		toID := rc.resolveUserID(row.SettlementToUserID)
+		settlementToNull = sql.NullString{String: toID, Valid: true}
+		settlementMethod = firstNonEmpty(row.SettlementMethod, "bank")
+		fp = ledger.ExpenseFingerprint(row.Date, row.AmountMinor, fmt.Sprintf("settlement:%s:%s:%s", paidBy, toID, settlementMethod))
+		if rc.existingSettlementKeys[splitwiseSettlementDupKey{from: paidBy, to: toID, amount: row.AmountMinor, date: row.Date}] {
+			dupReason, selectedInt = duplicateReasonExistingSettlement, 0
+		}
+		normTags = []string{}
+	} else {
+		fp = ledger.ExpenseFingerprint(row.Date, row.AmountMinor, row.Description)
+		if row.SplitMode == string(ledger.SplitExact) && len(row.ExactMinor) > 0 {
+			splitMode = string(ledger.SplitExact)
+			resolvedExact := make(map[string]int64, len(row.ExactMinor))
+			for uid, amt := range row.ExactMinor {
+				resolvedExact[rc.resolveUserID(uid)] += amt
+			}
+			splitCfgJSON = marshalJSONString(ImportSplitConfig{ExactMinor: resolvedExact}, "{}")
+		}
+		histTags, _ := ledger.SuggestTags(row.Description, rc.merchantHistory)
+		allTags := ledger.NormalizeTags(histTags)
+		rowCategory = ""
+		if hint := strings.TrimSpace(row.CategoryHint); hint != "" {
+			if resolved, rErr := ledger.ResolveCategory(hint, rc.groupCats); rErr == nil {
+				rowCategory = resolved
+			}
+		}
+		if rowCategory == "" {
+			rowCategory, _ = ledger.SuggestCategory(row.Description, allTags, rc.categoryHistory, rc.groupCats)
+		}
+		normTags = ledger.FilterCategoryDuplicateTags(allTags, rowCategory)
+		if len(normTags) > statement.MaxSuggestedTagsPerRow {
+			normTags = normTags[:statement.MaxSuggestedTagsPerRow]
+		}
+		if normTags == nil {
+			normTags = []string{}
+		}
+		matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
+			Description: row.Description, ExpenseDate: row.Date, AmountMinor: row.AmountMinor, Fingerprint: fp,
+		}, rc.existing)
+		if len(matches) > 0 {
+			dupExpID = sql.NullString{String: matches[0].ExpenseID, Valid: true}
+			dupReason, selectedInt = matches[0].Reason, 0
+		}
 	}
 
+	rm, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID: db.NewID(), DraftID: draftID, RowIndex: int64(idx), RowDate: row.Date,
+		Description: row.Description, AmountMinor: row.AmountMinor,
+		IsSettlement: isSettlementInt, SettlementToUserID: settlementToNull, SettlementMethod: settlementMethod,
+		Note: strings.TrimSpace(row.Note), Category: rowCategory,
+		TagsJson: marshalJSONString(normTags, "[]"), MetadataJson: marshalJSONString(meta, "{}"),
+		PaidByUserID: paidBy, SplitMode: splitMode, SplitConfigJson: splitCfgJSON,
+		Fingerprint: fp, DuplicateOfExpenseID: dupExpID, DuplicateReason: dupReason,
+		Selected:        selectedInt,
+		SourceCreatedAt: sql.NullString{String: row.SourceCreatedAt, Valid: row.SourceCreatedAt != ""},
+		SourceUpdatedAt: sql.NullString{String: row.SourceUpdatedAt, Valid: row.SourceUpdatedAt != ""},
+	})
+	if err != nil {
+		return sqlc.ImportDraftRow{}, err
+	}
+	rowCurr := firstNonEmpty(strings.TrimSpace(row.Currency), rc.targetCurrency)
+	var origAmtNull sql.NullInt64
+	var origCurrNull, fxRateNull, fxDateNull sql.NullString
+	var fxSource string
+	if row.OriginalAmountMinor != nil && strings.TrimSpace(row.OriginalCurrency) != "" {
+		origAmtNull = sql.NullInt64{Int64: *row.OriginalAmountMinor, Valid: true}
+		origCurrNull = sql.NullString{String: row.OriginalCurrency, Valid: true}
+		fxRateNull = sql.NullString{String: row.FXRate, Valid: strings.TrimSpace(row.FXRate) != ""}
+		fxDateNull = sql.NullString{String: row.FXRateDate, Valid: strings.TrimSpace(row.FXRateDate) != ""}
+		if row.FXSource != "manual" && row.FXSource != "frankfurter_v2" {
+			return sqlc.ImportDraftRow{}, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid fx_source %q for Splitwise row %q", row.FXSource, row.Description))
+		}
+		fxSource = row.FXSource
+	}
+	if rowCurr != rm.Currency || origAmtNull.Valid {
+		rm, err = q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
+			Currency: rowCurr, OriginalAmountMinor: origAmtNull, OriginalCurrency: origCurrNull,
+			FxRate: fxRateNull, FxRateDate: fxDateNull, FxSource: fxSource, ID: rm.ID, DraftID: draftID,
+		})
+		if err != nil {
+			return sqlc.ImportDraftRow{}, err
+		}
+	}
+	return rm, nil
+}
+
+// rewriteSplitwiseBalanceMap maps placeholder keys to real user IDs, omitting unmaterialized sentinels.
+func rewriteSplitwiseBalanceMap(raw map[string]int64, placeholderToReal map[string]string, resolveUserID func(string) string) map[string]int64 {
+	out := make(map[string]int64, len(raw))
+	for k, v := range raw {
+		if strings.HasPrefix(k, splitwiseStubPlaceholderPref) {
+			if _, ok := placeholderToReal[k]; !ok {
+				continue
+			}
+		}
+		out[resolveUserID(k)] += v
+	}
+	return out
+}
+
+func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Request) {
+	user, group, data, filenameHint, fields, release, ok := s.authorizeSplitwiseUpload(
+		w, r, "failed to authorize Splitwise import", "rate limit exceeded: please wait before importing more statements",
+	)
+	if !ok {
+		return
+	}
+	defer release()
+	defer func() { clear(data) }()
+
+	opts, err := parseSplitwiseImportOptions(fields)
+	if err != nil {
+		writeImportStatusError(w, err, "invalid Splitwise import options")
+		return
+	}
+	targetCurrency := firstNonEmpty(strings.TrimSpace(group.Currency), ledger.DefaultCurrency)
+	parsed, errStatus, retrySec, errMsg := s.parseSplitwiseJSONWithFX(r.Context(), user.ID, data, opts, targetCurrency)
+	if errStatus != 0 {
+		if retrySec > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		}
+		writeProblemError(w, errStatus, errMsg)
+		return
+	}
 	if err := r.Context().Err(); err != nil {
 		writeProblemError(w, http.StatusRequestTimeout, "import request canceled before saving draft")
 		return
@@ -551,11 +709,7 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		if txErr != nil {
 			return txErr
 		}
-		txGroupCurr := strings.TrimSpace(grp.Currency)
-		if txGroupCurr == "" {
-			txGroupCurr = ledger.DefaultCurrency
-		}
-		if txGroupCurr != targetCurrency {
+		if firstNonEmpty(strings.TrimSpace(grp.Currency), ledger.DefaultCurrency) != targetCurrency {
 			return huma.Error409Conflict("group currency changed during Splitwise import; please retry")
 		}
 		activeCount, txErr := q.CountActiveImportDraftsForOwner(ctx, caller.ID)
@@ -568,61 +722,21 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 				maxActiveImportDraftsPerUser,
 			))
 		}
-
 		members, txErr := loadGroupMembersData(ctx, q, grp.ID)
 		if txErr != nil {
 			return txErr
 		}
-		for swID, targetUID := range mapTargets {
+		for swID, targetUID := range opts.mapTargets {
 			if _, ok := members.Set[targetUID]; !ok {
 				return huma.Error422UnprocessableEntity(fmt.Sprintf("mapped user_id for Splitwise user %d is not a member of the target group", swID))
 			}
 		}
 
-		// Create stub user rows ONLY for placeholder IDs actually referenced by parsed rows.
-		// IMPORTANT: Do NOT add them to group_members yet — they join only on commit!
-		referencedPlaceholders := make(map[string]bool)
-		for _, row := range parsed.Rows {
-			if strings.HasPrefix(row.PaidByUserID, splitwiseStubPlaceholderPref) {
-				referencedPlaceholders[row.PaidByUserID] = true
-			}
-			if strings.HasPrefix(row.SettlementToUserID, splitwiseStubPlaceholderPref) {
-				referencedPlaceholders[row.SettlementToUserID] = true
-			}
-			for uid := range row.ExactMinor {
-				if strings.HasPrefix(uid, splitwiseStubPlaceholderPref) {
-					referencedPlaceholders[uid] = true
-				}
-			}
-		}
-
 		now := db.NowRFC3339()
-		placeholderToReal := make(map[string]string, len(referencedPlaceholders))
-		createdStubIDs := make([]string, 0, len(referencedPlaceholders))
-		stubNames := make(map[string]string, len(referencedPlaceholders))
-		stubKeys := make([]string, 0, len(referencedPlaceholders))
-		for ph := range referencedPlaceholders {
-			stubKeys = append(stubKeys, ph)
+		placeholderToReal, stubNames, createdStubIDs, txErr := createSplitwiseStubUsersTx(ctx, q, parsed.Rows, opts.stubNamesByPlaceholder, now)
+		if txErr != nil {
+			return txErr
 		}
-		slices.Sort(stubKeys)
-		for _, ph := range stubKeys {
-			stubID := db.NewID()
-			stubEmail := fmt.Sprintf("stub+%s@stub.splitledger.local", stubID)
-			stubName := stubNamesByPlaceholder[ph]
-			stubUser, createErr := q.CreateStubUser(ctx, sqlc.CreateStubUserParams{
-				ID:        stubID,
-				Email:     stubEmail,
-				Name:      stubName,
-				CreatedAt: now,
-			})
-			if createErr != nil {
-				return createErr
-			}
-			placeholderToReal[ph] = stubUser.ID
-			createdStubIDs = append(createdStubIDs, stubUser.ID)
-			stubNames[stubUser.ID] = stubUser.Name
-		}
-
 		resolveUserID := func(id string) string {
 			if realID, ok := placeholderToReal[id]; ok {
 				return realID
@@ -638,249 +752,54 @@ func (s *server) handleParseSplitwiseImport(w http.ResponseWriter, r *http.Reque
 		if txErr != nil {
 			return txErr
 		}
-		type settlementDupKey struct {
-			from   string
-			to     string
-			amount int64
-			date   string
-		}
-		existingSettlementKeys := make(map[settlementDupKey]bool, len(existingSts))
+		existingSettlementKeys := make(map[splitwiseSettlementDupKey]bool, len(existingSts))
 		for _, st := range existingSts {
-			existingSettlementKeys[settlementDupKey{
-				from:   st.FromUserID,
-				to:     st.ToUserID,
-				amount: st.AmountMinor,
-				date:   st.SettledDate,
-			}] = true
+			existingSettlementKeys[splitwiseSettlementDupKey{from: st.FromUserID, to: st.ToUserID, amount: st.AmountMinor, date: st.SettledDate}] = true
 		}
-
-		merchantHistory := buildMerchantHistory(activeExps)
-		categoryHistory := buildCategoryHistory(activeExps)
-		groupCats := parseGroupCategoriesJSON(grp.CategoriesJson)
-		existing := buildDuplicateExistingList(activeExps, members.Names)
 
 		warnings := parsed.Warnings
 		if warnings == nil {
 			warnings = []string{}
 		}
-		draftID := db.NewID()
 		draft, txErr := q.CreateImportDraft(ctx, sqlc.CreateImportDraftParams{
-			ID:            draftID,
-			OwnerUserID:   caller.ID,
-			TargetGroupID: grp.ID,
-			Source:        parsed.Source,
-			ParserMode:    parsed.ParserMode,
-			FilenameHint:  filenameHint,
-			WarningsJson:  marshalJSONString(warnings, "[]"),
-			CreatedAt:     now,
-			UpdatedAt:     now,
+			ID: db.NewID(), OwnerUserID: caller.ID, TargetGroupID: grp.ID,
+			Source: parsed.Source, ParserMode: parsed.ParserMode, FilenameHint: filenameHint,
+			WarningsJson: marshalJSONString(warnings, "[]"), CreatedAt: now, UpdatedAt: now,
 		})
 		if txErr != nil {
 			return txErr
 		}
-
+		rowCtx := splitwiseDraftRowContext{
+			targetCurrency: targetCurrency, resolveUserID: resolveUserID,
+			existingSettlementKeys: existingSettlementKeys,
+			merchantHistory:        buildMerchantHistory(activeExps),
+			categoryHistory:        buildCategoryHistory(activeExps),
+			groupCats:              parseGroupCategoriesJSON(grp.CategoriesJson),
+			existing:               buildDuplicateExistingList(activeExps, members.Names),
+		}
 		rowModels := make([]sqlc.ImportDraftRow, 0, len(parsed.Rows))
 		for i, row := range parsed.Rows {
-			paidBy := resolveUserID(row.PaidByUserID)
-			meta := row.Metadata
-			if meta == nil {
-				meta = map[string]string{}
-			}
-			metaJSON := marshalJSONString(meta, "{}")
-			note := strings.TrimSpace(row.Note)
-
-			var (
-				isSettlementInt  int64
-				settlementToNull sql.NullString
-				settlementMethod string
-				splitMode        = "default"
-				splitCfgJSON     = "{}"
-				rowCategory      = ledger.DefaultFallbackCategory
-				normTags         []string
-				dupExpID         sql.NullString
-				dupReason        string
-				selectedInt      int64 = 1
-				fp               string
-			)
-
-			if row.IsSettlement {
-				isSettlementInt = 1
-				toID := resolveUserID(row.SettlementToUserID)
-				settlementToNull = sql.NullString{String: toID, Valid: true}
-				settlementMethod = row.SettlementMethod
-				if settlementMethod == "" {
-					settlementMethod = "bank"
-				}
-				fp = ledger.ExpenseFingerprint(row.Date, row.AmountMinor, fmt.Sprintf("settlement:%s:%s:%s", paidBy, toID, settlementMethod))
-				if existingSettlementKeys[settlementDupKey{from: paidBy, to: toID, amount: row.AmountMinor, date: row.Date}] {
-					dupReason = duplicateReasonExistingSettlement
-					selectedInt = 0
-				}
-				normTags = []string{}
-			} else {
-				fp = ledger.ExpenseFingerprint(row.Date, row.AmountMinor, row.Description)
-				if row.SplitMode == string(ledger.SplitExact) && len(row.ExactMinor) > 0 {
-					splitMode = string(ledger.SplitExact)
-					resolvedExact := make(map[string]int64, len(row.ExactMinor))
-					for uid, amt := range row.ExactMinor {
-						resolvedExact[resolveUserID(uid)] += amt
-					}
-					splitCfgJSON = marshalJSONString(ImportSplitConfig{ExactMinor: resolvedExact}, "{}")
-				}
-
-				histTags, _ := ledger.SuggestTags(row.Description, merchantHistory)
-				allTags := ledger.NormalizeTags(histTags)
-
-				rowCategory = ""
-				if hint := strings.TrimSpace(row.CategoryHint); hint != "" {
-					if resolved, rErr := ledger.ResolveCategory(hint, groupCats); rErr == nil {
-						rowCategory = resolved
-					}
-				}
-				if rowCategory == "" {
-					rowCategory, _ = ledger.SuggestCategory(row.Description, allTags, categoryHistory, groupCats)
-				}
-				normTags = ledger.FilterCategoryDuplicateTags(allTags, rowCategory)
-				if len(normTags) > statement.MaxSuggestedTagsPerRow {
-					normTags = normTags[:statement.MaxSuggestedTagsPerRow]
-				}
-				if normTags == nil {
-					normTags = []string{}
-				}
-
-				matches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
-					Description: row.Description,
-					ExpenseDate: row.Date,
-					AmountMinor: row.AmountMinor,
-					Fingerprint: fp,
-				}, existing)
-				if len(matches) > 0 {
-					dupExpID = sql.NullString{String: matches[0].ExpenseID, Valid: true}
-					dupReason = matches[0].Reason
-					selectedInt = 0
-				}
-			}
-
-			rm, txErr := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
-				ID:                       db.NewID(),
-				DraftID:                  draft.ID,
-				RowIndex:                 int64(i),
-				RowDate:                  row.Date,
-				Payee:                    "",
-				Description:              row.Description,
-				AmountMinor:              row.AmountMinor,
-				IsRefund:                 0,
-				IsSettlement:             isSettlementInt,
-				SettlementToUserID:       settlementToNull,
-				SettlementMethod:         settlementMethod,
-				Note:                     note,
-				Category:                 rowCategory,
-				TagsJson:                 marshalJSONString(normTags, "[]"),
-				MetadataJson:             metaJSON,
-				PaidByUserID:             paidBy,
-				SplitMode:                splitMode,
-				SplitConfigJson:          splitCfgJSON,
-				Fingerprint:              fp,
-				DuplicateOfExpenseID:     dupExpID,
-				DuplicateReason:          dupReason,
-				ReplaceExisting:          0,
-				ReplaceExpenseID:         sql.NullString{},
-				SuggestedParentExpenseID: sql.NullString{},
-				Selected:                 selectedInt,
-				CommittedAt:              sql.NullString{},
-				CommittedExpenseID:       sql.NullString{},
-				CommittedRefundID:        sql.NullString{},
-				CommittedSettlementID:    sql.NullString{},
-				SourceCreatedAt:          sql.NullString{String: row.SourceCreatedAt, Valid: row.SourceCreatedAt != ""},
-				SourceUpdatedAt:          sql.NullString{String: row.SourceUpdatedAt, Valid: row.SourceUpdatedAt != ""},
-			})
-			if txErr != nil {
-				return txErr
-			}
-			rowCurr := strings.TrimSpace(row.Currency)
-			if rowCurr == "" {
-				rowCurr = targetCurrency
-			}
-			var (
-				origAmtNull  sql.NullInt64
-				origCurrNull sql.NullString
-				fxRateNull   sql.NullString
-				fxDateNull   sql.NullString
-				fxSource     string
-			)
-			if row.OriginalAmountMinor != nil && strings.TrimSpace(row.OriginalCurrency) != "" {
-				origAmtNull = sql.NullInt64{Int64: *row.OriginalAmountMinor, Valid: true}
-				origCurrNull = sql.NullString{String: row.OriginalCurrency, Valid: true}
-				if strings.TrimSpace(row.FXRate) != "" {
-					fxRateNull = sql.NullString{String: row.FXRate, Valid: true}
-				}
-				if strings.TrimSpace(row.FXRateDate) != "" {
-					fxDateNull = sql.NullString{String: row.FXRateDate, Valid: true}
-				}
-				if row.FXSource == "manual" || row.FXSource == "frankfurter_v2" {
-					fxSource = row.FXSource
-				} else {
-					return huma.Error422UnprocessableEntity(fmt.Sprintf("invalid fx_source %q for Splitwise row %q", row.FXSource, row.Description))
-				}
-			}
-			if rowCurr != rm.Currency || origAmtNull.Valid {
-				rm, txErr = q.SetImportDraftRowFX(ctx, sqlc.SetImportDraftRowFXParams{
-					Currency:            rowCurr,
-					OriginalAmountMinor: origAmtNull,
-					OriginalCurrency:    origCurrNull,
-					FxRate:              fxRateNull,
-					FxRateDate:          fxDateNull,
-					FxSource:            fxSource,
-					ID:                  rm.ID,
-					DraftID:             draft.ID,
-				})
-				if txErr != nil {
-					return txErr
-				}
+			rm, rowErr := insertSplitwiseDraftRowTx(ctx, q, draft.ID, i, row, rowCtx)
+			if rowErr != nil {
+				return rowErr
 			}
 			rowModels = append(rowModels, rm)
 		}
 
 		draftDTO := buildImportDraftDTO(draft, rowModels, activeExps)
-		pendingStubs, txErr := loadDraftPendingStubsTx(ctx, q, grp.ID, draft.ID)
-		if txErr != nil {
+		if draftDTO.PendingStubs, txErr = loadDraftPendingStubsTx(ctx, q, grp.ID, draft.ID); txErr != nil {
 			return txErr
 		}
-		draftDTO.PendingStubs = pendingStubs
-
-		// Rewrite placeholder keys in balance maps to real user IDs, omitting unmaterialized sentinels.
-		preBalances := make(map[string]int64, len(parsed.PreCutoffBalances))
-		for k, v := range parsed.PreCutoffBalances {
-			if strings.HasPrefix(k, splitwiseStubPlaceholderPref) {
-				if _, ok := placeholderToReal[k]; !ok {
-					continue
-				}
-			}
-			preBalances[resolveUserID(k)] += v
-		}
-		expectedBalances := make(map[string]int64, len(parsed.ExpectedPostImportBalances))
-		for k, v := range parsed.ExpectedPostImportBalances {
-			if strings.HasPrefix(k, splitwiseStubPlaceholderPref) {
-				if _, ok := placeholderToReal[k]; !ok {
-					continue
-				}
-			}
-			expectedBalances[resolveUserID(k)] += v
-		}
 		memberNames := make(map[string]string, len(members.Names)+len(stubNames))
-		for uid, nm := range members.Names {
-			memberNames[uid] = nm
-		}
-		for uid, nm := range stubNames {
-			memberNames[uid] = nm
-		}
+		maps.Copy(memberNames, members.Names)
+		maps.Copy(memberNames, stubNames)
 
 		resp = SplitwiseParseResponse{
 			Draft: draftDTO,
 			BalancePreview: SplitwiseBalancePreview{
 				Currency:                   targetCurrency,
-				PreCutoffBalances:          preBalances,
-				ExpectedPostImportBalances: expectedBalances,
+				PreCutoffBalances:          rewriteSplitwiseBalanceMap(parsed.PreCutoffBalances, placeholderToReal, resolveUserID),
+				ExpectedPostImportBalances: rewriteSplitwiseBalanceMap(parsed.ExpectedPostImportBalances, placeholderToReal, resolveUserID),
 				OpeningBalanceRowCount:     parsed.OpeningBalanceRowCount,
 				Skipped:                    parsed.Skipped,
 				CreatedStubUserIDs:         createdStubIDs,
