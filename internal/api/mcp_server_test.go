@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
@@ -23,12 +22,7 @@ import (
 const testMCPPublicURL = "https://ledger.example.com"
 
 type mcpTestHarness struct {
-	router      *chi.Mux
-	srvDB       *sql.DB
-	queries     *sqlc.Queries
-	sessions    *auth.SessionManager
-	alex        sqlc.User
-	sam         sqlc.User
+	internalAPITestBase
 	clientID    string
 	alexGrantID string
 	alexToken   string
@@ -49,60 +43,40 @@ func newMCPTestHarnessWithConfigure(
 ) *mcpTestHarness {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex := seedInternalTestUser(t, ctx, queries, "u_alex", "alex@example.com", "Alex", "alex-demo")
-	sam := seedInternalTestUser(t, ctx, queries, "u_sam", "sam@example.com", "Sam", "sam-demo")
-
-	sessions := newInternalTestSessions(t, false)
-	deps := Deps{
-		DB:             sqlDB,
-		Queries:        queries,
-		Sessions:       sessions,
-		AllowedEmails:  allowedEmails,
-		AdminEmails:    adminEmails,
-		Env:            "test",
-		MCPEnabled:     true,
-		PublicURL:      testMCPPublicURL,
-		MCPHistoryDays: historyDays,
-	}
-	if configure != nil {
-		configure(sqlDB, queries, &deps)
-	}
-
-	r, _ := NewRouter(deps)
+	base := newInternalAPITestBase(t, "test", "alex-demo", "sam-demo", func(sqlDB *sql.DB, queries *sqlc.Queries, deps *Deps) {
+		deps.AllowedEmails = allowedEmails
+		deps.AdminEmails = adminEmails
+		deps.MCPEnabled = true
+		deps.PublicURL = testMCPPublicURL
+		deps.MCPHistoryDays = historyDays
+		if configure != nil {
+			configure(sqlDB, queries, deps)
+		}
+	})
 
 	clientID := "cli_test_mcp"
-	_, err := queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
+	_, err := base.queries.CreateOAuthClient(ctx, sqlc.CreateOAuthClientParams{
 		ID:                      clientID,
 		ClientName:              "Gemini Test",
 		RedirectUrisJson:        `["https://oauth-redirect.googleusercontent.com/r/splitledger"]`,
 		GrantTypesJson:          `["authorization_code","refresh_token"]`,
 		Scope:                   "ledger:read ledger:write",
 		TokenEndpointAuthMethod: auth.OAuthAuthMethodNone,
-		CreatedAt:               now,
+		CreatedAt:               db.NowRFC3339(),
 	})
 	if err != nil {
 		t.Fatalf("create oauth client: %v", err)
 	}
 
-	alexGrantID, alexTok := seedOAuthGrant(t, queries, clientID, alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
-	_, samTok := seedOAuthGrant(t, queries, clientID, sam.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
+	alexGrantID, alexTok := seedOAuthGrant(t, base.queries, clientID, base.alex.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
+	_, samTok := seedOAuthGrant(t, base.queries, clientID, base.sam.ID, "ledger:read ledger:write", time.Now().UTC().Add(time.Hour))
 
 	return &mcpTestHarness{
-		router:      r,
-		srvDB:       sqlDB,
-		queries:     queries,
-		sessions:    sessions,
-		alex:        alex,
-		sam:         sam,
-		clientID:    clientID,
-		alexGrantID: alexGrantID,
-		alexToken:   alexTok,
-		samToken:    samTok,
+		internalAPITestBase: base,
+		clientID:            clientID,
+		alexGrantID:         alexGrantID,
+		alexToken:           alexTok,
+		samToken:            samTok,
 	}
 }
 
@@ -134,11 +108,6 @@ func seedOAuthGrant(t *testing.T, queries *sqlc.Queries, clientID, userID, scope
 		t.Fatalf("create oauth token: %v", err)
 	}
 	return grantID, accessToken
-}
-
-func (h *mcpTestHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signInternalSessionCookie(t, h.sessions, userID)
 }
 
 type jsonRPCResp struct {

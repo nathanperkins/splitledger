@@ -123,11 +123,6 @@ func TestGoogleOAuthCallbackSetsSecureCookieAndLinksVerifiedUser(t *testing.T) {
 func TestGoogleOAuthAllowedEmails(t *testing.T) {
 	newOAuthHarness := func(t *testing.T, allowed []string) *testHarness {
 		t.Helper()
-		sqlDB := api.OpenTestDB(t)
-
-		store := newTestLocalStorage(t)
-		sessions := newTestSessionManager(t, false)
-		queries := sqlc.New(sqlDB)
 		oauthCfg := auth.OAuthConfig{
 			ClientID:     "client-id",
 			ClientSecret: "client-secret",
@@ -153,16 +148,12 @@ func TestGoogleOAuthAllowedEmails(t *testing.T) {
 				}
 			},
 		}
-		r, _ := api.NewRouter(api.Deps{
-			DB:            sqlDB,
-			Queries:       queries,
-			Sessions:      sessions,
-			OAuth:         oauthCfg,
-			AllowedEmails: allowed,
-			Storage:       store,
-			Env:           "development",
-		})
-		return &testHarness{router: r, db: sqlDB, queries: queries, sessions: sessions, store: store}
+		return &testHarness{
+			testRouterBase: newTestRouterBase(t, "development", false, func(_ *sql.DB, _ *sqlc.Queries, deps *api.Deps) {
+				deps.OAuth = oauthCfg
+				deps.AllowedEmails = allowed
+			}),
+		}
 	}
 
 	t.Run("rejects unlisted email without creating user or cookie", func(t *testing.T) {

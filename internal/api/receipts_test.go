@@ -188,16 +188,6 @@ func doMultipartUpload(
 	return doMultipartUploadWithFields(t, h, path, fieldName, filename, partContentType, payload, nil, false, cookie)
 }
 
-func assertPrivateNoStoreVary(t *testing.T, rec *httptest.ResponseRecorder, label string) {
-	t.Helper()
-	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-store" {
-		t.Errorf("%s Cache-Control = %q, want private, no-store", label, cc)
-	}
-	if !strings.Contains(strings.ToLower(rec.Header().Get("Vary")), "cookie") {
-		t.Errorf("%s Vary = %q, want Cookie", label, rec.Header().Get("Vary"))
-	}
-}
-
 func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 	h := newReceiptTestHarness(t, nil)
 	g := mustCreateGroup(t, h, "Household", []string{h.sam.Email}, true, h.alex.ID)
@@ -211,7 +201,7 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 	if unauth.Code != http.StatusUnauthorized || !strings.Contains(unauth.Header().Get("Content-Type"), "application/problem+json") {
 		t.Fatalf("unauth scan = %d ct=%q body=%s", unauth.Code, unauth.Header().Get("Content-Type"), unauth.Body.String())
 	}
-	assertPrivateNoStoreVary(t, unauth, "unauth scan")
+	assertPrivateNoStoreHeaders(t, unauth.Header(), "unauth scan")
 
 	// Non-member -> 403 problem+json.
 	nonMember := doMultipartUpload(t, h, scanPath, "file", "r.jpg", "image/jpeg", sampleJPEG, jordanCookie)
@@ -307,7 +297,7 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("valid %s scan = %d: %s", tc.clientName, rec.Code, rec.Body.String())
 		}
-		assertPrivateNoStoreVary(t, rec, "scan "+tc.clientName)
+		assertPrivateNoStoreHeaders(t, rec.Header(), "scan "+tc.clientName)
 		var out api.ScanReceiptResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("decode scan response: %v", err)
@@ -329,7 +319,7 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 		if memberPreview.Code != http.StatusOK {
 			t.Fatalf("member preview %s = %d, want 200", out.PreviewURL, memberPreview.Code)
 		}
-		assertPrivateNoStoreVary(t, memberPreview, "member preview")
+		assertPrivateNoStoreHeaders(t, memberPreview.Header(), "member preview")
 		if disp := memberPreview.Header().Get("Content-Disposition"); disp != `inline; filename="`+out.AttachmentID+`"` {
 			t.Fatalf("preview Content-Disposition = %q", disp)
 		}
@@ -347,7 +337,7 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 		if nonMemberPreview.Code != http.StatusForbidden {
 			t.Fatalf("non-member preview %s = %d, want 403", out.PreviewURL, nonMemberPreview.Code)
 		}
-		assertPrivateNoStoreVary(t, nonMemberPreview, "non-member preview")
+		assertPrivateNoStoreHeaders(t, nonMemberPreview.Header(), "non-member preview")
 	}
 
 	// Missing attachment 404 and unauthenticated 401 also carry private, no-store + Vary: Cookie.
@@ -355,12 +345,12 @@ func TestReceiptScanAuthMimeDimensionsBoundaryAndFormats(t *testing.T) {
 	if missingPreview.Code != http.StatusNotFound {
 		t.Fatalf("missing preview = %d, want 404", missingPreview.Code)
 	}
-	assertPrivateNoStoreVary(t, missingPreview, "404 preview")
+	assertPrivateNoStoreHeaders(t, missingPreview.Header(), "404 preview")
 	unauthPreview := h.doJSON(t, http.MethodGet, "/api/attachments/00000000-0000-4000-8000-000000000000.jpg", nil, nil)
 	if unauthPreview.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth preview = %d, want 401", unauthPreview.Code)
 	}
-	assertPrivateNoStoreVary(t, unauthPreview, "401 preview")
+	assertPrivateNoStoreHeaders(t, unauthPreview.Header(), "401 preview")
 }
 
 func TestReceiptCrossGroupPreviewEditPatchSoftDeleteAndErrors(t *testing.T) {
@@ -658,7 +648,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	if unauthCfg.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth config = %d, want 401", unauthCfg.Code)
 	}
-	assertPrivateNoStoreVary(t, unauthCfg, "unauth config")
+	assertPrivateNoStoreHeaders(t, unauthCfg.Header(), "unauth config")
 
 	// Mock scanner reports gemini_configured=false, extraction_mode=mock.
 	mockH := newReceiptTestHarness(t, receipt.NewScanner("", ""))
@@ -666,7 +656,7 @@ func TestReceiptOptInAndConfig(t *testing.T) {
 	if cfgRec.Code != http.StatusOK {
 		t.Fatalf("mock config = %d: %s", cfgRec.Code, cfgRec.Body.String())
 	}
-	assertPrivateNoStoreVary(t, cfgRec, "mock config")
+	assertPrivateNoStoreHeaders(t, cfgRec.Header(), "mock config")
 	var cfgBody struct {
 		GeminiConfigured bool   `json:"gemini_configured"`
 		GeminiModel      string `json:"gemini_model"`

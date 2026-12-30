@@ -12,42 +12,17 @@ import (
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
-	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
 
 func setupItemCatAPITestDB(t *testing.T) (*httptest.Server, *auth.SessionManager, *sqlc.Queries, func(string, ...any), sqlc.User, sqlc.User, sqlc.User, string) {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("item-cat-api-test-secret-32byte!"), false)
-	if err != nil {
-		t.Fatalf("session manager: %v", err)
-	}
-	router, _ := NewRouter(Deps{
-		DB:       sqlDB,
-		Queries:  q,
-		Sessions: sessions,
-		Env:      "test",
-		DevAuth:  true,
-	})
-	ts := httptest.NewServer(router)
-	t.Cleanup(ts.Close)
+	ts, sqlDB, q, sessions := newInternalTestServer(t)
 
-	now := db.NowRFC3339()
-	createUser := func(id, email, name string) sqlc.User {
-		u, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: id, Email: email, Name: name, CreatedAt: now,
-		})
-		if err != nil {
-			t.Fatalf("create user %s: %v", name, err)
-		}
-		return u
-	}
-	alex := createUser("u-alex", "alex@example.com", "Alex")
-	sam := createUser("u-sam", "sam@example.com", "Sam")
-	eve := createUser("u-eve", "eve@example.com", "Eve")
+	alex := seedInternalTestUser(t, ctx, q, "u-alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u-sam", "sam@example.com", "Sam", "")
+	eve := seedInternalTestUser(t, ctx, q, "u-eve", "eve@example.com", "Eve", "")
 
 	resp, body := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups", map[string]any{
 		"name":           "Costco Crew",

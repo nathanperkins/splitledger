@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -18,19 +19,113 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 const testSessionSecret = "0123456789abcdef0123456789abcdef" //gitleaks:allow
 
-type testHarness struct {
+// testRouterBase holds the shared SQLite, sqlc, session, storage, and router
+// state for in-memory httptest.ResponseRecorder API test harnesses.
+type testRouterBase struct {
 	router   *chi.Mux
 	db       *sql.DB
 	queries  *sqlc.Queries
 	sessions *auth.SessionManager
 	store    *storage.LocalStorage
-	alex     sqlc.User
-	sam      sqlc.User
-	jordan   sqlc.User
+}
+
+func newTestRouterBase(
+	t *testing.T,
+	env string,
+	devAuth bool,
+	configure func(sqlDB *sql.DB, queries *sqlc.Queries, deps *api.Deps),
+) testRouterBase {
+	t.Helper()
+
+	sqlDB := testdb.Open(t)
+	store := newTestLocalStorage(t)
+	sessions := newTestSessionManager(t, env == "production")
+	queries := sqlc.New(sqlDB)
+
+	deps := api.Deps{
+		DB:       sqlDB,
+		Queries:  queries,
+		Sessions: sessions,
+		Storage:  store,
+		Env:      env,
+		DevAuth:  devAuth,
+	}
+	if configure != nil {
+		configure(sqlDB, queries, &deps)
+	}
+
+	r, _ := api.NewRouter(deps)
+	return testRouterBase{
+		router:   r,
+		db:       sqlDB,
+		queries:  queries,
+		sessions: sessions,
+		store:    store,
+	}
+}
+
+func (b *testRouterBase) sessionCookie(t *testing.T, userID string) *http.Cookie {
+	t.Helper()
+	return signTestSessionCookie(t, b.sessions, userID)
+}
+
+// testServerBase holds the shared SQLite, sqlc, session, and httptest.Server
+// state for real-HTTP API test environments. Callers that register additional
+// t.Cleanup hooks after newTestServerBase run before server.Close (LIFO).
+type testServerBase struct {
+	sqlDB    *sql.DB
+	q        *sqlc.Queries
+	sessions *auth.SessionManager
+	server   *httptest.Server
+}
+
+func newTestServerBase(
+	t *testing.T,
+	configure func(sqlDB *sql.DB, queries *sqlc.Queries, deps *api.Deps),
+) testServerBase {
+	t.Helper()
+
+	sqlDB := testdb.Open(t)
+	q := sqlc.New(sqlDB)
+	sessions := newTestSessionManager(t, false)
+
+	deps := api.Deps{
+		DB:       sqlDB,
+		Queries:  q,
+		Sessions: sessions,
+		Env:      "test",
+	}
+	if configure != nil {
+		configure(sqlDB, q, &deps)
+	}
+
+	router, _ := api.NewRouter(deps)
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	return testServerBase{
+		sqlDB:    sqlDB,
+		q:        q,
+		sessions: sessions,
+		server:   srv,
+	}
+}
+
+func (b *testServerBase) cookie(t *testing.T, userID string) *http.Cookie {
+	t.Helper()
+	return signTestSessionCookie(t, b.sessions, userID)
+}
+
+type testHarness struct {
+	testRouterBase
+	alex   sqlc.User
+	sam    sqlc.User
+	jordan sqlc.User
 }
 
 // newTestHarness builds the standard three-user (Alex, Sam, Jordan) API test
@@ -53,49 +148,39 @@ func newTestHarnessWithConfigure(
 ) *testHarness {
 	t.Helper()
 
-	sqlDB := api.OpenTestDB(t)
-	store := newTestLocalStorage(t)
-	sessions := newTestSessionManager(t, env == "production")
+	var alex, sam, jordan sqlc.User
+	base := newTestRouterBase(t, env, devAuth, func(sqlDB *sql.DB, queries *sqlc.Queries, deps *api.Deps) {
+		now := db.NowRFC3339()
+		alex = seedTestUser(t, queries, "u_alex", "alex@example.com", "Alex", now)
+		sam = seedTestUser(t, queries, "u_sam", "sam@example.com", "Sam", now)
+		jordan = seedTestUser(t, queries, "u_jordan", "jordan@example.com", "Jordan", now)
+		if configure != nil {
+			configure(sqlDB, queries, deps)
+		}
+	})
 
-	queries := sqlc.New(sqlDB)
-	now := db.NowRFC3339()
-
-	alex := seedTestUser(t, queries, "u_alex", "alex@example.com", "Alex", now)
-	sam := seedTestUser(t, queries, "u_sam", "sam@example.com", "Sam", now)
-	jordan := seedTestUser(t, queries, "u_jordan", "jordan@example.com", "Jordan", now)
-
-	deps := api.Deps{
-		DB:       sqlDB,
-		Queries:  queries,
-		Sessions: sessions,
-		Storage:  store,
-		Env:      env,
-		DevAuth:  devAuth,
-	}
-	if configure != nil {
-		configure(sqlDB, queries, &deps)
-	}
-
-	r, _ := api.NewRouter(deps)
 	return &testHarness{
-		router:   r,
-		db:       sqlDB,
-		queries:  queries,
-		sessions: sessions,
-		store:    store,
-		alex:     alex,
-		sam:      sam,
-		jordan:   jordan,
+		testRouterBase: base,
+		alex:           alex,
+		sam:            sam,
+		jordan:         jordan,
 	}
 }
 
-func newTestLocalStorage(t *testing.T) *storage.LocalStorage {
+func newTestLocalStorageWithDir(t *testing.T) (*storage.LocalStorage, string) {
 	t.Helper()
-	store, err := storage.NewLocalStorage(t.TempDir())
+	dir := t.TempDir()
+	store, err := storage.NewLocalStorage(dir)
 	if err != nil {
 		t.Fatalf("open storage: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	return store, dir
+}
+
+func newTestLocalStorage(t *testing.T) *storage.LocalStorage {
+	t.Helper()
+	store, _ := newTestLocalStorageWithDir(t)
 	return store
 }
 
@@ -110,13 +195,97 @@ func newTestSessionManager(t *testing.T, secure bool) *auth.SessionManager {
 
 func seedTestUser(t *testing.T, queries *sqlc.Queries, id, email, name, createdAt string) sqlc.User {
 	t.Helper()
+	return seedTestUserWithVenmo(t, queries, id, email, name, "", createdAt)
+}
+
+func seedTestUserWithVenmo(t *testing.T, queries *sqlc.Queries, id, email, name, venmoHandle, createdAt string) sqlc.User {
+	t.Helper()
 	u, err := queries.CreateUser(context.Background(), sqlc.CreateUserParams{
-		ID: id, Email: email, Name: name, CreatedAt: createdAt,
+		ID: id, Email: email, Name: name, VenmoHandle: venmoHandle, CreatedAt: createdAt,
 	})
 	if err != nil {
 		t.Fatalf("seed %s: %v", name, err)
 	}
 	return u
+}
+
+func seedTestStubUser(t *testing.T, queries *sqlc.Queries, id, email, name, createdAt string) sqlc.User {
+	t.Helper()
+	u, err := queries.CreateStubUser(context.Background(), sqlc.CreateStubUserParams{
+		ID: id, Email: email, Name: name, CreatedAt: createdAt,
+	})
+	if err != nil {
+		t.Fatalf("seed stub %s: %v", name, err)
+	}
+	return u
+}
+
+type testGroupMember struct {
+	userID string
+	role   string
+}
+
+func seedTestGroup(t *testing.T, queries *sqlc.Queries, id, name, icon, categoryIconsJSON, createdAt string, members ...testGroupMember) sqlc.Group {
+	t.Helper()
+	ctx := context.Background()
+	group, err := queries.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     id,
+		Name:                   name,
+		Icon:                   icon,
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CategoryIconsJson:      categoryIconsJSON,
+		CreatedAt:              createdAt,
+	})
+	if err != nil {
+		t.Fatalf("seed group %s: %v", name, err)
+	}
+	for _, m := range members {
+		if err := queries.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+			GroupID:  group.ID,
+			UserID:   m.userID,
+			Role:     m.role,
+			JoinedAt: createdAt,
+		}); err != nil {
+			t.Fatalf("add group member %s: %v", m.userID, err)
+		}
+	}
+	return group
+}
+
+func seedTestPushSubscription(t *testing.T, queries *sqlc.Queries, id, userID, endpoint, p256dh, pushAuth, createdAt string) {
+	t.Helper()
+	if _, err := queries.UpsertPushSubscription(context.Background(), sqlc.UpsertPushSubscriptionParams{
+		ID:        id,
+		UserID:    userID,
+		Endpoint:  endpoint,
+		P256dh:    p256dh,
+		Auth:      pushAuth,
+		UserAgent: "test",
+		CreatedAt: createdAt,
+		UpdatedAt: createdAt,
+	}); err != nil {
+		t.Fatalf("seed push sub %s: %v", id, err)
+	}
+}
+
+func assertPrivateNoStoreHeaders(t *testing.T, hdr http.Header, label string) {
+	t.Helper()
+	if got := hdr.Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("%s: Cache-Control = %q, want private, no-store", label, got)
+	}
+	hasVaryCookie := false
+	for _, v := range hdr.Values("Vary") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "Cookie") {
+				hasVaryCookie = true
+			}
+		}
+	}
+	if !hasVaryCookie {
+		t.Errorf("%s: Vary = %v, want Cookie", label, hdr.Values("Vary"))
+	}
 }
 
 func signTestSessionCookie(t *testing.T, sessions *auth.SessionManager, userID string) *http.Cookie {
@@ -226,11 +395,6 @@ func doServerJSON(
 		t.Fatalf("%s %s failed: %v", method, path, err)
 	}
 	return resp, data
-}
-
-func (h *testHarness) sessionCookie(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signTestSessionCookie(t, h.sessions, userID)
 }
 
 func (h *testHarness) doJSON(t *testing.T, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {

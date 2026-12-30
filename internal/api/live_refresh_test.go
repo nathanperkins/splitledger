@@ -3,16 +3,15 @@ package api_test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
-	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
@@ -118,8 +117,7 @@ func TestGroupEventHub(t *testing.T) {
 }
 
 type liveRefreshTestEnv struct {
-	server   *httptest.Server
-	sessions *auth.SessionManager
+	testServerBase
 	hub      *api.GroupEventHub
 	alex     sqlc.User
 	sam      sqlc.User
@@ -130,73 +128,38 @@ type liveRefreshTestEnv struct {
 
 func newLiveRefreshTestEnv(t *testing.T) *liveRefreshTestEnv {
 	t.Helper()
-	ctx := context.Background()
-	sqlDB := api.OpenTestDB(t)
-	q := sqlc.New(sqlDB)
-	sessions := newTestSessionManager(t, false)
-	now := db.NowRFC3339()
-
-	alex := seedTestUser(t, q, db.NewID(), "alex@example.com", "Alex", now)
-	sam := seedTestUser(t, q, db.NewID(), "sam@example.com", "Sam", now)
-	outsider := seedTestUser(t, q, db.NewID(), "pat@example.com", "Pat", now)
-	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
-		ID:                     db.NewID(),
-		Name:                   "Household",
-		Icon:                   "🏠",
-		DefaultSplitMode:       "equal",
-		DefaultSplitConfigJson: "{}",
-		SimplifyDebts:          1,
-		CategoryIconsJson:      "{}",
-		CreatedAt:              now,
-	})
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
-	for _, m := range []struct {
-		id   string
-		role string
-	}{{alex.ID, "owner"}, {sam.ID, "member"}} {
-		if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
-			GroupID:  group.ID,
-			UserID:   m.id,
-			Role:     m.role,
-			JoinedAt: now,
-		}); err != nil {
-			t.Fatalf("add member: %v", err)
-		}
-	}
-
 	shutdownCtx, cancel := context.WithCancel(context.Background())
 	hub := api.NewGroupEventHub()
-	router, _ := api.NewRouter(api.Deps{
-		DB:          sqlDB,
-		Queries:     q,
-		Sessions:    sessions,
-		Env:         "test",
-		GroupEvents: hub,
-		ShutdownCtx: shutdownCtx,
+	var (
+		alex, sam, outsider sqlc.User
+		group               sqlc.Group
+	)
+	base := newTestServerBase(t, func(_ *sql.DB, q *sqlc.Queries, deps *api.Deps) {
+		now := db.NowRFC3339()
+		alex = seedTestUser(t, q, db.NewID(), "alex@example.com", "Alex", now)
+		sam = seedTestUser(t, q, db.NewID(), "sam@example.com", "Sam", now)
+		outsider = seedTestUser(t, q, db.NewID(), "pat@example.com", "Pat", now)
+		group = seedTestGroup(t, q, db.NewID(), "Household", "🏠", "{}", now,
+			testGroupMember{alex.ID, "owner"},
+			testGroupMember{sam.ID, "member"},
+		)
+		deps.GroupEvents = hub
+		deps.ShutdownCtx = shutdownCtx
 	})
-	ts := httptest.NewServer(router)
+	// Registered after newTestServerBase so LIFO cleanup stops SSE streams before server.Close.
 	t.Cleanup(func() {
 		cancel()
 		hub.Close()
-		ts.Close()
 	})
 	return &liveRefreshTestEnv{
-		server:   ts,
-		sessions: sessions,
-		hub:      hub,
-		alex:     alex,
-		sam:      sam,
-		outsider: outsider,
-		group:    group,
-		cancel:   cancel,
+		testServerBase: base,
+		hub:            hub,
+		alex:           alex,
+		sam:            sam,
+		outsider:       outsider,
+		group:          group,
+		cancel:         cancel,
 	}
-}
-
-func (e *liveRefreshTestEnv) cookieFor(t *testing.T, userID string) *http.Cookie {
-	t.Helper()
-	return signTestSessionCookie(t, e.sessions, userID)
 }
 
 func (e *liveRefreshTestEnv) doJSON(t *testing.T, method, path string, body any, userID string) (*http.Response, []byte) {
@@ -211,7 +174,7 @@ func (e *liveRefreshTestEnv) openSSE(t *testing.T, ctx context.Context, path, us
 		t.Fatalf("new sse request: %v", err)
 	}
 	if userID != "" {
-		req.AddCookie(e.cookieFor(t, userID))
+		req.AddCookie(e.cookie(t, userID))
 	}
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/push"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 type debounceSpyEvent struct {
@@ -74,27 +74,15 @@ type debounceTestFixture struct {
 func newDebounceFixture(t *testing.T, enablePush bool) *debounceTestFixture {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := openTestDB(t)
+	sqlDB := testdb.Open(t)
 
 	q := sqlc.New(sqlDB)
-	sessions, err := auth.NewSessionManager([]byte("debounce-test-secret-32-bytes!!!"), false)
-	if err != nil {
-		t.Fatalf("sessions: %v", err)
-	}
+	sessions := newInternalTestSessions(t, false)
 	now := db.NowRFC3339()
 
-	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_alex", Email: "alex@example.com", Name: "Alex", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create alex: %v", err)
-	}
-	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_sam", Email: "sam@example.com", Name: "Sam", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create sam: %v", err)
-	}
-	jordan, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "u_jordan", Email: "jordan@example.com", Name: "Jordan", CreatedAt: now})
-	if err != nil {
-		t.Fatalf("create jordan: %v", err)
-	}
+	alex := seedInternalTestUser(t, ctx, q, "u_alex", "alex@example.com", "Alex", "")
+	sam := seedInternalTestUser(t, ctx, q, "u_sam", "sam@example.com", "Sam", "")
+	jordan := seedInternalTestUser(t, ctx, q, "u_jordan", "jordan@example.com", "Jordan", "")
 
 	groupA, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
 		ID: "g_a", Name: "Household", Icon: "🏠",
@@ -169,34 +157,7 @@ func newDebounceFixture(t *testing.T, enablePush bool) *debounceTestFixture {
 
 func (f *debounceTestFixture) doJSON(t *testing.T, method, path, userID string, body any) (*http.Response, []byte) {
 	t.Helper()
-	var buf bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&buf).Encode(body); err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-	}
-	req, err := http.NewRequest(method, f.srv.URL+path, &buf)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if userID != "" {
-		tok, err := f.sessions.Sign(userID)
-		if err != nil {
-			t.Fatalf("sign session: %v", err)
-		}
-		req.AddCookie(f.sessions.BuildCookie(tok))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var out bytes.Buffer
-	if _, err := out.ReadFrom(resp.Body); err != nil {
-		t.Fatalf("read response: %v", err)
-	}
-	return resp, out.Bytes()
+	return doInternalServerJSON(t, f.srv.URL, f.sessions, userID, method, path, body)
 }
 
 func (f *debounceTestFixture) countPending(t *testing.T) int {

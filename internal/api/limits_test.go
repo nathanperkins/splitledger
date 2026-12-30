@@ -25,6 +25,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/receipt"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
+	"github.com/nathanperkins/splitledger/internal/testdb"
 )
 
 func makeTinyJPEG(t *testing.T) []byte {
@@ -233,7 +234,7 @@ func (s *quotaPDFStub) Extract(_ context.Context, _ statement.PDFExtractRequest)
 func setupQuotaTestServer(t *testing.T, quota QuotaConfig, fxSrvURL string, recExt receipt.Extractor, pdfExt statement.PDFExtractor) (http.Handler, *sqlc.Queries, *storage.LocalStorage, string, sqlc.User, *http.Cookie, string) {
 	t.Helper()
 	ctx := context.Background()
-	sqlDB := OpenTestDB(t)
+	sqlDB := testdb.Open(t)
 	store, rootDir := newInternalTestStorage(t)
 	sessions := newInternalTestSessions(t, false)
 	queries := sqlc.New(sqlDB)
@@ -523,7 +524,7 @@ func TestFXEndpointUncachedRateLimitAllowsCacheHits(t *testing.T) {
 
 func TestRunAttachmentGCConservativeSafety(t *testing.T) {
 	ctx := context.Background()
-	sqlDB := OpenTestDB(t)
+	sqlDB := testdb.Open(t)
 	store, rootDir := newInternalTestStorage(t)
 
 	queries := sqlc.New(sqlDB)
