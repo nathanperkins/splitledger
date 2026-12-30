@@ -11,17 +11,13 @@ import sqlite3
 from playwright.sync_api import Page, expect, sync_playwright
 
 from harness import (
-    assert_no_horizontal_overflow as _assert_no_horizontal_overflow,
+    assert_no_horizontal_overflow,
     attach_error_listeners,
     get_shot_dir,
     maybe_shot,
     run_server,
 )
 from nav_helpers import open_app_menu
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    _assert_no_horizontal_overflow(page, label, check_dialog=True)
 
 
 def seed_oauth_grants(db_path: pathlib.Path) -> None:
@@ -166,7 +162,7 @@ def run_tests(base_url: str, db_path: pathlib.Path, shot_dir: pathlib.Path | Non
         expect(ro_card.locator(".badge")).to_have_text("Read")
         expect(ro_card.get_by_text("Never")).to_be_visible()
 
-        assert_no_horizontal_overflow(page, "desktop-light-connected-apps")
+        assert_no_horizontal_overflow(page, "desktop-light-connected-apps", check_dialog=True)
         maybe_shot(page, shot_dir, "desktop-connected-apps-light.png")
 
         # 1-click Copy confirmation.
@@ -212,7 +208,7 @@ def run_tests(base_url: str, db_path: pathlib.Path, shot_dir: pathlib.Path | Non
         dark_dialog = dark_page.locator("dialog[open]").first
         expect(dark_dialog.locator(".connected-app-card", has_text="Gemini")).to_be_visible()
         expect(dark_dialog.locator(".connected-app-card", has_text="Expense Insights Bot")).to_be_visible()
-        assert_no_horizontal_overflow(dark_page, "desktop-dark-connected-apps")
+        assert_no_horizontal_overflow(dark_page, "desktop-dark-connected-apps", check_dialog=True)
         maybe_shot(dark_page, shot_dir, "desktop-connected-apps-dark.png")
 
         # Clipboard failure fallback message check.
@@ -240,7 +236,7 @@ def run_tests(base_url: str, db_path: pathlib.Path, shot_dir: pathlib.Path | Non
         open_connected_apps(mobile_page)
         mobile_dialog = mobile_page.locator("dialog[open]").first
         expect(mobile_dialog.locator(".connected-app-card")).to_have_count(2)
-        assert_no_horizontal_overflow(mobile_page, "mobile-connected-apps")
+        assert_no_horizontal_overflow(mobile_page, "mobile-connected-apps", check_dialog=True)
         maybe_shot(mobile_page, shot_dir, "mobile-connected-apps.png")
 
         # Revoke failure shows inline error alert inside ConfirmDialog.
@@ -263,7 +259,7 @@ def run_tests(base_url: str, db_path: pathlib.Path, shot_dir: pathlib.Path | Non
             c.get_by_role("button", name="Revoke access").click()
             expect(c).to_be_hidden()
         expect(mobile_dialog.get_by_text("No AI apps are connected to your account yet.")).to_be_visible()
-        assert_no_horizontal_overflow(mobile_page, "mobile-connected-apps-empty")
+        assert_no_horizontal_overflow(mobile_page, "mobile-connected-apps-empty", check_dialog=True)
         mobile_ctx.close()
 
         # 4. Verify menu entry is hidden when mcp_enabled is false.

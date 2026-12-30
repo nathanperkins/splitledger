@@ -9,7 +9,13 @@ import pathlib
 from PIL import Image, ImageDraw
 from playwright.sync_api import Page, expect, sync_playwright
 
-from harness import maybe_shot, parse_screenshots_arg, run_server, wait_for_img_loaded
+from harness import (
+    attach_error_listeners,
+    maybe_shot,
+    parse_screenshots_arg,
+    run_server,
+    wait_for_img_loaded,
+)
 
 
 def generate_receipt_jpeg(path: pathlib.Path, title: str, accent: tuple[int, int, int]) -> pathlib.Path:
@@ -55,8 +61,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         browser = p.chromium.launch()
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
-        page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        attach_error_listeners(page, console_errors, page_errors)
 
         dev_login(page, base_url)
 

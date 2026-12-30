@@ -10,7 +10,7 @@ import pathlib
 from PIL import Image, ImageDraw
 from playwright.sync_api import Page, expect, sync_playwright
 
-from harness import maybe_shot, parse_screenshots_arg, run_server
+from harness import attach_error_listeners, maybe_shot, parse_screenshots_arg, run_server
 
 
 def make_receipt_bytes(label: str) -> bytes:
@@ -74,8 +74,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         # 1. Signed-out ?share_error=too_large banner + Android PWA share_id IndexedDB handoff surviving sign-in.
         anon_ctx = browser.new_context(viewport={"width": 1280, "height": 900})
         apage = anon_ctx.new_page()
-        apage.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
-        apage.on("pageerror", lambda err: page_errors.append(str(err)))
+        attach_error_listeners(apage, console_errors, page_errors)
         apage.goto(f"{base_url}/?share_error=too_large", wait_until="networkidle")
         assert "share_error=" not in apage.url
         expect(apage.get_by_text("Shared files exceeded the 14 MiB total upload limit.")).to_be_visible(timeout=10_000)
@@ -97,8 +96,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         # 2. Multi-group Target group switching + multi-file staging & queue flows via Android share_id.
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
-        page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        attach_error_listeners(page, console_errors, page_errors)
 
         page.goto(base_url, wait_until="networkidle")
         page.get_by_role("button", name="Alex", exact=False).first.click()

@@ -8,16 +8,12 @@ import re
 from playwright.sync_api import Page, expect, sync_playwright
 
 from harness import (
-    assert_no_horizontal_overflow as _assert_no_horizontal_overflow,
+    assert_no_horizontal_overflow,
     attach_error_listeners,
     get_shot_dir,
     maybe_shot,
     run_server,
 )
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    _assert_no_horizontal_overflow(page, label, tolerance=1)
 
 
 def assert_dialog_no_horizontal_overflow(dlg_locator, page: Page, label: str) -> None:
@@ -418,7 +414,7 @@ def run() -> None:
             dlg_mobile.get_by_role("button", name="Cancel").click()
 
             page.goto(f"{base_url}/groups/{group_id}/expenses/{parent['id']}", wait_until="networkidle")
-            assert_no_horizontal_overflow(page, "parent expense detail (390px)")
+            assert_no_horizontal_overflow(page, "parent expense detail (390px)", tolerance=1)
 
             browser.close()
 
