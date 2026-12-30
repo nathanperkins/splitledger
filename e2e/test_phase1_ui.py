@@ -287,6 +287,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             add_dlg = page.get_by_role("dialog", name="Add Expense")
             payee_input = add_dlg.get_by_label("Payee (optional)")
             payee_input.fill("Draft Cafe")
+            expect(add_dlg).to_have_attribute("closedby", "closerequest")
             page.keyboard.press("Escape")
             discard_dlg = page.get_by_role("dialog", name="Discard unsaved changes?")
             expect(discard_dlg).to_be_visible()

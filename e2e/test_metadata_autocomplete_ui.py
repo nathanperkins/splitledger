@@ -183,7 +183,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(meta_list).to_contain_text("warranty_ref")
         expect(meta_list).to_contain_text("WR-42")
         expect(meta_list).not_to_contain_text("Split paper towels")
-        expect(page.locator("body")).to_contain_text("Updated metadata")
+        expect(page.locator(".edit-diff-list")).to_contain_text(
+            "Metadata: -note, order_id: CST-9001 → CST-9002, +warranty_ref=WR-42"
+        )
 
         page.emulate_media(color_scheme="dark")
         wait_for_animations(page, ".detail-card")

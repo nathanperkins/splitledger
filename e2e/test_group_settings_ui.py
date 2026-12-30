@@ -152,7 +152,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Edit group name, icon (via emoji picker), and Simplify Debts -> updates pill & persists across reload.
             name_input.fill("Home Sweet Home")
-            settings_panel.get_by_role("button", name=re.compile(r"^Choose emoji")).click()
+            settings_panel.get_by_role("form", name="General").get_by_role("button", name=re.compile(r"^Choose emoji")).click()
             emoji_picker = page.get_by_role("dialog", name="Choose icon emoji")
             expect(emoji_picker).to_be_visible()
             emoji_picker.get_by_role("group", name="Common expense icon presets").locator("button", has_text="✈️").click()

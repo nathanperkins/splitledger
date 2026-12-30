@@ -268,7 +268,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(all_rows.filter(has_text="Trash Service")).to_have_count(0)
 
             filter_bar.get_by_role("button", name="Recurring rules", exact=True).click()
-            expect(all_rows.filter(has_text="set Trash Service ($45.00) to repeat monthly")).to_be_visible()
+            recurring_group = page.locator(".activity-group-card").filter(
+                has_text="Alex created 7 recurring bills and linked 3 expenses"
+            )
+            expect(recurring_group).to_be_visible()
+            expect(recurring_group).to_contain_text("10× recurring")
+            recurring_group.get_by_role("button", name="Show 10 items").click()
+            expect(
+                recurring_group.locator(".activity-group-child").filter(
+                    has_text="set Trash Service ($45.00) to repeat monthly"
+                )
+            ).to_be_visible()
 
             # Clear filters restores full list and returns focus to #activity-search
             clear_btn = filter_bar.get_by_role("button", name="Clear filters")

@@ -319,7 +319,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(setup_card).to_be_visible()
         expect(setup_card.get_by_text("Existing group history detected:")).to_be_visible()
         expect(setup_card.get_by_text("1 deleted skipped")).to_be_visible()
-        expect(setup_card.get_by_text("1 non-USD skipped")).to_be_visible()
+        expect(setup_card.get_by_text("1 unsupported currency skipped")).to_be_visible()
 
         # Verify Non-group friend filter works and then switch back to Oak Street Apt.
         group_select = setup_card.get_by_label("Splitwise group to import")
