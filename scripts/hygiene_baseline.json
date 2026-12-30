@@ -54,7 +54,6 @@
     "web/src/components/groups/GroupSettingsView.tsx": 1413,
     "web/src/components/ledger/SettlementDetailView.tsx": 836,
     "web/src/components/recurring/CreateRecurringDialog.tsx": 910,
-    "web/src/components/recurring/RecurringDetailView.tsx": 2017,
     "web/src/components/spending/SpendingTagsView.tsx": 890,
     "web/src/lib/splitDraft.test.ts": {
       "limit": 1182,
