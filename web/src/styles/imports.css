@@ -438,7 +438,7 @@
 }
 
 .import-compact-row.is-warning {
-  border-color: var(--color-danger);
+  border-color: var(--color-danger-border);
   background-color: var(--color-surface);
   background-color: #291818;
 }
@@ -494,7 +494,7 @@
 .import-compact-error {
   grid-column: 2 / -1;
   font-size: 0.8125rem;
-  color: var(--color-danger);
+  color: var(--color-danger-fg);
   margin: 0;
 }
 

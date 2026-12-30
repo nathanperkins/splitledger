@@ -261,6 +261,10 @@ jobs:
         working-directory: web
         run: pnpm run --if-present lint
 
+      - name: Run frontend CSS lint (stylelint)
+        working-directory: web
+        run: pnpm run lint:css
+
       - name: Run frontend tests (if configured)
         working-directory: web
         run: pnpm run --if-present test
