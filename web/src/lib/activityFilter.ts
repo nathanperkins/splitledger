@@ -283,3 +283,49 @@ export function filterActivities(
 ): ActivityLogDTO[] {
   return filterIndexedActivities(buildActivityFilterIndex(activities), filters);
 }
+
+export function buildActivityQueryKey(
+  groupId: string,
+  filters: Pick<ActivityFilterState, 'query' | 'category' | 'actorId' | 'month' | 'source'>,
+): string {
+  return JSON.stringify([
+    groupId,
+    filters.query.trim(),
+    filters.category,
+    filters.actorId,
+    filters.month,
+    filters.source,
+  ]);
+}
+
+export interface ActivityLiveStatusParams {
+  loading: boolean;
+  isQueryPending: boolean;
+  error: string;
+  isFiltered: boolean;
+  hasMore: boolean;
+  activitiesLength: number;
+  totalCount: number;
+}
+
+export function formatActivityLiveStatus({
+  loading,
+  isQueryPending,
+  error,
+  isFiltered,
+  hasMore,
+  activitiesLength,
+  totalCount,
+}: ActivityLiveStatusParams): string {
+  if (loading || (isQueryPending && !error)) {
+    return 'Updating activity log…';
+  }
+  if (error && isQueryPending) {
+    return '';
+  }
+  const noun = totalCount === 1 ? 'activity' : 'activities';
+  if (isFiltered || hasMore) {
+    return `Showing ${activitiesLength} of ${totalCount} ${noun}`;
+  }
+  return `Showing all ${totalCount} ${noun}`;
+}

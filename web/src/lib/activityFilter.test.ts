@@ -4,7 +4,9 @@ import { describe, it } from 'node:test';
 import type { ActivityLogDTO } from '../api/client.ts';
 import {
   DEFAULT_ACTIVITY_FILTERS,
+  buildActivityQueryKey,
   filterActivities,
+  formatActivityLiveStatus,
   hasActiveActivityFilters,
   matchesActivitySearch,
 } from './activityFilter.ts';
@@ -73,5 +75,131 @@ describe('activityFilter source filtering', () => {
     assert.ok(web1);
     assert.equal(matchesActivitySearch(mcp1, 'gemini'), true);
     assert.equal(matchesActivitySearch(web1, 'gemini'), false);
+  });
+});
+
+describe('buildActivityQueryKey', () => {
+  it('trims search query whitespace and differentiates group and filter dimensions', () => {
+    const base = buildActivityQueryKey('grp-1', DEFAULT_ACTIVITY_FILTERS);
+    assert.equal(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, query: '   ' }),
+      base,
+    );
+    assert.equal(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, query: '  trash  ' }),
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, query: 'trash' }),
+    );
+    assert.notEqual(buildActivityQueryKey('grp-2', DEFAULT_ACTIVITY_FILTERS), base);
+    assert.notEqual(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, category: 'refunds' }),
+      base,
+    );
+    assert.notEqual(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, actorId: 'user-sam' }),
+      base,
+    );
+    assert.notEqual(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, month: '2026-12' }),
+      base,
+    );
+    assert.notEqual(
+      buildActivityQueryKey('grp-1', { ...DEFAULT_ACTIVITY_FILTERS, source: 'mcp' }),
+      base,
+    );
+  });
+});
+
+describe('formatActivityLiveStatus', () => {
+  it('reports updating synchronously while a new query is pending even before loading flips true', () => {
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: true,
+        error: '',
+        isFiltered: true,
+        hasMore: false,
+        activitiesLength: 20,
+        totalCount: 20,
+      }),
+      'Updating activity log…',
+    );
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: true,
+        isQueryPending: false,
+        error: '',
+        isFiltered: false,
+        hasMore: false,
+        activitiesLength: 20,
+        totalCount: 20,
+      }),
+      'Updating activity log…',
+    );
+  });
+
+  it('clears the status message when a pending query fails so it does not announce stale counts', () => {
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: true,
+        error: 'Network error',
+        isFiltered: true,
+        hasMore: false,
+        activitiesLength: 20,
+        totalCount: 20,
+      }),
+      '',
+    );
+  });
+
+  it('formats filtered, paginated, unfiltered, and singular counts', () => {
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: false,
+        error: '',
+        isFiltered: true,
+        hasMore: false,
+        activitiesLength: 3,
+        totalCount: 3,
+      }),
+      'Showing 3 of 3 activities',
+    );
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: false,
+        error: '',
+        isFiltered: false,
+        hasMore: true,
+        activitiesLength: 50,
+        totalCount: 72,
+      }),
+      'Showing 50 of 72 activities',
+    );
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: false,
+        error: '',
+        isFiltered: false,
+        hasMore: false,
+        activitiesLength: 12,
+        totalCount: 12,
+      }),
+      'Showing all 12 activities',
+    );
+    assert.equal(
+      formatActivityLiveStatus({
+        loading: false,
+        isQueryPending: false,
+        error: '',
+        isFiltered: false,
+        hasMore: false,
+        activitiesLength: 1,
+        totalCount: 1,
+      }),
+      'Showing all 1 activity',
+    );
   });
 });

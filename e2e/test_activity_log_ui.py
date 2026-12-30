@@ -243,9 +243,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Category pills
             filter_bar.get_by_role("button", name="Refunds", exact=True).click()
             expect(filter_bar.get_by_role("button", name="Refunds", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(all_rows.filter(has_text="changed default split")).to_have_count(0)
             expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             refund_count = all_rows.count()
             refund_events = count_activity_events()
+            assert refund_count > 0
             assert 0 < refund_events < total_events, f"Expected filtered refund subset, got {refund_events}/{total_events}"
             expect(live_region).to_have_text(
                 f"Showing {refund_events} of {refund_events} {'activity' if refund_events == 1 else 'activities'}"
@@ -257,6 +259,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             filter_bar.get_by_role("button", name="Settlements", exact=True).click()
             expect(filter_bar.get_by_role("button", name="Settlements", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(all_rows.filter(has=page.locator(".badge", has_text=re.compile(r"refund")))).to_have_count(0)
             expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             settled_count = all_rows.count()
             assert 0 < settled_count < total_rows
@@ -330,10 +333,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
             assert len(month_values) >= 1, "Expected at least one month option"
             month_select.select_option(value=month_values[0])
+            expect(page.locator("#panel-activity .month-divider")).to_have_count(1)
             expect(live_region).to_have_text(re.compile(r"^Showing [1-9]\d* of [1-9]\d* activit(y|ies)$"))
             month_count = all_rows.count()
             assert month_count > 0
-            expect(page.locator("#panel-activity .month-divider")).to_have_count(1)
             if len(month_values) > 1:
                 assert month_count < total_rows
 
