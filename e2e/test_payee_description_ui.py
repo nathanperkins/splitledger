@@ -8,16 +8,12 @@ import pathlib
 from playwright.sync_api import Page, expect, sync_playwright
 
 from harness import (
-    assert_no_horizontal_overflow as _assert_no_horizontal_overflow,
+    assert_no_horizontal_overflow,
     attach_error_listeners,
     get_shot_dir,
     maybe_shot,
     run_server,
 )
-
-
-def assert_no_horizontal_overflow(page: Page, label: str) -> None:
-    _assert_no_horizontal_overflow(page, label, tolerance=1, use_client_width=True)
 
 
 def save_shot(page: Page, shot_dir: pathlib.Path | None, filename: str) -> None:
@@ -52,7 +48,9 @@ def run() -> None:
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("button", name="Alex").click()
             expect(page.get_by_role("button", name="+ Add Expense")).to_be_visible()
-            assert_no_horizontal_overflow(page, "desktop initial light")
+            assert_no_horizontal_overflow(
+                page, "desktop initial light", tolerance=1, use_client_width=True
+            )
 
             # 1. Submitting with both Payee and Description blank shows inline error & focuses Payee.
             page.get_by_role("button", name="+ Add Expense").click()
@@ -132,7 +130,9 @@ def run() -> None:
             )
 
             save_shot(page, shot_dir, "desktop-payee-ledger-light.png")
-            assert_no_horizontal_overflow(page, "desktop ledger light")
+            assert_no_horizontal_overflow(
+                page, "desktop ledger light", tolerance=1, use_client_width=True
+            )
 
             # 4. Search matches payee!
             search_input = page.get_by_role("searchbox")
@@ -181,7 +181,9 @@ def run() -> None:
             )
             print(f"Dark mode settled: body=rgb(22, 20, 18), .btn={btn_bg}")
             save_shot(page, shot_dir, "desktop-payee-detail-dark.png")
-            assert_no_horizontal_overflow(page, "desktop detail dark")
+            assert_no_horizontal_overflow(
+                page, "desktop detail dark", tolerance=1, use_client_width=True
+            )
 
             # Check Activity Log records payee change from Target -> CVS Pharmacy in expanded details.
             page.get_by_role("button", name="← Back").click()
@@ -207,18 +209,24 @@ def run() -> None:
             mpage.get_by_role("button", name="Alex").click()
             mobile_card = mpage.locator(".ledger-card").filter(has_text="First aid kit").first
             expect(mobile_card).to_be_visible()
-            assert_no_horizontal_overflow(mpage, "mobile ledger")
+            assert_no_horizontal_overflow(
+                mpage, "mobile ledger", tolerance=1, use_client_width=True
+            )
             save_shot(mpage, shot_dir, "mobile-payee-ledger.png")
 
             mpage.get_by_role("button", name="+ Add Expense").click()
             expect(mpage.get_by_role("dialog")).to_be_visible()
-            assert_no_horizontal_overflow(mpage, "mobile add expense dialog")
+            assert_no_horizontal_overflow(
+                mpage, "mobile add expense dialog", tolerance=1, use_client_width=True
+            )
             mpage.keyboard.press("Escape")
             expect(mpage.get_by_role("dialog")).to_have_count(0)
 
             mobile_card.locator(".card-click").click()
             expect(mpage.locator(".detail-payee")).to_have_text("CVS Pharmacy")
-            assert_no_horizontal_overflow(mpage, "mobile detail view")
+            assert_no_horizontal_overflow(
+                mpage, "mobile detail view", tolerance=1, use_client_width=True
+            )
 
             browser.close()
 

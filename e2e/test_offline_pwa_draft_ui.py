@@ -8,7 +8,7 @@ import pathlib
 
 from playwright.sync_api import expect, sync_playwright
 
-from harness import maybe_shot, parse_screenshots_arg, run_server
+from harness import attach_error_listeners, maybe_shot, parse_screenshots_arg, run_server
 
 
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
@@ -19,8 +19,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         browser = p.chromium.launch()
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
-        page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        attach_error_listeners(page, console_errors, page_errors)
 
         page.goto(base_url, wait_until="networkidle")
         page.get_by_role("button", name="Alex", exact=False).first.click()

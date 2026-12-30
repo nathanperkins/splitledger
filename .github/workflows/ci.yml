@@ -391,4 +391,4 @@ jobs:
 
       - name: Run full Playwright E2E suite
         timeout-minutes: 20
-        run: python3 -m pytest -c e2e/pyproject.toml --tb=short
+        run: python3 -m pytest -c e2e/pyproject.toml -n auto --tb=short
