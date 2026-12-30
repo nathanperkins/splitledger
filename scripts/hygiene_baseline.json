@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 85,
-      "reason": "Added cohesive internal/api/openapi_raw_routes.go to document raw chi /api routes and MCP-gated oauth-apps routes in OpenAPI 3.1 (#418)"
+      "limit": 86,
+      "reason": "Added cohesive internal/api/mcp_reconcile_duplicates.go for Issue #526 check_duplicate_expenses batch reconciliation (pure matching lives in internal/ledger/reconcile.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 48554,
-      "reason": "+562 lines for internal/api/openapi_raw_routes.go and 1-line wiring in router.go to document 14 previously undocumented /api routes in OpenAPI 3.1 (#418)"
+      "limit": 48968,
+      "reason": "+412 lines in internal/api for Issue #526 check_duplicate_expenses batch reconciliation (refunds, FX, order_id, recurring hints, Section 7.6 redaction) with pure math extracted to internal/ledger/reconcile.go"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

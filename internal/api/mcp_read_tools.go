@@ -101,7 +101,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "check_duplicate_expenses",
 		Title:       "Check Duplicate Expenses",
-		Description: "Checks 1 to 25 candidate expenses against existing SplitLedger expenses in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
+		Description: "Checks 1 to 25 candidate debits or refunds against existing SplitLedger expenses, refunds, FX originals, order/external IDs, and active recurring bill rules in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
 		Meta:        mcpUIToolMeta(mcpUIDuplicateCheckURI),
 		InputSchema: map[string]any{
 			"type": "object",
@@ -114,17 +114,20 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"date":               map[string]any{"type": "string", "description": "Candidate expense date (YYYY-MM-DD)."},
+							"kind":               map[string]any{"type": "string", "enum": []string{"debit", "refund"}, "description": "Optional candidate kind: \"debit\" (default) for charges, or \"refund\" for credits/returns seeking existing refunds and eligible parent expenses."},
+							"date":               map[string]any{"type": "string", "description": "Candidate expense or refund date (YYYY-MM-DD)."},
 							"amount":             map[string]any{"type": []string{"string", "number"}, "description": "Candidate decimal amount (e.g. \"42.50\" for USD, \"1500\" for JPY). Never pre-multiply into cents."},
-							"currency":           map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match the group's primary currency)."},
+							"currency":           map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code. Debit candidates may use any supported currency (matched against original_amount_minor/original_currency and order_id); refund candidates must match the group's primary currency."},
 							"payee":              map[string]any{"type": "string", "description": "Candidate payee or merchant name."},
 							"description":        map[string]any{"type": "string", "description": "Optional candidate description or note."},
-							"exclude_expense_id": map[string]any{"type": "string", "description": "Optional expense ID to exclude from duplicate matches."},
+							"order_id":           map[string]any{"type": "string", "maxLength": maxMCPRefIDRunes, "description": "Optional merchant order ID matched case-insensitively against expense metadata keys order_id, external_id, or statement_ref."},
+							"external_id":        map[string]any{"type": "string", "maxLength": maxMCPRefIDRunes, "description": "Optional external statement/transaction ID matched case-insensitively against expense metadata keys order_id, external_id, or statement_ref."},
+							"exclude_expense_id": map[string]any{"type": "string", "description": "Optional in-window expense ID to exclude from duplicate or refund-parent matches (never filters out-of-window entries)."},
 						},
 						"required":             []string{"date", "amount"},
 						"additionalProperties": false,
 					},
-					"description": "Candidate expenses to check for duplicates (1 to 25).",
+					"description": "Candidate debits or refunds to check for reconciliation matches (1 to 25).",
 				},
 			},
 			"required":             []string{"group_id", "candidates"},

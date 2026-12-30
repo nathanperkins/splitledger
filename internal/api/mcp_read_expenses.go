@@ -199,11 +199,14 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 // ---------------------------------------------------------------------------
 
 type mcpDuplicateCandidateInput struct {
+	Kind             string          `json:"kind,omitempty"`
 	Date             string          `json:"date"`
 	Amount           json.RawMessage `json:"amount"`
 	Currency         string          `json:"currency,omitempty"`
 	Payee            string          `json:"payee,omitempty"`
 	Description      string          `json:"description,omitempty"`
+	OrderID          string          `json:"order_id,omitempty"`
+	ExternalID       string          `json:"external_id,omitempty"`
 	ExcludeExpenseID string          `json:"exclude_expense_id,omitempty"`
 }
 
@@ -246,33 +249,24 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		if err != nil {
 			return err
 		}
-		activeExps, err := q.ListGroupActiveExpenses(ctx, group.ID)
+		rctx, err := s.loadMCPReconcileContextTx(ctx, q, group, groupCurr, members, win)
 		if err != nil {
 			return err
-		}
-		splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
-		if err != nil {
-			return err
-		}
-		splitsByExp := make(map[string][]sqlc.ExpenseSplit, len(activeExps))
-		for _, sp := range splitRows {
-			splitsByExp[sp.ExpenseID] = append(splitsByExp[sp.ExpenseID], sp)
-		}
-		visibleByID := make(map[string]bool, len(activeExps))
-		activeExpByID := make(map[string]sqlc.Expense, len(activeExps))
-		for _, ex := range activeExps {
-			activeExpByID[ex.ID] = ex
-			visibleByID[ex.ID] = win.IsExpenseVisible(ex, splitsByExp[ex.ID])
 		}
 
 		results := make([]map[string]any, 0, len(in.Candidates))
 		var withMatches, withoutMatches, failed int
 
 		for i, cand := range in.Candidates {
+			kindNorm := strings.ToLower(strings.TrimSpace(cand.Kind))
+			if kindNorm != mcpDuplicateKindRefund {
+				kindNorm = mcpDuplicateKindDebit
+			}
 			failCandidate := func(msg string) {
 				failed++
 				results = append(results, map[string]any{
 					"index":       i,
+					"kind":        kindNorm,
 					"date":        strings.TrimSpace(cand.Date),
 					"payee":       strings.TrimSpace(cand.Payee),
 					"status":      "failed",
@@ -283,6 +277,22 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 				})
 			}
 
+			kind, err := validateMCPDuplicateKind(cand.Kind)
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
+			kindNorm = kind
+			orderID, err := validateMCPRefID(cand.OrderID, "order_id")
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
+			externalID, err := validateMCPRefID(cand.ExternalID, "external_id")
+			if err != nil {
+				failCandidate(err.Error())
+				continue
+			}
 			payee, desc, err := validatePayeeAndDescription(cand.Payee, cand.Description)
 			if err != nil {
 				failCandidate(err.Error())
@@ -302,8 +312,8 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 				}
 				curr = c
 			}
-			if curr != groupCurr {
-				failCandidate(fmt.Sprintf("duplicate checks require the group's primary currency (%s), got %s", groupCurr, curr))
+			if kind == mcpDuplicateKindRefund && curr != groupCurr {
+				failCandidate(fmt.Sprintf("refund checks require the group's primary currency (%s), got %s", groupCurr, curr))
 				continue
 			}
 			amountMinor, _, err := parseMCPAmountRaw(cand.Amount, curr, false)
@@ -312,93 +322,51 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 				continue
 			}
 
-			parsedDate, _ := time.Parse("2006-01-02", expDate)
-			minDate := parsedDate.AddDate(0, 0, -ledger.DuplicateDateWindowDays).Format("2006-01-02")
-			maxDate := parsedDate.AddDate(0, 0, ledger.DuplicateDateWindowDays).Format("2006-01-02")
-			fingerprint := ledger.ExpenseFingerprint(expDate, amountMinor, expenseMatchKey(payee, desc))
-
-			existing := make([]ledger.DuplicateExisting, 0)
-			for _, ex := range activeExps {
-				inDateWindow := ex.ExpenseDate >= minDate && ex.ExpenseDate <= maxDate
-				sameFingerprint := ex.ImportFingerprint.Valid && ex.ImportFingerprint.String == fingerprint
-				if !inDateWindow && !sameFingerprint {
-					continue
-				}
-				existing = append(existing, ledger.DuplicateExisting{
-					ExpenseID:         ex.ID,
-					Payee:             ex.Payee,
-					Description:       ex.Description,
-					ExpenseDate:       ex.ExpenseDate,
-					AmountMinor:       ex.AmountMinor,
-					PaidByUserID:      ex.PaidByUserID,
-					PaidByName:        members.Names[ex.PaidByUserID],
-					ImportFingerprint: ex.ImportFingerprint.String,
-				})
-			}
-
-			rawMatches := ledger.FindPossibleDuplicates(ledger.DuplicateCandidate{
-				Payee:       payee,
-				Description: desc,
-				ExpenseDate: expDate,
-				AmountMinor: amountMinor,
-				Fingerprint: fingerprint,
-			}, existing)
-			if len(rawMatches) > maxDuplicateMatches {
-				rawMatches = rawMatches[:maxDuplicateMatches]
-			}
-
 			excludeID := strings.TrimSpace(cand.ExcludeExpenseID)
-			matches := make([]map[string]any, 0, len(rawMatches))
-			for _, m := range rawMatches {
-				if !visibleByID[m.ExpenseID] {
-					matches = append(matches, map[string]any{
-						"outside_mcp_window": true,
-					})
-					continue
-				}
-				if excludeID != "" && m.ExpenseID == excludeID {
-					continue
-				}
-				matches = append(matches, map[string]any{
-					"expense_id":       m.ExpenseID,
-					"payee":            m.Payee,
-					"description":      m.Description,
-					"metadata":         parseMetadataJSON(activeExpByID[m.ExpenseID].MetadataJson),
-					"expense_date":     m.ExpenseDate,
-					"amount_minor":     m.AmountMinor,
-					"currency":         curr,
-					"amount_formatted": formatMCPMoney(m.AmountMinor, curr),
-					"paid_by_user_id":  m.PaidByUserID,
-					"paid_by_name":     m.PaidByName,
-					"reason":           m.Reason,
-					"reason_label":     formatDuplicateReasonLabel(m.Reason, m.DayDiff),
-					"day_diff":         m.DayDiff,
-					"overlap_score":    m.OverlapScore,
-					"url":              mcpExpenseURL(s.publicURL, group.ID, m.ExpenseID),
-				})
+			formattedAmt := formatMCPMoney(amountMinor, curr)
+			entry := map[string]any{
+				"index":                           i,
+				"kind":                            kind,
+				"date":                            expDate,
+				"amount":                          formattedAmt,
+				"amount_minor":                    amountMinor,
+				"currency":                        curr,
+				"amount_formatted":                formattedAmt,
+				"payee":                           payee,
+				"candidate_before_rolling_cutoff": expDate < win.rollingCutoffDate,
+			}
+			if desc != "" {
+				entry["description"] = desc
 			}
 
-			hasMatch := len(matches) > 0
+			var hasMatch bool
+			if kind == mcpDuplicateKindRefund {
+				existingRefundMatches, refundParentCandidates := rctx.evaluateRefund(
+					payee, desc, expDate, curr, amountMinor, orderID, externalID, excludeID,
+				)
+				entry["matches"] = []map[string]any{}
+				entry["existing_refund_matches"] = existingRefundMatches
+				entry["refund_parent_candidates"] = refundParentCandidates
+				hasMatch = len(existingRefundMatches) > 0 || len(refundParentCandidates) > 0
+			} else {
+				matches, fingerprint, recurringHints := rctx.evaluateDebit(
+					payee, desc, expDate, curr, amountMinor, orderID, externalID, excludeID,
+				)
+				if fingerprint != "" {
+					entry["fingerprint"] = fingerprint
+				}
+				entry["matches"] = matches
+				if len(recurringHints) > 0 {
+					entry["recurring_hints"] = recurringHints
+				}
+				hasMatch = len(matches) > 0
+			}
+
+			entry["has_matches"] = hasMatch
 			if hasMatch {
 				withMatches++
 			} else {
 				withoutMatches++
-			}
-			formattedAmt := formatMCPMoney(amountMinor, curr)
-			entry := map[string]any{
-				"index":            i,
-				"date":             expDate,
-				"amount":           formattedAmt,
-				"amount_minor":     amountMinor,
-				"currency":         curr,
-				"amount_formatted": formattedAmt,
-				"payee":            payee,
-				"fingerprint":      fingerprint,
-				"has_matches":      hasMatch,
-				"matches":          matches,
-			}
-			if desc != "" {
-				entry["description"] = desc
 			}
 			results = append(results, entry)
 		}

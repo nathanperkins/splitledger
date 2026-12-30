@@ -185,8 +185,19 @@ func formatDuplicateReasonLabel(reason string, dayDiff int) string {
 		absDays = -absDays
 	}
 	switch reason {
+	case ledger.DuplicateReasonOrderID:
+		return "Order ID match"
 	case ledger.DuplicateReasonExactFingerprint:
 		return "Exact match"
+	case ledger.DuplicateReasonFXOriginalMatch:
+		switch absDays {
+		case 0:
+			return "Same foreign-currency amount & date"
+		case 1:
+			return "Same foreign-currency amount, 1 day apart"
+		default:
+			return fmt.Sprintf("Same foreign-currency amount, %d days apart", absDays)
+		}
 	case ledger.DuplicateReasonSimilarExpense:
 		switch absDays {
 		case 0:
@@ -204,6 +215,15 @@ func formatDuplicateReasonLabel(reason string, dayDiff int) string {
 			return "Same amount, 1 day apart"
 		default:
 			return fmt.Sprintf("Same amount, %d days apart", absDays)
+		}
+	case ledger.DuplicateReasonNearAmount:
+		switch absDays {
+		case 0:
+			return "Near amount & same date, similar payee"
+		case 1:
+			return "Near amount, 1 day apart, similar payee"
+		default:
+			return fmt.Sprintf("Near amount, %d days apart, similar payee", absDays)
 		}
 	default:
 		return "Possible duplicate"

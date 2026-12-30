@@ -150,6 +150,13 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
     When "Alex" retries with "force: true"
     Then a second expense is created with amount_minor 4250
 
+  Scenario: check_duplicate_expenses supports batch reconciliation signals while preserving Section 7.6 redaction
+    Given "Alex" holds a valid Bearer access token with scope "ledger:read"
+    When "Alex" calls MCP tool "check_duplicate_expenses" with debit candidates carrying "order_id", foreign currency "JPY", or near-amount tip deltas, and refund candidates with "kind" "refund"
+    Then debit matches rank "order_id_match", "exact_fingerprint", "fx_original_match", "similar_expense", "same_amount_date", and "near_amount_same_merchant" with enriched metadata and "recurring_hints"
+    And refund candidates return "existing_refund_matches" and "refund_parent_candidates" while rejecting foreign currencies
+    And every match or refund whose record or parent is outside the MCP visibility window is redacted strictly to "{ outside_mcp_window: true }" even when "exclude_expense_id" is supplied
+
   Scenario: add_expenses accepts optional itemized line items, tax, and tip
     Given "Alex" holds a valid Bearer access token with scope "ledger:read ledger:write"
     When "Alex" calls MCP tool "add_expenses" on "Household" with split_mode "itemized", payee "Target", amount "44.00", currency "USD", date "2026-12-21", paid_by "Alex", tax "4.00", tip "0.00", and items:
