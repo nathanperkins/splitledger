@@ -20,10 +20,7 @@ import {
 } from '../../lib/money';
 import { EmojiField } from '../ui/EmojiPicker';
 import { FxRateFields, type useFxRate } from './FxRateFields';
-import {
-  MetadataPairsEditor,
-  type MetadataPairRow,
-} from './MetadataPairsEditor';
+import { MetadataPairsEditor, type MetadataPairRow } from './MetadataPairsEditor';
 import {
   computeItemizedGrandTotalMinor,
   SplitEditor,
@@ -152,9 +149,7 @@ export function ItemDetailEditForm({
   return (
     <form className="edit-panel" onSubmit={onSubmit}>
       <div className="flex-between">
-        <strong style={{ fontSize: '0.875rem' }}>
-          Edit Expense, Payer &amp; Split
-        </strong>
+        <strong style={{ fontSize: '0.875rem' }}>Edit Expense, Payer &amp; Split</strong>
         {detail.latest_snapshot && editDiffersFromSnapshot && (
           <div className="flex-wrap">
             <button
@@ -254,9 +249,7 @@ export function ItemDetailEditForm({
             id="edit-currency"
             className="input"
             value={editCurrency}
-            onChange={(e) =>
-              onEditCurrencyChange(e.target.value as SupportedCurrency)
-            }
+            onChange={(e) => onEditCurrencyChange(e.target.value as SupportedCurrency)}
           >
             {SUPPORTED_CURRENCIES.map((code) => (
               <option key={code} value={code}>
@@ -363,9 +356,7 @@ export function ItemDetailEditForm({
             }}
           >
             {isArchivedCategory && (
-              <option value={detail.category}>
-                {detail.category} (archived)
-              </option>
+              <option value={detail.category}>{detail.category} (archived)</option>
             )}
             {categoryList.map((cat) => (
               <option key={cat} value={cat}>
@@ -377,10 +368,7 @@ export function ItemDetailEditForm({
 
         {(() => {
           const effectiveCat = editCategory || detail.category || 'Other';
-          const inheritedIcon = resolveCategoryIcon(
-            effectiveCat,
-            groupCategoryIcons,
-          );
+          const inheritedIcon = resolveCategoryIcon(effectiveCat, groupCategoryIcons);
           return (
             <EmojiField
               id="edit-icon"
@@ -431,11 +419,7 @@ export function ItemDetailEditForm({
               }
             : undefined;
         const handleEditSplitChange = (next: SplitDraftState) => {
-          if (
-            editSplit.mode === 'itemized' &&
-            next.mode !== 'itemized' &&
-            !editIsForeign
-          ) {
+          if (editSplit.mode === 'itemized' && next.mode !== 'itemized' && !editIsForeign) {
             const prevTotal = computeItemizedGrandTotalMinor(editSplit, groupCurrency);
             if (prevTotal !== null && prevTotal > 0) {
               setEditDollars(minorToInputValue(prevTotal, groupCurrency));
@@ -462,16 +446,12 @@ export function ItemDetailEditForm({
             disableNonItemizedItems={editIsForeign}
             disableNonItemizedItemsReason={`Line items are only available in the group's primary currency (${groupCurrency}).`}
             hadInitialItems={detail.items.length > 0}
-            onSyncTotalMinor={(m) =>
-              setEditDollars(minorToInputValue(m, groupCurrency))
-            }
+            onSyncTotalMinor={(m) => setEditDollars(minorToInputValue(m, groupCurrency))}
           />
         );
       })()}
 
-      {previewNote && (
-        <div className="preview-box alert-warn">{previewNote}</div>
-      )}
+      {previewNote && <div className="preview-box alert-warn">{previewNote}</div>}
 
       {preview && !previewNote && (
         <div
@@ -486,9 +466,8 @@ export function ItemDetailEditForm({
           {preview.caller_preview?.creates_or_updates_adjustment ? (
             <>
               <strong>
-                Post-settlement impact ({preview.caller_preview.baseline_checkpoint_label}{' '}
-                · {formatShortDate(preview.caller_preview.baseline_settled_date)} stays
-                locked):
+                Post-settlement impact ({preview.caller_preview.baseline_checkpoint_label} ·{' '}
+                {formatShortDate(preview.caller_preview.baseline_settled_date)} stays locked):
               </strong>
               <span className="tabular">
                 Already settled{' '}
@@ -496,7 +475,9 @@ export function ItemDetailEditForm({
                   {formatMinor(preview.caller_preview.already_settled_total_minor, groupCurrency)}
                 </strong>{' '}
                 → Updated to{' '}
-                <strong>{formatMinor(preview.caller_preview.updated_total_minor, groupCurrency)}</strong>{' '}
+                <strong>
+                  {formatMinor(preview.caller_preview.updated_total_minor, groupCurrency)}
+                </strong>{' '}
                 → Will settle next{' '}
                 <strong
                   className={
@@ -531,12 +512,7 @@ export function ItemDetailEditForm({
       )}
 
       <div className="form-actions">
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={saving}
-          onClick={onRequestCancel}
-        >
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={onRequestCancel}>
           Cancel
         </button>
         <button

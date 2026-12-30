@@ -1,9 +1,6 @@
 import type { ImportDraftRowDTO } from '../../api/client';
 import { formatMinor, parseDecimalToMinor } from '../../lib/money';
-import {
-  SETTLEMENT_METHOD_LABELS,
-  type RowFormState,
-} from './importRowHelpers';
+import { SETTLEMENT_METHOD_LABELS, type RowFormState } from './importRowHelpers';
 
 interface ImportCompactRowProps {
   row: ImportDraftRowDTO;
@@ -61,9 +58,7 @@ export function ImportCompactRow({
         />
         <span className="visually-hidden">Select {rowTitle}</span>
       </label>
-      <span className="import-compact-date mono tabular">
-        {local.rowDate}
-      </span>
+      <span className="import-compact-date mono tabular">{local.rowDate}</span>
       <span className="import-compact-type">
         {isCommitted ? (
           <span className="badge badge-ok">Committed</span>
@@ -86,20 +81,14 @@ export function ImportCompactRow({
         </span>
       </div>
       <div className="import-compact-flags">
-        {rowFxBadge && (
-          <span className="badge badge-fx tabular">{rowFxBadge}</span>
-        )}
+        {rowFxBadge && <span className="badge badge-fx tabular">{rowFxBadge}</span>}
         {isDup && !isReplace && (
           <span className="badge badge-warn">
             {row.duplicate_reason === 'existing_settlement' ? 'Already settled' : 'Duplicate'}
           </span>
         )}
-        {isReplace && (
-          <span className="badge badge-accent">Will replace</span>
-        )}
-        {needsParentLink && (
-          <span className="badge badge-warn">Needs parent</span>
-        )}
+        {isReplace && <span className="badge badge-accent">Will replace</span>}
+        {needsParentLink && <span className="badge badge-warn">Needs parent</span>}
         {dirty && <span className="badge badge-warn">Unsaved</span>}
       </div>
       <div className="import-compact-actions">
@@ -108,7 +97,7 @@ export function ImportCompactRow({
           {formatMinor(
             isCommitted
               ? row.amount_minor
-              : parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor,
+              : (parseDecimalToMinor(local.amountDollars, rowCur) ?? row.amount_minor),
             rowCur,
           )}
         </span>

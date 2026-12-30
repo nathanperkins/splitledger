@@ -137,11 +137,7 @@ export async function readApiError(res: Response, fallback: string): Promise<Api
       if (parsed.allow_gemini_retry === true) {
         allowGeminiRetry = true;
       }
-      if (
-        res.status === 503 &&
-        parsed.maintenance &&
-        typeof parsed.maintenance === 'object'
-      ) {
+      if (res.status === 503 && parsed.maintenance && typeof parsed.maintenance === 'object') {
         const m = parsed.maintenance as Record<string, unknown>;
         if (m.enabled === true) {
           maintenance = {
@@ -149,9 +145,7 @@ export async function readApiError(res: Response, fallback: string): Promise<Api
             message: typeof m.message === 'string' ? m.message : '',
             started_at: typeof m.started_at === 'string' ? m.started_at : null,
             expected_duration_minutes:
-              typeof m.expected_duration_minutes === 'number'
-                ? m.expected_duration_minutes
-                : null,
+              typeof m.expected_duration_minutes === 'number' ? m.expected_duration_minutes : null,
             eta: typeof m.eta === 'string' ? m.eta : null,
             updated_at: typeof m.updated_at === 'string' ? m.updated_at : undefined,
           };
@@ -235,22 +229,16 @@ export async function fetchAndDownload(
   return { filename };
 }
 
-function parseContentDispositionFilename(
-  header: string | null,
-  fallback: string,
-): string {
+function parseContentDispositionFilename(header: string | null, fallback: string): string {
   if (!header) {
     return fallback;
   }
   const match =
-    /filename\s*=\s*"([^"]+)"/i.exec(header) ??
-    /filename\s*=\s*([^;\s]+)/i.exec(header);
+    /filename\s*=\s*"([^"]+)"/i.exec(header) ?? /filename\s*=\s*([^;\s]+)/i.exec(header);
   if (!match?.[1]) {
     return fallback;
   }
   // Strip any path separators, quotes, or control characters for safety.
-  const cleaned = match[1]
-    .replace(/[/\\"\r\n\0]/g, '')
-    .trim();
+  const cleaned = match[1].replace(/[/\\"\r\n\0]/g, '').trim();
   return cleaned || fallback;
 }

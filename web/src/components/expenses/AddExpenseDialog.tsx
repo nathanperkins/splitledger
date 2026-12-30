@@ -13,10 +13,7 @@ import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
 import { AddExpenseMoreOptions } from './AddExpenseMoreOptions';
-import {
-  DuplicateWarningBanner,
-  ReplaceExpenseConfirmPanel,
-} from './DuplicateWarningBanner';
+import { DuplicateWarningBanner, ReplaceExpenseConfirmPanel } from './DuplicateWarningBanner';
 import { FxRateFields } from './FxRateFields';
 import { useAddExpenseForm } from './useAddExpenseForm';
 import { useAddExpenseReplace } from './useAddExpenseReplace';
@@ -241,47 +238,46 @@ function AddExpenseForm({
     onQueued,
   });
 
-  const { handleRequestReplace, handleConfirmReplace, handleCancelReplace } =
-    useAddExpenseReplace({
-      group,
-      groupCurrency: form.groupCurrency,
-      payee: form.payee,
-      description: form.description,
-      expenseDate: form.expenseDate,
-      icon: form.icon,
-      iconTouched: form.iconTouched,
-      category: form.category,
-      tagsText: form.tagsText,
-      tagsTouched: form.tagsTouched,
-      metadataPairs: form.metadataPairs,
-      amountDollars: form.amountDollars,
-      currency: form.currency,
-      manualRate: form.manualRate,
-      paidBy: form.paidBy,
-      overrideSplit: form.overrideSplit,
-      splitDraft: form.splitDraft,
-      isForeign: form.isForeign,
-      hasManualRate: form.hasManualRate,
-      itemizedTotal: form.itemizedTotal,
-      canonicalAmountMinor: form.canonicalAmountMinor,
-      replacingId: form.replacingId,
-      replaceState: form.replaceState,
-      validateForeignRate: form.validateForeignRate,
-      submittingRef: form.submittingRef,
-      replacingRef: form.replacingRef,
-      replaceSeqRef: form.replaceSeqRef,
-      replaceAbortRef: form.replaceAbortRef,
-      mountedRef: form.mountedRef,
-      activeGroupIdRef: form.activeGroupIdRef,
-      payeeInputRef: form.payeeInputRef,
-      setSubmitting: form.setSubmitting,
-      setError: form.setError,
-      setMissingNameError: form.setMissingNameError,
-      setMoreOptionsOpen: form.setMoreOptionsOpen,
-      setReplacingId: form.setReplacingId,
-      setReplaceState: form.setReplaceState,
-      onCreated,
-    });
+  const { handleRequestReplace, handleConfirmReplace, handleCancelReplace } = useAddExpenseReplace({
+    group,
+    groupCurrency: form.groupCurrency,
+    payee: form.payee,
+    description: form.description,
+    expenseDate: form.expenseDate,
+    icon: form.icon,
+    iconTouched: form.iconTouched,
+    category: form.category,
+    tagsText: form.tagsText,
+    tagsTouched: form.tagsTouched,
+    metadataPairs: form.metadataPairs,
+    amountDollars: form.amountDollars,
+    currency: form.currency,
+    manualRate: form.manualRate,
+    paidBy: form.paidBy,
+    overrideSplit: form.overrideSplit,
+    splitDraft: form.splitDraft,
+    isForeign: form.isForeign,
+    hasManualRate: form.hasManualRate,
+    itemizedTotal: form.itemizedTotal,
+    canonicalAmountMinor: form.canonicalAmountMinor,
+    replacingId: form.replacingId,
+    replaceState: form.replaceState,
+    validateForeignRate: form.validateForeignRate,
+    submittingRef: form.submittingRef,
+    replacingRef: form.replacingRef,
+    replaceSeqRef: form.replaceSeqRef,
+    replaceAbortRef: form.replaceAbortRef,
+    mountedRef: form.mountedRef,
+    activeGroupIdRef: form.activeGroupIdRef,
+    payeeInputRef: form.payeeInputRef,
+    setSubmitting: form.setSubmitting,
+    setError: form.setError,
+    setMissingNameError: form.setMissingNameError,
+    setMoreOptionsOpen: form.setMoreOptionsOpen,
+    setReplacingId: form.setReplacingId,
+    setReplaceState: form.setReplaceState,
+    onCreated,
+  });
 
   if (form.replaceState) {
     return (

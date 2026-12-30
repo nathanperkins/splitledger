@@ -161,7 +161,7 @@ export const ledgerApi = {
       has_more: Boolean(res.has_more),
       next_before_created_at: res.next_before_created_at,
       next_before_id: res.next_before_id,
-      total_count: res.total_count ?? (res.activities?.length ?? 0),
+      total_count: res.total_count ?? res.activities?.length ?? 0,
       actor_options: res.actor_options ?? [],
       month_options: res.month_options ?? [],
       has_other_category: Boolean(res.has_other_category),
@@ -198,8 +198,7 @@ export const ledgerApi = {
     format: 'csv' | 'json',
   ): Promise<{ filename: string }> => {
     const url = `/api/groups/${encodeURIComponent(groupId)}/export?format=${format}`;
-    const fallbackName =
-      format === 'csv' ? 'splitledger-export.csv' : 'splitledger-backup.json';
+    const fallbackName = format === 'csv' ? 'splitledger-export.csv' : 'splitledger-backup.json';
     return fetchAndDownload(url, fallbackName);
   },
 };

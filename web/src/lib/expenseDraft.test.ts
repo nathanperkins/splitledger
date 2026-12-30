@@ -86,7 +86,10 @@ describe('expenseDraft', () => {
     assert.equal(saveExpenseDraft('u_alex', 'g_1', empty), false);
     assert.equal(loadExpenseDraft('u_alex', 'g_1'), null);
 
-    assert.equal(saveExpenseDraft('u_alex', 'g_1', { ...empty, payee: 'Coffee', amountDollars: '6.50' }), true);
+    assert.equal(
+      saveExpenseDraft('u_alex', 'g_1', { ...empty, payee: 'Coffee', amountDollars: '6.50' }),
+      true,
+    );
     const loaded = loadExpenseDraft('u_alex', 'g_1');
     assert.ok(loaded);
     assert.equal(loaded.payee, 'Coffee');

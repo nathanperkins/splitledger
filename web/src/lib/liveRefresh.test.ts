@@ -26,10 +26,22 @@ describe('computeReconnectDelayMs', () => {
   });
 
   it('applies bounded jitter when rand is supplied without exceeding maxMs', () => {
-    assert.equal(computeReconnectDelayMs(1, 1000, 30_000, () => 0), 1600);
-    assert.equal(computeReconnectDelayMs(1, 1000, 30_000, () => 0.5), 2000);
-    assert.equal(computeReconnectDelayMs(1, 1000, 30_000, () => 1), 2400);
-    assert.equal(computeReconnectDelayMs(10, 1000, 30_000, () => 1), 30_000);
+    assert.equal(
+      computeReconnectDelayMs(1, 1000, 30_000, () => 0),
+      1600,
+    );
+    assert.equal(
+      computeReconnectDelayMs(1, 1000, 30_000, () => 0.5),
+      2000,
+    );
+    assert.equal(
+      computeReconnectDelayMs(1, 1000, 30_000, () => 1),
+      2400,
+    );
+    assert.equal(
+      computeReconnectDelayMs(10, 1000, 30_000, () => 1),
+      30_000,
+    );
   });
 
   it('guards against negative or non-finite attempts', () => {
@@ -75,7 +87,10 @@ describe('buildGroupEventsURL', () => {
       buildGroupEventsURL('grp-1', 42, 'ep-abc123'),
       '/api/groups/grp-1/events?since=42&epoch=ep-abc123',
     );
-    assert.equal(buildGroupEventsURL('grp-1', null, 'ep-abc123'), '/api/groups/grp-1/events?epoch=ep-abc123');
+    assert.equal(
+      buildGroupEventsURL('grp-1', null, 'ep-abc123'),
+      '/api/groups/grp-1/events?epoch=ep-abc123',
+    );
     assert.equal(buildGroupEventsURL('grp-1', -1), '/api/groups/grp-1/events');
     assert.equal(buildGroupEventsURL('grp-1', 1.5), '/api/groups/grp-1/events');
   });
@@ -123,14 +138,15 @@ describe('didSSEStateAdvance', () => {
 
 describe('parseSSEGroupEvent', () => {
   it('parses valid lightweight group revision payloads with optional epoch', () => {
-    assert.deepEqual(
-      parseSSEGroupEvent('{"group_id":"grp-1","revision":7}'),
-      { group_id: 'grp-1', revision: 7 },
-    );
-    assert.deepEqual(
-      parseSSEGroupEvent('{"group_id":"grp-1","revision":7,"epoch":"boot123"}'),
-      { group_id: 'grp-1', revision: 7, epoch: 'boot123' },
-    );
+    assert.deepEqual(parseSSEGroupEvent('{"group_id":"grp-1","revision":7}'), {
+      group_id: 'grp-1',
+      revision: 7,
+    });
+    assert.deepEqual(parseSSEGroupEvent('{"group_id":"grp-1","revision":7,"epoch":"boot123"}'), {
+      group_id: 'grp-1',
+      revision: 7,
+      epoch: 'boot123',
+    });
   });
 
   it('rejects malformed, float, null, or invalid payloads', () => {

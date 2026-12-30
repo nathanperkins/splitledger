@@ -88,9 +88,7 @@ export function EmojiReactions({
             mode="reaction"
             popoverId={popoverId}
             anchorRef={addBtnRef}
-            reactedEmojis={reactions
-              .filter((r) => r.reacted_by_me)
-              .map((r) => r.emoji)}
+            reactedEmojis={reactions.filter((r) => r.reacted_by_me).map((r) => r.emoji)}
             dialogLabel="Add emoji reaction"
             onSelect={handleSelectEmoji}
             onClose={() => setPickerOpen(false)}

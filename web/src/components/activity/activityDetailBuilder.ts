@@ -129,11 +129,9 @@ export function buildActivityDetailModel({
     : [];
   const batchCurrency = nonEmptyString(after?.currency) ?? groupCurrency;
   const batchDraftId = isImportBatch
-    ? nonEmptyString(after?.draft_id) ?? (activity.entity_id.trim() || null)
+    ? (nonEmptyString(after?.draft_id) ?? (activity.entity_id.trim() || null))
     : null;
-  const previewBatchItems = isImportBatch
-    ? parseImportBatchItems(after?.items, batchCurrency)
-    : [];
+  const previewBatchItems = isImportBatch ? parseImportBatchItems(after?.items, batchCurrency) : [];
   const previewBatchTotalItems =
     isImportBatch && typeof after?.total_items === 'number' && Number.isFinite(after.total_items)
       ? after.total_items
@@ -145,17 +143,17 @@ export function buildActivityDetailModel({
 
   const sourceExpenseId = isRecurring
     ? isRecurringLinkEvent
-      ? nonEmptyString(after?.expense_id) ??
+      ? (nonEmptyString(after?.expense_id) ??
         nonEmptyString(before?.expense_id) ??
-        (activity.entity_type === 'expense' ? activity.entity_id : null)
+        (activity.entity_type === 'expense' ? activity.entity_id : null))
       : extractParentExpenseId(activity, before, after)
     : null;
   const targetRecurringRuleId = isRecurring
-    ? nonEmptyString(after?.recurring_rule_id) ??
+    ? (nonEmptyString(after?.recurring_rule_id) ??
       nonEmptyString(before?.recurring_rule_id) ??
       (activity.entity_type === 'recurring' && activity.entity_id.trim()
         ? activity.entity_id.trim()
-        : null)
+        : null))
     : null;
 
   let heading = 'Activity Details';
@@ -169,17 +167,9 @@ export function buildActivityDetailModel({
     const beforeIcon = nonEmptyString(before?.icon) ?? 'None';
     const afterIcon = nonEmptyString(after?.icon) ?? 'None';
     const beforeSimplify =
-      typeof before?.simplify_debts === 'boolean'
-        ? before.simplify_debts
-          ? 'On'
-          : 'Off'
-        : '—';
+      typeof before?.simplify_debts === 'boolean' ? (before.simplify_debts ? 'On' : 'Off') : '—';
     const afterSimplify =
-      typeof after?.simplify_debts === 'boolean'
-        ? after.simplify_debts
-          ? 'On'
-          : 'Off'
-        : '—';
+      typeof after?.simplify_debts === 'boolean' ? (after.simplify_debts ? 'On' : 'Off') : '—';
     const formatCatList = (val: unknown): string => {
       if (!Array.isArray(val) || val.length === 0) {
         return '—';
@@ -222,9 +212,7 @@ export function buildActivityDetailModel({
     const beforeCfg = isPlainObject(before?.default_split_config)
       ? before.default_split_config
       : {};
-    const afterCfg = isPlainObject(after?.default_split_config)
-      ? after.default_split_config
-      : {};
+    const afterCfg = isPlainObject(after?.default_split_config) ? after.default_split_config : {};
     diffs = [
       {
         key: 'default_split_mode',
@@ -235,7 +223,13 @@ export function buildActivityDetailModel({
       {
         key: 'default_split_config',
         label: 'Split rule',
-        before: formatSplitConfig(beforeCfg, beforeMode, memberNames, totalMemberCount, groupCurrency),
+        before: formatSplitConfig(
+          beforeCfg,
+          beforeMode,
+          memberNames,
+          totalMemberCount,
+          groupCurrency,
+        ),
         after: formatSplitConfig(afterCfg, afterMode, memberNames, totalMemberCount, groupCurrency),
       },
     ];
@@ -410,7 +404,11 @@ export function buildActivityDetailModel({
     if (settledDate) {
       rows.push({ key: 'settled_date', label: 'Date', value: formatDateWithYear(settledDate) });
     } else {
-      rows.push({ key: 'recorded', label: 'Recorded', value: formatEventDateTime(activity.created_at) });
+      rows.push({
+        key: 'recorded',
+        label: 'Recorded',
+        value: formatEventDateTime(activity.created_at),
+      });
     }
     const note = nonEmptyString(after?.note) ?? nonEmptyString(live?.note);
     if (note) {
@@ -458,7 +456,11 @@ export function buildActivityDetailModel({
       }
       const refundDate = nonEmptyString(target.refund_date);
       if (refundDate) {
-        rows.push({ key: 'refund_date', label: 'Refund date', value: formatDateWithYear(refundDate) });
+        rows.push({
+          key: 'refund_date',
+          label: 'Refund date',
+          value: formatDateWithYear(refundDate),
+        });
       }
       const receivedBy = nonEmptyString(target.received_by_user_id);
       if (receivedBy) {
@@ -470,11 +472,19 @@ export function buildActivityDetailModel({
       }
       const note = nonEmptyString(target.note);
       if (note) rows.push({ key: 'note', label: 'Note', value: note });
-      if (isPlainObject(target.credited_by_user) && Object.keys(target.credited_by_user).length > 0) {
+      if (
+        isPlainObject(target.credited_by_user) &&
+        Object.keys(target.credited_by_user).length > 0
+      ) {
         rows.push({
           key: 'credited_by_user',
           label: 'Credited splits',
-          value: formatWeightEntries(target.credited_by_user, memberNames, 'minor', nonEmptyString(target.currency) ?? groupCurrency),
+          value: formatWeightEntries(
+            target.credited_by_user,
+            memberNames,
+            'minor',
+            nonEmptyString(target.currency) ?? groupCurrency,
+          ),
         });
       }
       if (target.deleted === true) {
@@ -513,7 +523,11 @@ export function buildActivityDetailModel({
         rows.push({ key: 'reassigned', label: 'Reassigned', value: parts.join(', ') });
       }
       if (s.stub_user_deleted === true) {
-        rows.push({ key: 'cleanup', label: 'Placeholder account', value: 'Deleted (no remaining references)' });
+        rows.push({
+          key: 'cleanup',
+          label: 'Placeholder account',
+          value: 'Deleted (no remaining references)',
+        });
       }
     }
   } else if (isImportBatch && after) {
@@ -529,9 +543,13 @@ export function buildActivityDetailModel({
     const expenseCount =
       typeof after.expense_count === 'number' && after.expense_count > 0 ? after.expense_count : 0;
     const replacedCount =
-      typeof after.replaced_count === 'number' && after.replaced_count > 0 ? after.replaced_count : 0;
+      typeof after.replaced_count === 'number' && after.replaced_count > 0
+        ? after.replaced_count
+        : 0;
     const settlementCount =
-      typeof after.settlement_count === 'number' && after.settlement_count > 0 ? after.settlement_count : 0;
+      typeof after.settlement_count === 'number' && after.settlement_count > 0
+        ? after.settlement_count
+        : 0;
     const refundCount =
       typeof after.refund_count === 'number' && after.refund_count > 0 ? after.refund_count : 0;
     const countParts: string[] = [];
@@ -539,10 +557,14 @@ export function buildActivityDetailModel({
       countParts.push(`${formatNum(expenseCount)} ${expenseCount === 1 ? 'expense' : 'expenses'}`);
     }
     if (replacedCount > 0) {
-      countParts.push(`${formatNum(replacedCount)} updated ${replacedCount === 1 ? 'expense' : 'expenses'}`);
+      countParts.push(
+        `${formatNum(replacedCount)} updated ${replacedCount === 1 ? 'expense' : 'expenses'}`,
+      );
     }
     if (settlementCount > 0) {
-      countParts.push(`${formatNum(settlementCount)} ${settlementCount === 1 ? 'settlement' : 'settlements'}`);
+      countParts.push(
+        `${formatNum(settlementCount)} ${settlementCount === 1 ? 'settlement' : 'settlements'}`,
+      );
     }
     if (refundCount > 0) {
       countParts.push(`${formatNum(refundCount)} ${refundCount === 1 ? 'refund' : 'refunds'}`);
@@ -559,7 +581,11 @@ export function buildActivityDetailModel({
           : `${formatDateWithYear(dateMin)} – ${formatDateWithYear(dateMax)}`;
       rows.push({ key: 'date_range', label: 'Date range', value: rangeVal });
     } else if (dateMin || dateMax) {
-      rows.push({ key: 'date_range', label: 'Date range', value: formatDateWithYear((dateMin ?? dateMax)!) });
+      rows.push({
+        key: 'date_range',
+        label: 'Date range',
+        value: formatDateWithYear((dateMin ?? dateMax)!),
+      });
     }
     const totalMinor =
       typeof after.total_amount_minor === 'number' && Number.isFinite(after.total_amount_minor)
@@ -606,7 +632,12 @@ export function buildActivityDetailModel({
       rows = buildGenericDetailRows(after, memberNames, totalMemberCount, groupCurrency);
     }
   } else if (after ?? before) {
-    rows = buildGenericDetailRows((after ?? before) as JsonRecord, memberNames, totalMemberCount, groupCurrency);
+    rows = buildGenericDetailRows(
+      (after ?? before) as JsonRecord,
+      memberNames,
+      totalMemberCount,
+      groupCurrency,
+    );
   }
 
   // Ensure every entry renders meaningful structured info even when before/after JSON is empty.

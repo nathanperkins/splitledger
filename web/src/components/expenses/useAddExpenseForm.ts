@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import {
-  api,
-  type ExpenseDetailDTO,
-  type GroupDetailDTO,
-} from '../../api/client';
+import { api, type ExpenseDetailDTO, type GroupDetailDTO } from '../../api/client';
 import { todayPlainDate } from '../../lib/dates';
 import {
   clearExpenseDraft,
@@ -33,10 +29,7 @@ import {
 } from './addExpenseHelpers';
 import { useDuplicateCheck } from './DuplicateWarningBanner';
 import { useFxRate } from './FxRateFields';
-import {
-  createMetadataPairsFromRecord,
-  type MetadataPairRow,
-} from './MetadataPairsEditor';
+import { createMetadataPairsFromRecord, type MetadataPairRow } from './MetadataPairsEditor';
 import {
   buildDuplicateExpenseDraft,
   computeItemizedGrandTotalMinor,
@@ -107,10 +100,12 @@ export function useAddExpenseForm({
   const [iconTouched, setIconTouched] = useState(() =>
     Boolean((queuedPayload?.icon ?? prefill?.icon ?? '').trim()),
   );
-  const [category, setCategory] = useState(() => queuedPayload?.category ?? prefill?.category ?? '');
+  const [category, setCategory] = useState(
+    () => queuedPayload?.category ?? prefill?.category ?? '',
+  );
   const [suggestedCategory, setSuggestedCategory] = useState('');
   const [tagsText, setTagsText] = useState(() =>
-    queuedPayload?.tags?.length ? queuedPayload.tags.join(', ') : prefill?.tagsText ?? '',
+    queuedPayload?.tags?.length ? queuedPayload.tags.join(', ') : (prefill?.tagsText ?? ''),
   );
   const [tagsTouched, setTagsTouchedState] = useState(() =>
     Boolean(queuedPayload?.tags?.length || prefill?.tagsText.trim()),
@@ -130,7 +125,12 @@ export function useAddExpenseForm({
   const [manualRate, setManualRate] = useState(() => queuedPayload?.fx_rate ?? '');
   const [fetchRateOnSync, setFetchRateOnSync] = useState(() => {
     if (editingQueuedItem) {
-      return Boolean(editingQueuedItem.fxPending || (!queuedPayload?.fx_rate && initialQueuedCurrency && initialQueuedCurrency !== groupCurrency));
+      return Boolean(
+        editingQueuedItem.fxPending ||
+        (!queuedPayload?.fx_rate &&
+          initialQueuedCurrency &&
+          initialQueuedCurrency !== groupCurrency),
+      );
     }
     return readOnlyOffline;
   });
@@ -146,7 +146,10 @@ export function useAddExpenseForm({
     return prefill?.amountDollars ?? '';
   });
   const [paidBy, setPaidBy] = useState(() => {
-    if (queuedPayload?.paid_by_user_id && group.members.some((m) => m.id === queuedPayload.paid_by_user_id)) {
+    if (
+      queuedPayload?.paid_by_user_id &&
+      group.members.some((m) => m.id === queuedPayload.paid_by_user_id)
+    ) {
       return queuedPayload.paid_by_user_id;
     }
     return prefill?.paidBy ?? currentUserId;
@@ -176,12 +179,12 @@ export function useAddExpenseForm({
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(() =>
     Boolean(
       queuedSplitInit?.overrideSplit ||
-        queuedPayload?.comment ||
-        queuedPayload?.repeat_monthly ||
-        (initialQueuedCurrency && initialQueuedCurrency !== groupCurrency) ||
-        (queuedPayload?.metadata && Object.keys(queuedPayload.metadata).length > 0) ||
-        (queuedPayload?.items && queuedPayload.items.length > 0) ||
-        prefill?.openMoreOptions,
+      queuedPayload?.comment ||
+      queuedPayload?.repeat_monthly ||
+      (initialQueuedCurrency && initialQueuedCurrency !== groupCurrency) ||
+      (queuedPayload?.metadata && Object.keys(queuedPayload.metadata).length > 0) ||
+      (queuedPayload?.items && queuedPayload.items.length > 0) ||
+      prefill?.openMoreOptions,
     ),
   );
   const [submitting, setSubmitting] = useState(false);
@@ -218,11 +221,11 @@ export function useAddExpenseForm({
     setMoreOptionsOpen(
       Boolean(
         pendingDraft.moreOptionsOpen ||
-          pendingDraft.overrideSplit ||
-          pendingDraft.comment ||
-          pendingDraft.repeatMonthly ||
-          (pendingDraft.currency && pendingDraft.currency !== groupCurrency) ||
-          (Array.isArray(pendingDraft.metadataPairs) && pendingDraft.metadataPairs.length > 0),
+        pendingDraft.overrideSplit ||
+        pendingDraft.comment ||
+        pendingDraft.repeatMonthly ||
+        (pendingDraft.currency && pendingDraft.currency !== groupCurrency) ||
+        (Array.isArray(pendingDraft.metadataPairs) && pendingDraft.metadataPairs.length > 0),
       ),
     );
     setPendingDraft(null);
@@ -368,7 +371,8 @@ export function useAddExpenseForm({
   }, [currentSnapshot, initialSnapshot, onDirtyChange]);
 
   const draftPayloadRef = useRef<Omit<ExpenseDraftPayload, 'version' | 'savedAt'> | null>(null);
-  const isDirtyDraft = !duplicateExpense && !editingQueuedItem && currentSnapshot !== initialSnapshot;
+  const isDirtyDraft =
+    !duplicateExpense && !editingQueuedItem && currentSnapshot !== initialSnapshot;
   if (isDirtyDraft) {
     draftPayloadRef.current = {
       payee,
@@ -461,12 +465,15 @@ export function useAddExpenseForm({
   const hasManualRate = manualRate.trim() !== '';
   const manualRateValid = !hasManualRate || isValidPositiveDecimalRate(manualRate);
   const isForeignPendingFx =
-    isForeign && (readOnlyOffline || Boolean(editingQueuedItem)) && fetchRateOnSync && !hasManualRate;
+    isForeign &&
+    (readOnlyOffline || Boolean(editingQueuedItem)) &&
+    fetchRateOnSync &&
+    !hasManualRate;
   const activeRate = hasManualRate
     ? manualRateValid
       ? manualRate.trim()
       : null
-    : fx.fetchedRate?.rate ?? null;
+    : (fx.fetchedRate?.rate ?? null);
   const convertedCanonicalMinor = isForeign
     ? inputAmountMinor !== null && inputAmountMinor > 0 && activeRate
       ? convertMinorWithRate(inputAmountMinor, currency, groupCurrency, activeRate)
@@ -534,7 +541,10 @@ export function useAddExpenseForm({
           const nextSuggestedCategory = res.category ?? '';
           setSuggestedCategory(nextSuggestedCategory);
           if (!tagsTouchedRef.current) {
-            const effectiveCat = (category || nextSuggestedCategory).trim().replace(/^#+/, '').toLowerCase();
+            const effectiveCat = (category || nextSuggestedCategory)
+              .trim()
+              .replace(/^#+/, '')
+              .toLowerCase();
             const effectiveSlug = effectiveCat.split(/\s+/).filter(Boolean).join('-');
             const filteredTags = res.tags.filter((t) => {
               const norm = t.trim().replace(/^#+/, '').toLowerCase();
@@ -552,7 +562,17 @@ export function useAddExpenseForm({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [group.id, payee, description, tagsTouched, iconTouched, category, duplicateExpense, editingQueuedItem, readOnlyOffline]);
+  }, [
+    group.id,
+    payee,
+    description,
+    tagsTouched,
+    iconTouched,
+    category,
+    duplicateExpense,
+    editingQueuedItem,
+    readOnlyOffline,
+  ]);
 
   const validateForeignRate = (): string | null =>
     validateForeignRateError({

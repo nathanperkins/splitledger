@@ -6,8 +6,10 @@ import { ModalDialog } from '../ui/ModalDialog';
 let lastCopyAnnouncement = '';
 
 function legacyCopy(text: string): boolean {
-  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const host = previousFocus?.closest('dialog') ?? document.querySelector('dialog[open]') ?? document.body;
+  const previousFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const host =
+    previousFocus?.closest('dialog') ?? document.querySelector('dialog[open]') ?? document.body;
   const field = document.createElement('textarea');
   field.value = text;
   field.setAttribute('readonly', '');
@@ -45,13 +47,7 @@ export function InvitePartnerDialog({
   );
 }
 
-function InvitePartnerContent({
-  group,
-  onClose,
-}: {
-  group: GroupDetailDTO;
-  onClose: () => void;
-}) {
+function InvitePartnerContent({ group, onClose }: { group: GroupDetailDTO; onClose: () => void }) {
   const inputId = useId();
   const [invite, setInvite] = useState<GroupInviteCreatedDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -176,11 +172,7 @@ function InvitePartnerContent({
   };
 
   const copyLabel =
-    copyState === 'copied'
-      ? 'Copied'
-      : copyState === 'failed'
-        ? 'Copy failed'
-        : 'Copy Link';
+    copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy Link';
 
   return (
     <div className="form-stack">

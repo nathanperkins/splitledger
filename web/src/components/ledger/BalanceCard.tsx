@@ -73,9 +73,7 @@ export function BalanceCard({
       subtitle = 'No expenses yet.';
     }
   } else if (bal > 0) {
-    const owesYou = ledger.simplified_transfers.filter(
-      (t) => t.to_user_id === currentUserId,
-    );
+    const owesYou = ledger.simplified_transfers.filter((t) => t.to_user_id === currentUserId);
     if (owesYou.length === 1) {
       subtitle = cpDate
         ? `${owesYou[0].from_name} owes you across all open items above the ${cpDate} settlement line.`
@@ -88,9 +86,7 @@ export function BalanceCard({
       subtitle = 'Owed to you across all open items above your settlement line.';
     }
   } else {
-    const youOwe = ledger.simplified_transfers.filter(
-      (t) => t.from_user_id === currentUserId,
-    );
+    const youOwe = ledger.simplified_transfers.filter((t) => t.from_user_id === currentUserId);
     if (youOwe.length === 1) {
       subtitle = `You owe ${youOwe[0].to_name} in the current open cycle.`;
     } else {
@@ -113,25 +109,22 @@ export function BalanceCard({
             )}
           </div>
           <div
-            className={`balance-amount tabular ${
-              bal > 0 ? 'tone-pos' : bal < 0 ? 'tone-neg' : ''
-            }`}
+            className={`balance-amount tabular ${bal > 0 ? 'tone-pos' : bal < 0 ? 'tone-neg' : ''}`}
           >
             {bal === 0 ? (
               `Settled up (${zeroFormatted})`
             ) : (
               <>
                 {formatMinor(Math.abs(bal), groupCurrency)}
-                <span className="visually-hidden">
-                  {bal > 0 ? ' owed to you' : ' you owe'}
-                </span>
+                <span className="visually-hidden">{bal > 0 ? ' owed to you' : ' you owe'}</span>
               </>
             )}
           </div>
           {subtitle && <p className="balance-note">{subtitle}</p>}
           {pendingSyncCount > 0 && (
             <p className="balance-note hint">
-              {pendingSyncCount} offline expense{pendingSyncCount === 1 ? '' : 's'} pending sync — not yet included above.
+              {pendingSyncCount} offline expense{pendingSyncCount === 1 ? '' : 's'} pending sync —
+              not yet included above.
             </p>
           )}
         </div>
@@ -165,8 +158,7 @@ export function BalanceCard({
         <div className="transfer-row">
           {ledger.simplified_transfers.map((tr) => (
             <span key={`${tr.from_user_id}-${tr.to_user_id}`} className="transfer-chip">
-              <strong>{tr.from_user_id === currentUserId ? 'You' : tr.from_name}</strong>{' '}
-              pays{' '}
+              <strong>{tr.from_user_id === currentUserId ? 'You' : tr.from_name}</strong> pays{' '}
               <strong>{tr.to_user_id === currentUserId ? 'you' : tr.to_name}</strong>{' '}
               <span className="mono tabular" style={{ fontWeight: 700 }}>
                 {formatMinor(tr.amount_minor, groupCurrency)}
@@ -187,7 +179,12 @@ export function BalanceCard({
         <button type="button" className="btn btn-primary btn-sm" onClick={onAddExpense}>
           + Add Expense
         </button>
-        <button type="button" className="btn btn-sm" disabled={readOnlyOffline} onClick={onScanReceipt}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={readOnlyOffline}
+          onClick={onScanReceipt}
+        >
           Scan Receipt
         </button>
       </div>

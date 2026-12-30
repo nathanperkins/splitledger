@@ -91,10 +91,7 @@ export function doesSpendingSummaryMatchFilters(
   if (Boolean(summary.active_untagged) !== untagged) {
     return false;
   }
-  if (
-    !untagged &&
-    normalizeSpendingTag(summary.active_tag) !== normalizeSpendingTag(tag)
-  ) {
+  if (!untagged && normalizeSpendingTag(summary.active_tag) !== normalizeSpendingTag(tag)) {
     return false;
   }
   return true;
@@ -140,9 +137,7 @@ export function computeSpendingItemsTotals(
   };
 }
 
-export function formatSpendingItemsCount(
-  items: readonly Pick<SpendingItemDTO, 'kind'>[],
-): string {
+export function formatSpendingItemsCount(items: readonly Pick<SpendingItemDTO, 'kind'>[]): string {
   let expenseCount = 0;
   let refundCount = 0;
   for (const item of items) {
@@ -155,10 +150,7 @@ export function formatSpendingItemsCount(
   return formatSpendingTagCounts(expenseCount, refundCount);
 }
 
-export function formatSpendingTagCounts(
-  expenseCount: number,
-  refundCount: number,
-): string {
+export function formatSpendingTagCounts(expenseCount: number, refundCount: number): string {
   const parts: string[] = [];
   if (expenseCount > 0) {
     parts.push(`${expenseCount} ${expenseCount === 1 ? 'expense' : 'expenses'}`);
@@ -238,7 +230,10 @@ export function filterSpendingItemsByCategory(
       let sliceSum = 0;
       let matched = false;
       for (const slice of breakdown) {
-        if (normalizeSpendingCategory(slice.category).toLowerCase() === norm && slice.amount_minor !== 0) {
+        if (
+          normalizeSpendingCategory(slice.category).toLowerCase() === norm &&
+          slice.amount_minor !== 0
+        ) {
           sliceSum += slice.amount_minor;
           matched = true;
         }
@@ -267,10 +262,7 @@ export interface TwoWaySplitDisplay {
   isEmpty: boolean;
 }
 
-export function computeTwoWaySplit(
-  primary: number,
-  secondary: number,
-): TwoWaySplitDisplay {
+export function computeTwoWaySplit(primary: number, secondary: number): TwoWaySplitDisplay {
   const hasNegativeNet = primary < 0 || secondary < 0;
   if (primary === 0 && secondary === 0) {
     return {

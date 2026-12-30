@@ -44,21 +44,18 @@ export const groupsApi = {
 
   updateDefaultSplit: async (groupId: string, body: UpdateDefaultSplitInput) =>
     normGroupDetail(
-      await request<RawGroupDetailDTO>(
-        `/api/groups/${encodeURIComponent(groupId)}/default-split`,
-        { method: 'PATCH', body },
-      ),
+      await request<RawGroupDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}/default-split`, {
+        method: 'PATCH',
+        body,
+      }),
     ),
 
-  addGroupMember: async (
-    groupId: string,
-    body: { user_id?: string; email?: string },
-  ) =>
+  addGroupMember: async (groupId: string, body: { user_id?: string; email?: string }) =>
     normGroupDetail(
-      await request<RawGroupDetailDTO>(
-        `/api/groups/${encodeURIComponent(groupId)}/members`,
-        { method: 'POST', body },
-      ),
+      await request<RawGroupDetailDTO>(`/api/groups/${encodeURIComponent(groupId)}/members`, {
+        method: 'POST',
+        body,
+      }),
     ),
 
   previewMergeStubMember: async (groupId: string, stubUserId: string) =>
@@ -119,10 +116,9 @@ export const groupsApi = {
   },
 
   createGroupInvite: (groupId: string) =>
-    request<GroupInviteCreatedDTO>(
-      `/api/groups/${encodeURIComponent(groupId)}/invites`,
-      { method: 'POST' },
-    ),
+    request<GroupInviteCreatedDTO>(`/api/groups/${encodeURIComponent(groupId)}/invites`, {
+      method: 'POST',
+    }),
 
   getInvite: (token: string, signal?: AbortSignal) =>
     request<InvitePreviewDTO>(`/api/invites/${encodeURIComponent(token)}`, {

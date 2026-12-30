@@ -1,10 +1,6 @@
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatMinor } from '../../lib/money';
-import type {
-  SpendingPeriod,
-  SpendingScope,
-  SpendingViewMode,
-} from '../../lib/spending';
+import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
 import type { TrendWindowMonths } from '../../lib/spendingTrends';
 import { SpendingBreakdowns } from './SpendingBreakdowns';
 import { SpendingBudgetsDialog } from './SpendingBudgetsDialog';
@@ -14,19 +10,12 @@ import { SpendingExportDialog } from './SpendingExportDialog';
 import { SpendingFilterCard } from './SpendingFilterCard';
 import { SpendingHeaderCard } from './SpendingHeaderCard';
 import { SpendingInsightsStrip } from './SpendingInsightsStrip';
-import {
-  SpendingMatchingItemRow,
-  SpendingMatchingSection,
-} from './SpendingMatchingSection';
+import { SpendingMatchingItemRow, SpendingMatchingSection } from './SpendingMatchingSection';
 import { SpendingSlicesCards } from './SpendingSlicesCards';
 import { SpendingTagsView } from './SpendingTagsView';
 import { SpendingTrendsCard } from './SpendingTrendsCard';
 import { SpendingWrappedCard } from './SpendingWrappedCard';
-import {
-  PERIOD_TITLES,
-  getEmptyPeriodMessage,
-  getPeriodSubtitle,
-} from './spendingViewHelpers';
+import { PERIOD_TITLES, getEmptyPeriodMessage, getPeriodSubtitle } from './spendingViewHelpers';
 import { useSpendingViewState } from './useSpendingViewState';
 
 interface SpendingViewProps {
@@ -274,15 +263,18 @@ export function SpendingView({
               />
             )}
 
-          {state.showSummarySections && summary && state.summaryMatchesFilters && summary.insights && (
-            <SpendingInsightsStrip
-              insights={summary.insights}
-              netSpendMinor={summary.net_spend_minor}
-              groupCurrency={groupCurrency}
-              groupCategoryIcons={groupCategoryIcons}
-              onSelectCategory={state.handleBarSelectCategory}
-            />
-          )}
+          {state.showSummarySections &&
+            summary &&
+            state.summaryMatchesFilters &&
+            summary.insights && (
+              <SpendingInsightsStrip
+                insights={summary.insights}
+                netSpendMinor={summary.net_spend_minor}
+                groupCurrency={groupCurrency}
+                groupCategoryIcons={groupCategoryIcons}
+                onSelectCategory={state.handleBarSelectCategory}
+              />
+            )}
 
           {state.showSummarySections &&
             summary &&
@@ -328,21 +320,24 @@ export function SpendingView({
             onDrillDownYear={onDrillDownYear}
           />
 
-          {state.showSummarySections && summary && state.summaryMatchesPeriod && period === 'month' && (
-            <div
-              className={`spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
-              aria-busy={state.isStaleSummary ? true : undefined}
-            >
-              <SpendingCalendarHeatmap
-                month={month}
-                dailyNet={summary.daily_net}
-                groupCurrency={groupCurrency}
-                isMyShare={state.isMyShare}
-                selectedDate={state.selectedDay}
-                onSelectDate={state.handleSelectDay}
-              />
-            </div>
-          )}
+          {state.showSummarySections &&
+            summary &&
+            state.summaryMatchesPeriod &&
+            period === 'month' && (
+              <div
+                className={`spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
+                aria-busy={state.isStaleSummary ? true : undefined}
+              >
+                <SpendingCalendarHeatmap
+                  month={month}
+                  dailyNet={summary.daily_net}
+                  groupCurrency={groupCurrency}
+                  isMyShare={state.isMyShare}
+                  selectedDate={state.selectedDay}
+                  onSelectDate={state.handleSelectDay}
+                />
+              </div>
+            )}
 
           {state.showFilterCard && (
             <SpendingFilterCard

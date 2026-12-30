@@ -5,8 +5,7 @@ import { buildRoutePath, type AppRoute } from './router.ts';
  */
 export function buildShareUrl(pathOrRoute: AppRoute | string, origin?: string): string {
   const path = typeof pathOrRoute === 'string' ? pathOrRoute : buildRoutePath(pathOrRoute);
-  const resolvedOrigin =
-    origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const resolvedOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
   if (!resolvedOrigin) {
     return path;
   }

@@ -48,9 +48,7 @@ export function ItemDetailSocial({
           reactions={detail.reactions}
           allowAdd
           disabled={offline}
-          onToggle={(emoji, reacted) =>
-            onToggleReaction('expense', detail.id, emoji, reacted)
-          }
+          onToggle={(emoji, reacted) => onToggleReaction('expense', detail.id, emoji, reacted)}
         />
       </div>
 
@@ -93,9 +91,7 @@ export function ItemDetailSocial({
             const matchingComment =
               h.event === 'comment'
                 ? detail.comments.find(
-                    (c) =>
-                      c.id === h.id ||
-                      (c.body === h.detail && c.created_at === h.created_at),
+                    (c) => c.id === h.id || (c.body === h.detail && c.created_at === h.created_at),
                   )
                 : undefined;
             const toneClass =
@@ -149,10 +145,8 @@ export function ItemDetailSocial({
                       }
                     />
                     <span>
-                      <time dateTime={h.created_at}>
-                        {formatEventDateTime(h.created_at)}
-                      </time>{' '}
-                      · {heading}
+                      <time dateTime={h.created_at}>{formatEventDateTime(h.created_at)}</time> ·{' '}
+                      {heading}
                     </span>
                   </span>
                 </div>
@@ -178,9 +172,7 @@ export function ItemDetailSocial({
                     })}
                   </ul>
                 )}
-                {showDetail && (
-                  <div className="history-item-detail">{h.detail}</div>
-                )}
+                {showDetail && <div className="history-item-detail">{h.detail}</div>}
                 {matchingComment && (
                   <div style={{ marginTop: '0.25rem' }}>
                     <EmojiReactions
@@ -188,12 +180,7 @@ export function ItemDetailSocial({
                       allowAdd
                       disabled={offline}
                       onToggle={(emoji, reacted) =>
-                        onToggleReaction(
-                          'comment',
-                          matchingComment.id,
-                          emoji,
-                          reacted,
-                        )
+                        onToggleReaction('comment', matchingComment.id, emoji, reacted)
                       }
                     />
                   </div>

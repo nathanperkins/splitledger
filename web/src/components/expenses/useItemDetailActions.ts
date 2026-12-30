@@ -7,11 +7,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import {
-  api,
-  type ExpenseDetailDTO,
-  type RecurringRuleDTO,
-} from '../../api/client';
+import { api, type ExpenseDetailDTO, type RecurringRuleDTO } from '../../api/client';
 
 interface UseItemDetailActionsParams {
   groupId: string;
@@ -165,9 +161,7 @@ export function useItemDetailActions({
       }
     } catch (err) {
       if (isCurrent()) {
-        setActionError(
-          err instanceof Error ? err.message : 'Failed to post comment.',
-        );
+        setActionError(err instanceof Error ? err.message : 'Failed to post comment.');
       }
     } finally {
       if (isCurrent()) {
@@ -210,9 +204,7 @@ export function useItemDetailActions({
       onMutated();
     } catch (err) {
       if (isCurrent()) {
-        setActionError(
-          err instanceof Error ? err.message : 'Failed to update reaction.',
-        );
+        setActionError(err instanceof Error ? err.message : 'Failed to update reaction.');
       }
     }
   };
@@ -227,9 +219,7 @@ export function useItemDetailActions({
       }
     } catch (err) {
       if (activeKeyRef.current === keyAtStart && refreshSeqRef.current === seq) {
-        setActionError(
-          err instanceof Error ? err.message : 'Failed to refresh expense details.',
-        );
+        setActionError(err instanceof Error ? err.message : 'Failed to refresh expense details.');
       }
     }
   };
@@ -254,9 +244,7 @@ export function useItemDetailActions({
       await refreshDetail();
     } catch (err) {
       if (isCurrent()) {
-        setActionError(
-          err instanceof Error ? err.message : 'Failed to confirm refund.',
-        );
+        setActionError(err instanceof Error ? err.message : 'Failed to confirm refund.');
       }
     } finally {
       if (isCurrent()) {
@@ -288,9 +276,7 @@ export function useItemDetailActions({
       await refreshDetail();
     } catch (err) {
       if (isCurrent()) {
-        setDeleteRefundError(
-          err instanceof Error ? err.message : 'Failed to delete refund.',
-        );
+        setDeleteRefundError(err instanceof Error ? err.message : 'Failed to delete refund.');
       }
     } finally {
       if (isCurrent()) {

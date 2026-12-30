@@ -152,9 +152,7 @@ export function FxRateFields({
     convertedMinor === null;
 
   const isPriorBusinessDay =
-    !hasManual &&
-    fetchedRate != null &&
-    fetchedRate.effective_date < fetchedRate.requested_date;
+    !hasManual && fetchedRate != null && fetchedRate.effective_date < fetchedRate.requested_date;
 
   const manualInputId = `${idPrefix}-fx-manual-rate`;
   const manualErrorId = `${idPrefix}-fx-manual-rate-error`;
@@ -166,7 +164,9 @@ export function FxRateFields({
         <div className="fx-panel-header">
           <div className="fx-rate-line">
             {loading ? (
-              <span className="hint">Looking up {sourceCurrency} → {targetCurrency} rate…</span>
+              <span className="hint">
+                Looking up {sourceCurrency} → {targetCurrency} rate…
+              </span>
             ) : hasManual && manualValid ? (
               <span className="fx-rate-value">
                 <span className="badge badge-accent">Manual</span>{' '}
@@ -211,7 +211,9 @@ export function FxRateFields({
           {convertedMinor != null && (
             <div className="fx-converted-preview">
               <span className="hint">{previewLabel}:</span>{' '}
-              <strong className="mono tabular">≈ {formatMinor(convertedMinor, targetCurrency)}</strong>
+              <strong className="mono tabular">
+                ≈ {formatMinor(convertedMinor, targetCurrency)}
+              </strong>
             </div>
           )}
         </div>
@@ -227,8 +229,8 @@ export function FxRateFields({
 
       {roundsToZero && (
         <p className="fx-error-inline" role="alert">
-          Converted amount rounds to {formatMinor(0, targetCurrency)} and cannot be saved.
-          Increase the amount or adjust the rate.
+          Converted amount rounds to {formatMinor(0, targetCurrency)} and cannot be saved. Increase
+          the amount or adjust the rate.
         </p>
       )}
 

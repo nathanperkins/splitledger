@@ -28,10 +28,7 @@ function legacyCopy(text: string): boolean {
 }
 
 function hasWriteScope(scope: string): boolean {
-  return scope
-    .trim()
-    .split(/\s+/)
-    .includes('ledger:write');
+  return scope.trim().split(/\s+/).includes('ledger:write');
 }
 
 export interface ConnectedAppsDialogProps {
@@ -40,11 +37,7 @@ export interface ConnectedAppsDialogProps {
   mcpUrl: string;
 }
 
-export function ConnectedAppsDialog({
-  open,
-  onClose,
-  mcpUrl,
-}: ConnectedAppsDialogProps) {
+export function ConnectedAppsDialog({ open, onClose, mcpUrl }: ConnectedAppsDialogProps) {
   const connectHeadingId = useId();
   const activeHeadingId = useId();
   const mcpUrlInputId = useId();
@@ -104,9 +97,7 @@ export function ConnectedAppsDialog({
       }
       if (mountedRef.current && seq === loadSeqRef.current) {
         setApps([]);
-        setLoadError(
-          err instanceof Error ? err.message : 'Failed to load connected AI apps.',
-        );
+        setLoadError(err instanceof Error ? err.message : 'Failed to load connected AI apps.');
       }
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current) {
@@ -206,11 +197,7 @@ export function ConnectedAppsDialog({
   };
 
   const copyLabel =
-    copyState === 'copied'
-      ? 'Copied!'
-      : copyState === 'failed'
-        ? 'Copy failed'
-        : 'Copy';
+    copyState === 'copied' ? 'Copied!' : copyState === 'failed' ? 'Copy failed' : 'Copy';
 
   return (
     <>
@@ -266,7 +253,8 @@ export function ConnectedAppsDialog({
               </div>
             ) : (
               <p className="hint" style={{ margin: 0 }}>
-                MCP endpoint URL is not configured on this server. Set <code>PUBLIC_URL</code> to display the link.
+                MCP endpoint URL is not configured on this server. Set <code>PUBLIC_URL</code> to
+                display the link.
               </p>
             )}
 
@@ -301,11 +289,7 @@ export function ConnectedAppsDialog({
                   {loadError}
                 </div>
                 <div>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void fetchApps()}
-                  >
+                  <button type="button" className="btn btn-sm" onClick={() => void fetchApps()}>
                     Retry
                   </button>
                 </div>
@@ -319,7 +303,8 @@ export function ConnectedAppsDialog({
             ) : !loadError && apps.length === 0 ? (
               <div className="connected-apps-empty">
                 <p className="muted" style={{ margin: 0 }}>
-                  No AI apps are connected to your account yet. Use the MCP URL above to connect Gemini.
+                  No AI apps are connected to your account yet. Use the MCP URL above to connect
+                  Gemini.
                 </p>
               </div>
             ) : !loadError && apps.length > 0 ? (
@@ -343,9 +328,7 @@ export function ConnectedAppsDialog({
                           <div className="connected-app-meta-item">
                             <dt>Last used</dt>
                             <dd>
-                              {app.last_used_at
-                                ? formatEventDateTime(app.last_used_at)
-                                : 'Never'}
+                              {app.last_used_at ? formatEventDateTime(app.last_used_at) : 'Never'}
                             </dd>
                           </div>
                           <div className="connected-app-meta-item">

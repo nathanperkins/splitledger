@@ -51,10 +51,7 @@ interface ImportExpenseRowFieldsProps {
   isSaving: boolean;
   isDeleting: boolean;
   rowTitle: string;
-  updateRowField: (
-    rowId: string,
-    updater: (prev: RowFormState) => RowFormState,
-  ) => void;
+  updateRowField: (rowId: string, updater: (prev: RowFormState) => RowFormState) => void;
   onSaveRow: (row: ImportDraftRowDTO) => void;
   onRequestDiscardRow: (target: DiscardRowTarget) => void;
 }
@@ -195,12 +192,8 @@ export function ImportExpenseRowFields({
             }
           >
             {row.category &&
-              !groupCategories.some(
-                (c) => c.toLowerCase() === row.category.toLowerCase(),
-              ) && (
-                <option value={row.category}>
-                  {row.category} (archived)
-                </option>
+              !groupCategories.some((c) => c.toLowerCase() === row.category.toLowerCase()) && (
+                <option value={row.category}>{row.category} (archived)</option>
               )}
             {groupCategories.map((cat) => (
               <option key={cat} value={cat}>
@@ -266,13 +259,13 @@ export function ImportExpenseRowFields({
               }))
             }
           >
-            {(['default', 'equal', 'exact', 'percent', 'shares', 'personal'] as ImportRowSplitMode[]).map(
-              (mode) => (
-                <option key={mode} value={mode}>
-                  {SPLIT_MODE_LABELS[mode]}
-                </option>
-              ),
-            )}
+            {(
+              ['default', 'equal', 'exact', 'percent', 'shares', 'personal'] as ImportRowSplitMode[]
+            ).map((mode) => (
+              <option key={mode} value={mode}>
+                {SPLIT_MODE_LABELS[mode]}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -341,9 +334,7 @@ export function ImportExpenseRowFields({
                 isRefund: checked,
                 replaceExisting: checked ? false : prev.replaceExisting,
                 replaceExpenseId: checked ? '' : prev.replaceExpenseId,
-                suggestedParentExpenseId: checked
-                  ? prev.suggestedParentExpenseId
-                  : '',
+                suggestedParentExpenseId: checked ? prev.suggestedParentExpenseId : '',
               }));
             }}
           />
@@ -352,9 +343,7 @@ export function ImportExpenseRowFields({
 
         {local.isRefund && (
           <div className="field import-parent-field">
-            <label htmlFor={parentSelectId}>
-              Link Parent Expense
-            </label>
+            <label htmlFor={parentSelectId}>Link Parent Expense</label>
             <select
               id={parentSelectId}
               className="input input-compact"
@@ -370,8 +359,7 @@ export function ImportExpenseRowFields({
               <option value="">— Select parent expense —</option>
               {hasSuggestedOption && (
                 <option value={row.suggested_parent_expense_id}>
-                  {row.suggested_parent_description ||
-                    row.suggested_parent_expense_id}
+                  {row.suggested_parent_description || row.suggested_parent_expense_id}
                 </option>
               )}
               {parentOptions.map((opt) => (
@@ -384,7 +372,8 @@ export function ImportExpenseRowFields({
             </select>
             {parentOptionsError && (
               <span className="hint">
-                Could not load full group expense list. You can still use the suggested parent or reload the draft.
+                Could not load full group expense list. You can still use the suggested parent or
+                reload the draft.
               </span>
             )}
           </div>
@@ -395,9 +384,7 @@ export function ImportExpenseRowFields({
         <span className="hint tabular">
           {!dirty && (row.tags.length > 0 || Object.keys(row.metadata).length > 0)
             ? [
-                row.tags.length > 0
-                  ? `Tags: ${row.tags.map((t) => `#${t}`).join(' ')}`
-                  : '',
+                row.tags.length > 0 ? `Tags: ${row.tags.map((t) => `#${t}`).join(' ')}` : '',
                 Object.keys(row.metadata).length > 0
                   ? formatMetadataCountLabel(Object.keys(row.metadata).length)
                   : '',

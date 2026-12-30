@@ -38,7 +38,11 @@ export function isNetworkError(err: unknown): boolean {
     return true;
   }
   const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
-  return msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('network request failed');
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed')
+  );
 }
 
 function stripEmails<T>(value: T): T {
@@ -67,7 +71,11 @@ function capLedgerForCache(ledger: LedgerResponse): LedgerResponse {
   return stripEmails(capped);
 }
 
-export function saveOfflineSnapshot(user: UserDTO, group: GroupDetailDTO, ledger: LedgerResponse): boolean {
+export function saveOfflineSnapshot(
+  user: UserDTO,
+  group: GroupDetailDTO,
+  ledger: LedgerResponse,
+): boolean {
   const storage = safeStorage();
   if (!storage) {
     return false;

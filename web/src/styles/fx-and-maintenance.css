@@ -277,12 +277,16 @@
     text-decoration-color: Highlight;
   }
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .date-badge,
-  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row > span:first-child,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal)
+    .card-title-row
+    > span:first-child,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-title-row .card-meta,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-left > .card-meta,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-ledger-verb,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-payment-arrow,
-  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .refund-card-footer .card-meta,
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal)
+    .refund-card-footer
+    .card-meta,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .badge,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .user-avatar,
   .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal) .card-amount,
@@ -529,4 +533,3 @@
     border-color: CanvasText;
   }
 }
-

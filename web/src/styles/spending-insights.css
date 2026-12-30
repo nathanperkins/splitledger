@@ -67,7 +67,9 @@
   display: grid;
   gap: 0.2rem;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .spending-tags-item:hover {
@@ -568,7 +570,9 @@
   background-color: var(--color-surface-subtle);
   cursor: pointer;
   text-align: start;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .spending-mover-chip:hover {
@@ -655,6 +659,3 @@
     outline-offset: 2px;
   }
 }
-
-
-

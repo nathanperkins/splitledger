@@ -110,10 +110,7 @@ export function BulkEditDialog({
   }, [open]);
 
   const isDirty =
-    category !== '' ||
-    tagMode !== 'unchanged' ||
-    editMetadata ||
-    recurringMode !== 'unchanged';
+    category !== '' || tagMode !== 'unchanged' || editMetadata || recurringMode !== 'unchanged';
 
   const requestClose = () => {
     if (submitting) {
@@ -139,10 +136,7 @@ export function BulkEditDialog({
     });
   }, [recurringRules]);
 
-  const compiledMeta = useMemo(
-    () => compileMetadataDraft(metadataPairs),
-    [metadataPairs],
-  );
+  const compiledMeta = useMemo(() => compileMetadataDraft(metadataPairs), [metadataPairs]);
   const parsedTags = useMemo(() => normalizeTagForPreview(tagsInput), [tagsInput]);
   const parsedMetaRemoveKeys = useMemo(
     () => parseMetadataKeyList(metadataRemoveInput),
@@ -225,7 +219,9 @@ export function BulkEditDialog({
       }
     }
     if (recurringMode === 'link' && selectedRule) {
-      items.push(`Link to recurring: ${formatExpenseTitle(selectedRule.payee, selectedRule.description)}`);
+      items.push(
+        `Link to recurring: ${formatExpenseTitle(selectedRule.payee, selectedRule.description)}`,
+      );
     } else if (recurringMode === 'unlink') {
       items.push('Unlink from recurring bill');
     }
@@ -363,11 +359,7 @@ export function BulkEditDialog({
       onApplied(result);
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to bulk update selected expenses.',
-      );
+      setError(err instanceof Error ? err.message : 'Failed to bulk update selected expenses.');
       setSubmitting(false);
     }
   };
@@ -393,258 +385,256 @@ export function BulkEditDialog({
         subtitle={`${count} selected ${count === 1 ? 'expense' : 'expenses'} · Non-financial fields only`}
         wide
       >
-      <form className="stack-md bulk-edit-form" noValidate onSubmit={(e) => void handleSubmit(e)}>
-        {settledCount > 0 && (
-          <div className="bulk-settled-note" role="status">
-            <strong>
-              incl. {settledCount} settled {settledCount === 1 ? 'expense' : 'expenses'}
-            </strong>{' '}
-            — balances, splits, and settlement checkpoints are unaffected.
-          </div>
-        )}
-
-        <p className="hint" style={{ margin: 0 }}>
-          Leave any field unchanged to preserve each expense&apos;s existing value. Expenses with no
-          actual changes are skipped automatically.
-        </p>
-
-        {/* Category */}
-        <section className="bulk-edit-section" aria-label="Category">
-          <div className="field">
-            <label htmlFor={catSelectId}>Category</label>
-            <select
-              id={catSelectId}
-              className="input"
-              value={category}
-              disabled={submitting}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              <option value="">— Leave unchanged —</option>
-              {availableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </div>
-        </section>
-
-        {/* Tags */}
-        <section className="bulk-edit-section" aria-label="Tags">
-          <div className="field">
-            <label htmlFor={tagModeId}>Tags</label>
-            <select
-              id={tagModeId}
-              className="input"
-              value={tagMode}
-              disabled={submitting}
-              onChange={(e) => {
-                setTagMode(e.target.value as TagMode);
-                setError('');
-              }}
-            >
-              <option value="unchanged">— Leave unchanged —</option>
-              <option value="add">Add tags (keep existing)</option>
-              <option value="remove">Remove tags</option>
-              <option value="replace">Replace all tags</option>
-            </select>
-          </div>
-
-          {tagMode !== 'unchanged' && (
-            <div className="bulk-edit-subpanel">
-              <TagsAutocompleteInput
-                id={tagsInputId}
-                label={
-                  tagMode === 'add'
-                    ? 'Tags to add (comma-separated)'
-                    : tagMode === 'remove'
-                      ? 'Tags to remove (comma-separated)'
-                      : 'Replacement tags (leave blank to clear all)'
-                }
-                value={tagsInput}
-                onChange={setTagsInput}
-                availableTags={availableTags}
-                placeholder="racing, trip, shared"
-                disabled={submitting}
-              />
-              {category && (tagMode === 'add' || tagMode === 'replace') && (
-                <p className="hint" style={{ margin: 0 }}>
-                  Tags matching the selected category ({category}) are automatically deduplicated.
-                </p>
-              )}
-              {tagValidationError && (
-                <div className="metadata-error" role="alert">
-                  {tagValidationError}
-                </div>
-              )}
+        <form className="stack-md bulk-edit-form" noValidate onSubmit={(e) => void handleSubmit(e)}>
+          {settledCount > 0 && (
+            <div className="bulk-settled-note" role="status">
+              <strong>
+                incl. {settledCount} settled {settledCount === 1 ? 'expense' : 'expenses'}
+              </strong>{' '}
+              — balances, splits, and settlement checkpoints are unaffected.
             </div>
           )}
-        </section>
 
-        {/* Metadata */}
-        <section className="bulk-edit-section" aria-label="Metadata">
-          <label className="bulk-edit-check-label" htmlFor={metaToggleId}>
-            <input
-              id={metaToggleId}
-              type="checkbox"
-              checked={editMetadata}
-              disabled={submitting}
-              onChange={(e) => {
-                setEditMetadata(e.target.checked);
-                setError('');
-              }}
-            />
-            <span>Edit metadata (set or remove keys; untouched keys stay intact)</span>
-          </label>
+          <p className="hint" style={{ margin: 0 }}>
+            Leave any field unchanged to preserve each expense&apos;s existing value. Expenses with
+            no actual changes are skipped automatically.
+          </p>
 
-          {editMetadata && (
-            <div className="bulk-edit-subpanel stack-sm">
-              <MetadataPairsEditor
-                pairs={metadataPairs}
-                onChange={setMetadataPairs}
-                existingKeys={existingMetadataKeys}
-                idPrefix={`${idPrefix}-meta-set`}
-                label="Set / update metadata pairs"
-                helperText="Adds new keys or overwrites matching keys on selected expenses."
+          {/* Category */}
+          <section className="bulk-edit-section" aria-label="Category">
+            <div className="field">
+              <label htmlFor={catSelectId}>Category</label>
+              <select
+                id={catSelectId}
+                className="input"
+                value={category}
                 disabled={submitting}
-              />
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                <option value="">— Leave unchanged —</option>
+                {availableCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
 
-              <div className="field">
-                <label htmlFor={metaRemoveId}>Remove metadata keys (comma-separated)</label>
-                <input
-                  id={metaRemoveId}
-                  type="text"
-                  className={`input input-compact mono${metaRemoveValidationError ? ' is-invalid' : ''}`}
-                  placeholder="old_ref, temp_note"
-                  autoComplete="off"
-                  aria-invalid={metaRemoveValidationError ? 'true' : 'false'}
+          {/* Tags */}
+          <section className="bulk-edit-section" aria-label="Tags">
+            <div className="field">
+              <label htmlFor={tagModeId}>Tags</label>
+              <select
+                id={tagModeId}
+                className="input"
+                value={tagMode}
+                disabled={submitting}
+                onChange={(e) => {
+                  setTagMode(e.target.value as TagMode);
+                  setError('');
+                }}
+              >
+                <option value="unchanged">— Leave unchanged —</option>
+                <option value="add">Add tags (keep existing)</option>
+                <option value="remove">Remove tags</option>
+                <option value="replace">Replace all tags</option>
+              </select>
+            </div>
+
+            {tagMode !== 'unchanged' && (
+              <div className="bulk-edit-subpanel">
+                <TagsAutocompleteInput
+                  id={tagsInputId}
+                  label={
+                    tagMode === 'add'
+                      ? 'Tags to add (comma-separated)'
+                      : tagMode === 'remove'
+                        ? 'Tags to remove (comma-separated)'
+                        : 'Replacement tags (leave blank to clear all)'
+                  }
+                  value={tagsInput}
+                  onChange={setTagsInput}
+                  availableTags={availableTags}
+                  placeholder="racing, trip, shared"
                   disabled={submitting}
-                  value={metadataRemoveInput}
-                  onChange={(e) => setMetadataRemoveInput(e.target.value)}
                 />
-                {metaRemoveValidationError && (
+                {category && (tagMode === 'add' || tagMode === 'replace') && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    Tags matching the selected category ({category}) are automatically deduplicated.
+                  </p>
+                )}
+                {tagValidationError && (
                   <div className="metadata-error" role="alert">
-                    {metaRemoveValidationError}
-                  </div>
-                )}
-                {existingMetadataKeys.length > 0 && (
-                  <div className="metadata-quick-keys" aria-label="Existing metadata keys to remove">
-                    <span className="hint">Existing:</span>
-                    {existingMetadataKeys.slice(0, 8).map((key) => {
-                      const active = parsedMetaRemoveKeys.includes(key);
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`suggestion-chip${active ? ' is-selected' : ''}`}
-                          aria-pressed={active}
-                          disabled={submitting}
-                          onClick={() => handleToggleRemoveKeyChip(key)}
-                        >
-                          {active ? `− ${key}` : key}
-                        </button>
-                      );
-                    })}
+                    {tagValidationError}
                   </div>
                 )}
               </div>
-            </div>
-          )}
-        </section>
+            )}
+          </section>
 
-        {/* Recurring bill link */}
-        <section className="bulk-edit-section" aria-label="Recurring bill">
-          <div className="field">
-            <label htmlFor={recModeId}>Recurring bill link</label>
-            <select
-              id={recModeId}
-              className="input"
-              value={recurringMode}
-              disabled={submitting}
-              onChange={(e) => {
-                setRecurringMode(e.target.value as RecurringMode);
-                setError('');
-              }}
-            >
-              <option value="unchanged">— Leave unchanged —</option>
-              <option value="link" disabled={sortedRules.length === 0}>
-                {sortedRules.length === 0
-                  ? 'Link to recurring bill (none in group)'
-                  : 'Link to recurring bill…'}
-              </option>
-              <option value="unlink">Unlink from recurring bill</option>
-            </select>
-          </div>
+          {/* Metadata */}
+          <section className="bulk-edit-section" aria-label="Metadata">
+            <label className="bulk-edit-check-label" htmlFor={metaToggleId}>
+              <input
+                id={metaToggleId}
+                type="checkbox"
+                checked={editMetadata}
+                disabled={submitting}
+                onChange={(e) => {
+                  setEditMetadata(e.target.checked);
+                  setError('');
+                }}
+              />
+              <span>Edit metadata (set or remove keys; untouched keys stay intact)</span>
+            </label>
 
-          {recurringMode === 'link' && (
-            <div className="bulk-edit-subpanel">
-              <div className="field">
-                <label htmlFor={recRuleId}>Target recurring bill</label>
-                <select
-                  id={recRuleId}
-                  className="input"
-                  value={recurringRuleId}
+            {editMetadata && (
+              <div className="bulk-edit-subpanel stack-sm">
+                <MetadataPairsEditor
+                  pairs={metadataPairs}
+                  onChange={setMetadataPairs}
+                  existingKeys={existingMetadataKeys}
+                  idPrefix={`${idPrefix}-meta-set`}
+                  label="Set / update metadata pairs"
+                  helperText="Adds new keys or overwrites matching keys on selected expenses."
                   disabled={submitting}
-                  onChange={(e) => setRecurringRuleId(e.target.value)}
-                >
-                  <option value="">Select a recurring bill…</option>
-                  {sortedRules.map((rule) => (
-                    <option key={rule.id} value={rule.id}>
-                      {rule.icon ? `${rule.icon} ` : ''}
-                      {formatExpenseTitle(rule.payee, rule.description)}
-                      {!rule.active ? ' (stopped)' : ''}
-                    </option>
-                  ))}
-                </select>
+                />
+
+                <div className="field">
+                  <label htmlFor={metaRemoveId}>Remove metadata keys (comma-separated)</label>
+                  <input
+                    id={metaRemoveId}
+                    type="text"
+                    className={`input input-compact mono${metaRemoveValidationError ? ' is-invalid' : ''}`}
+                    placeholder="old_ref, temp_note"
+                    autoComplete="off"
+                    aria-invalid={metaRemoveValidationError ? 'true' : 'false'}
+                    disabled={submitting}
+                    value={metadataRemoveInput}
+                    onChange={(e) => setMetadataRemoveInput(e.target.value)}
+                  />
+                  {metaRemoveValidationError && (
+                    <div className="metadata-error" role="alert">
+                      {metaRemoveValidationError}
+                    </div>
+                  )}
+                  {existingMetadataKeys.length > 0 && (
+                    <div
+                      className="metadata-quick-keys"
+                      aria-label="Existing metadata keys to remove"
+                    >
+                      <span className="hint">Existing:</span>
+                      {existingMetadataKeys.slice(0, 8).map((key) => {
+                        const active = parsedMetaRemoveKeys.includes(key);
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            className={`suggestion-chip${active ? ' is-selected' : ''}`}
+                            aria-pressed={active}
+                            disabled={submitting}
+                            onClick={() => handleToggleRemoveKeyChip(key)}
+                          >
+                            {active ? `− ${key}` : key}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
+            )}
+          </section>
+
+          {/* Recurring bill link */}
+          <section className="bulk-edit-section" aria-label="Recurring bill">
+            <div className="field">
+              <label htmlFor={recModeId}>Recurring bill link</label>
+              <select
+                id={recModeId}
+                className="input"
+                value={recurringMode}
+                disabled={submitting}
+                onChange={(e) => {
+                  setRecurringMode(e.target.value as RecurringMode);
+                  setError('');
+                }}
+              >
+                <option value="unchanged">— Leave unchanged —</option>
+                <option value="link" disabled={sortedRules.length === 0}>
+                  {sortedRules.length === 0
+                    ? 'Link to recurring bill (none in group)'
+                    : 'Link to recurring bill…'}
+                </option>
+                <option value="unlink">Unlink from recurring bill</option>
+              </select>
+            </div>
+
+            {recurringMode === 'link' && (
+              <div className="bulk-edit-subpanel">
+                <div className="field">
+                  <label htmlFor={recRuleId}>Target recurring bill</label>
+                  <select
+                    id={recRuleId}
+                    className="input"
+                    value={recurringRuleId}
+                    disabled={submitting}
+                    onChange={(e) => setRecurringRuleId(e.target.value)}
+                  >
+                    <option value="">Select a recurring bill…</option>
+                    {sortedRules.map((rule) => (
+                      <option key={rule.id} value={rule.id}>
+                        {rule.icon ? `${rule.icon} ` : ''}
+                        {formatExpenseTitle(rule.payee, rule.description)}
+                        {!rule.active ? ' (stopped)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Live preview */}
+          <div className="bulk-edit-preview" aria-live="polite">
+            <div className="bulk-edit-preview-title">
+              Changes to apply to {count} {count === 1 ? 'expense' : 'expenses'}
+            </div>
+            {previewItems.length > 0 ? (
+              <ul className="bulk-edit-preview-list">
+                {previewItems.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hint" style={{ margin: 0 }}>
+                Choose one or more fields above to preview changes.
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div className="alert alert-danger" role="alert">
+              {error}
             </div>
           )}
-        </section>
 
-        {/* Live preview */}
-        <div className="bulk-edit-preview" aria-live="polite">
-          <div className="bulk-edit-preview-title">
-            Changes to apply to {count} {count === 1 ? 'expense' : 'expenses'}
+          <div className="modal-actions">
+            <button type="button" className="btn" disabled={submitting} onClick={requestClose}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting || !hasValidChange}
+            >
+              {submitting
+                ? 'Applying…'
+                : `Apply to ${count} ${count === 1 ? 'expense' : 'expenses'}`}
+            </button>
           </div>
-          {previewItems.length > 0 ? (
-            <ul className="bulk-edit-preview-list">
-              {previewItems.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="hint" style={{ margin: 0 }}>
-              Choose one or more fields above to preview changes.
-            </p>
-          )}
-        </div>
-
-        {error && (
-          <div className="alert alert-danger" role="alert">
-            {error}
-          </div>
-        )}
-
-        <div className="modal-actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={submitting}
-            onClick={requestClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting || !hasValidChange}
-          >
-            {submitting
-              ? 'Applying…'
-              : `Apply to ${count} ${count === 1 ? 'expense' : 'expenses'}`}
-          </button>
-        </div>
-      </form>
+        </form>
       </ModalDialog>
       <DiscardChangesDialog
         open={open && confirmDiscardOpen}

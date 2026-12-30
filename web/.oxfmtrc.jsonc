@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "singleQuote": true,
+  "semi": true,
+  "trailingComma": "all",
+  "printWidth": 100,
+  "ignorePatterns": [
+    "dist",
+    "node_modules",
+    "src/api/schema.d.ts",
+    "pnpm-lock.yaml",
+    // Temporarily excluded until split — formatting would exceed scripts/check_hygiene.py line ceilings
+    "src/App.tsx",
+    "src/components/groups/GroupDialogs.tsx",
+    "src/lib/activityGrouping.test.ts",
+    "src/lib/splitDraft.test.ts"
+  ]
+}

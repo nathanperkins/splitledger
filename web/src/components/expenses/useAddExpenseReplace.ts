@@ -7,19 +7,11 @@ import {
   type ExpenseEditFields,
   type GroupDetailDTO,
 } from '../../api/client';
-import {
-  formatMinor,
-  parseDecimalToMinor,
-  type SupportedCurrency,
-} from '../../lib/money';
+import { formatMinor, parseDecimalToMinor, type SupportedCurrency } from '../../lib/money';
 import type { ReplaceState } from './addExpenseHelpers';
 import type { ReplacePreviewValues } from './DuplicateWarningBanner';
 import { compileMetadataDraft, type MetadataPairRow } from './MetadataPairsEditor';
-import {
-  compileSplitDraft,
-  compileStoredItems,
-  type SplitDraftState,
-} from './SplitEditor';
+import { compileSplitDraft, compileStoredItems, type SplitDraftState } from './SplitEditor';
 import { parseTagsText } from './TagsAutocompleteInput';
 
 export interface UseAddExpenseReplaceParams {
@@ -132,14 +124,18 @@ export function useAddExpenseReplace({
 
     if (isForeign && !itemized && splitDraft.includeItems) {
       setMoreOptionsOpen(true);
-      setError(`Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`);
+      setError(
+        `Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`,
+      );
       return;
     }
 
     let compiledPayload: ReturnType<typeof compileSplitDraft>['payload'] | null = null;
-    let storedItemsReplacePayload:
-      | { items: NonNullable<ReturnType<typeof compileStoredItems>['items']>; tax_minor: number; tip_minor: number }
-      | null = null;
+    let storedItemsReplacePayload: {
+      items: NonNullable<ReturnType<typeof compileStoredItems>['items']>;
+      tax_minor: number;
+      tip_minor: number;
+    } | null = null;
     if (overrideSplit) {
       const compiled = compileSplitDraft(
         splitDraft,
@@ -184,9 +180,10 @@ export function useAddExpenseReplace({
 
     const requestAmountMinor = isForeign
       ? rawAmountMinor!
-      : compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : rawAmountMinor!);
+      : (compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : rawAmountMinor!));
     const previewCanonicalAmountMinor =
-      compiledPayload?.amount_minor ?? (itemized ? (itemizedTotal ?? 0) : (canonicalAmountMinor ?? 0));
+      compiledPayload?.amount_minor ??
+      (itemized ? (itemizedTotal ?? 0) : (canonicalAmountMinor ?? 0));
     const tags = parseTagsText(tagsText);
     const targetGroupId = group.id;
 
@@ -280,8 +277,7 @@ export function useAddExpenseReplace({
         patchBody.tip_minor = 0;
       }
 
-      const paidByName =
-        group.members.find((m) => m.id === paidBy)?.name ?? match.paid_by_name;
+      const paidByName = group.members.find((m) => m.id === paidBy)?.name ?? match.paid_by_name;
       const incoming: ReplacePreviewValues = {
         payee: patchBody.payee ?? existing.payee,
         description: patchBody.description ?? existing.description,
@@ -307,9 +303,7 @@ export function useAddExpenseReplace({
           return;
         }
         previewError =
-          err instanceof Error
-            ? err.message
-            : 'Cannot preview replacing this expense.';
+          err instanceof Error ? err.message : 'Cannot preview replacing this expense.';
       }
       if (
         controller.signal.aborted ||
@@ -334,11 +328,7 @@ export function useAddExpenseReplace({
         activeGroupIdRef.current === targetGroupId &&
         replaceSeqRef.current === seq
       ) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not load existing expense details.',
-        );
+        setError(err instanceof Error ? err.message : 'Could not load existing expense details.');
       }
     } finally {
       if (replaceAbortRef.current === controller) {
@@ -377,10 +367,7 @@ export function useAddExpenseReplace({
           prev
             ? {
                 ...prev,
-                submitError:
-                  err instanceof Error
-                    ? err.message
-                    : 'Failed to replace expense.',
+                submitError: err instanceof Error ? err.message : 'Failed to replace expense.',
               }
             : prev,
         );

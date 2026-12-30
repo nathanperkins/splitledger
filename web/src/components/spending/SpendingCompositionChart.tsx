@@ -80,8 +80,7 @@ export function SpendingCompositionChart({
 
   let runningOffset = 0;
   const donutArcs = colorInfo.slices.map((slice) => {
-    const segLen =
-      (slice.amountMinor / colorInfo.totalPositiveMinor) * DONUT_CIRCUMFERENCE;
+    const segLen = (slice.amountMinor / colorInfo.totalPositiveMinor) * DONUT_CIRCUMFERENCE;
     const gap = colorInfo.slices.length > 1 ? Math.min(2, segLen * 0.15) : 0;
     const drawLen = Math.max(0.5, segLen - gap);
     const dashOffset = -(runningOffset + gap / 2);
@@ -280,17 +279,11 @@ export function SpendingCompositionChart({
                   className="spending-comp-legend-static"
                   title={slice.bundledCategories.join(', ')}
                 >
-                  <span
-                    className="spending-comp-swatch"
-                    style={swatchStyle}
-                    aria-hidden="true"
-                  />
+                  <span className="spending-comp-swatch" style={swatchStyle} aria-hidden="true" />
                   <span className="spending-comp-legend-name">
                     {slice.label} ({slice.bundledCategories.length})
                   </span>
-                  <span className="visually-hidden">
-                    : {slice.bundledCategories.join(', ')}
-                  </span>
+                  <span className="visually-hidden">: {slice.bundledCategories.join(', ')}</span>
                   <span className="hint tabular">{slice.pct}%</span>
                 </span>
               </li>
@@ -305,11 +298,7 @@ export function SpendingCompositionChart({
                 aria-pressed={isSelected}
                 onClick={() => onSelectCategory(slice.category)}
               >
-                <span
-                  className="spending-comp-swatch"
-                  style={swatchStyle}
-                  aria-hidden="true"
-                />
+                <span className="spending-comp-swatch" style={swatchStyle} aria-hidden="true" />
                 <span aria-hidden="true">{icon}</span>
                 <span className="spending-comp-legend-name">{slice.label}</span>
                 <span className="hint tabular">{slice.pct}%</span>

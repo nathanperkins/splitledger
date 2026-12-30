@@ -311,7 +311,10 @@ function ScanReceiptFlow({
             )}
           </span>
           ) differ from printed total (
-          <span className="mono tabular">{formatMinor(validation.printedTotalMinor, groupCurrency)}</span>) by{' '}
+          <span className="mono tabular">
+            {formatMinor(validation.printedTotalMinor, groupCurrency)}
+          </span>
+          ) by{' '}
           <strong className="mono tabular">
             {formatMinor(Math.abs(validation.mismatchDiffMinor), groupCurrency)}
           </strong>

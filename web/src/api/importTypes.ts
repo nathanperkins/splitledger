@@ -1,10 +1,5 @@
 import type { components } from './schema';
-import type {
-  ExpenseDetailDTO,
-  RefundDTO,
-  SettlementDTO,
-  UserDTO,
-} from './types.ts';
+import type { ExpenseDetailDTO, RefundDTO, SettlementDTO, UserDTO } from './types.ts';
 
 export type RawImportDraftDTO = components['schemas']['ImportDraftDTO'];
 export type RawImportDraftSummaryDTO = components['schemas']['ImportDraftSummaryDTO'];
@@ -29,10 +24,7 @@ export type ImportDraftSource = RawImportDraftDTO['source'];
 export type ImportParserMode = RawImportDraftDTO['parser_mode'];
 export type ImportRowSplitMode = RawImportDraftRowDTO['split_mode'];
 
-export type ImportDraftRowDTO = Omit<
-  RawImportDraftRowDTO,
-  'tags' | 'split_config' | 'metadata'
-> & {
+export type ImportDraftRowDTO = Omit<RawImportDraftRowDTO, 'tags' | 'split_config' | 'metadata'> & {
   tags: string[];
   metadata: Record<string, string>;
   split_config: ImportSplitConfig;
@@ -50,7 +42,11 @@ export type ImportDraftDTO = Omit<RawImportDraftDTO, 'warnings' | 'rows' | 'pend
 
 export type CommitImportDraftResponse = Omit<
   RawCommitImportDraftResponse,
-  'draft' | 'committed_expenses' | 'replaced_expenses' | 'committed_refunds' | 'committed_settlements'
+  | 'draft'
+  | 'committed_expenses'
+  | 'replaced_expenses'
+  | 'committed_refunds'
+  | 'committed_settlements'
 > & {
   draft: ImportDraftDTO;
   committed_expenses: ExpenseDetailDTO[];

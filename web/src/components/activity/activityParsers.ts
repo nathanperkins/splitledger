@@ -66,7 +66,10 @@ export interface ImportBatchPreviewItem {
   deleted?: boolean;
 }
 
-export function parseImportBatchItems(raw: unknown, fallbackCurrency: string): ImportBatchPreviewItem[] {
+export function parseImportBatchItems(
+  raw: unknown,
+  fallbackCurrency: string,
+): ImportBatchPreviewItem[] {
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -142,9 +145,12 @@ export function parseRecurringBulkLinkItems(
   return items;
 }
 
-export function parseSettlementSummaryFallback(
-  summary: string,
-): { from?: string; to?: string; amount?: string; method?: string } {
+export function parseSettlementSummaryFallback(summary: string): {
+  from?: string;
+  to?: string;
+  amount?: string;
+  method?: string;
+} {
   const m = /^(.+?)\s+paid\s+(.+?)\s+(\$[\d,]+(?:\.\d{2})?)\s+via\s+([A-Za-z0-9_-]+)/i.exec(
     summary.trim(),
   );
@@ -165,8 +171,7 @@ export function extractParentExpenseId(
   after: JsonRecord | null,
 ): string | null {
   if (isRefundActivity(a)) {
-    const fromJson =
-      nonEmptyString(after?.expense_id) ?? nonEmptyString(before?.expense_id);
+    const fromJson = nonEmptyString(after?.expense_id) ?? nonEmptyString(before?.expense_id);
     if (fromJson) {
       return fromJson;
     }
@@ -176,10 +181,7 @@ export function extractParentExpenseId(
     return null;
   }
   if (isRecurringActivity(a)) {
-    return (
-      nonEmptyString(after?.source_expense_id) ??
-      nonEmptyString(before?.source_expense_id)
-    );
+    return nonEmptyString(after?.source_expense_id) ?? nonEmptyString(before?.source_expense_id);
   }
   if (a.action === 'bulk_edited') {
     return null;
@@ -216,7 +218,10 @@ export function buildGenericDetailRows(
     if (value === '' || value === null || value === undefined) {
       continue;
     }
-    if ((key === 'deleted' || key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') && !value) {
+    if (
+      (key === 'deleted' || key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') &&
+      !value
+    ) {
       continue;
     }
     rows.push({
@@ -260,16 +265,27 @@ export function buildDiffRows(
     ) {
       continue;
     }
-    if (
-      key === 'to_user_id' &&
-      (nonEmptyString(before.to_name) || nonEmptyString(after.to_name))
-    ) {
+    if (key === 'to_user_id' && (nonEmptyString(before.to_name) || nonEmptyString(after.to_name))) {
       continue;
     }
     const rawBefore = key === 'deleted' ? Boolean(before[key]) : before[key];
     const rawAfter = key === 'deleted' ? Boolean(after[key]) : after[key];
-    const bVal = formatFieldValue(key, rawBefore, before, memberNames, totalMemberCount, groupCurrency);
-    const aVal = formatFieldValue(key, rawAfter, after, memberNames, totalMemberCount, groupCurrency);
+    const bVal = formatFieldValue(
+      key,
+      rawBefore,
+      before,
+      memberNames,
+      totalMemberCount,
+      groupCurrency,
+    );
+    const aVal = formatFieldValue(
+      key,
+      rawAfter,
+      after,
+      memberNames,
+      totalMemberCount,
+      groupCurrency,
+    );
     if (bVal === aVal) {
       continue;
     }
@@ -309,20 +325,26 @@ export function buildBulkEditChangeChips(after: JsonRecord | null): BulkEditChan
     });
   } else {
     if (Array.isArray(after.tags_add)) {
-      const clean = after.tags_add.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+      const clean = after.tags_add.filter(
+        (t): t is string => typeof t === 'string' && t.trim() !== '',
+      );
       for (const t of clean) {
         chips.push({ key: `tag-add-${t}`, label: `+ #${t.trim()}`, tone: 'ok' });
       }
     }
     if (Array.isArray(after.tags_remove)) {
-      const clean = after.tags_remove.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+      const clean = after.tags_remove.filter(
+        (t): t is string => typeof t === 'string' && t.trim() !== '',
+      );
       for (const t of clean) {
         chips.push({ key: `tag-rm-${t}`, label: `− #${t.trim()}`, tone: 'danger' });
       }
     }
   }
   if (isPlainObject(after.metadata_set)) {
-    for (const [k, v] of Object.entries(after.metadata_set).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [k, v] of Object.entries(after.metadata_set).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
       const valStr = typeof v === 'string' ? v : '';
       chips.push({
         key: `meta-set-${k}`,

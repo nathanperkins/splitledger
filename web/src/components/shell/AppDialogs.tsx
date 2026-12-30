@@ -10,17 +10,10 @@ import { formatDateWithYear } from '../../lib/dates';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor } from '../../lib/money';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
-import {
-  formatFrequencyAdjective,
-  formatFrequencyPerUnit,
-} from '../../lib/recurring';
+import { formatFrequencyAdjective, formatFrequencyPerUnit } from '../../lib/recurring';
 import { AddExpenseDialog } from '../expenses/AddExpenseDialog';
 import { ConnectedAppsDialog } from '../groups/ConnectedAppsDialog';
-import {
-  AddMemberDialog,
-  CreateGroupDialog,
-  ProfileSettingsDialog,
-} from '../groups/GroupDialogs';
+import { AddMemberDialog, CreateGroupDialog, ProfileSettingsDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
 import { SettleUpDialog } from '../ledger/SettleUpDialog';
 import { ScanReceiptDialog } from '../receipts/ScanReceiptDialog';
@@ -128,10 +121,7 @@ export function AppDialogs({
 
   const scanDialogGroup = syncedGroup ?? (scanReceiptOpen ? groupDetail : null);
   const scanGroupSwitching = Boolean(
-    scanReceiptOpen &&
-      scanDialogGroup &&
-      activeGroupId &&
-      scanDialogGroup.id !== activeGroupId,
+    scanReceiptOpen && scanDialogGroup && activeGroupId && scanDialogGroup.id !== activeGroupId,
   );
 
   return (
@@ -150,9 +140,7 @@ export function AppDialogs({
             groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.tags : knownTags
           }
           suggestedMetadataKeys={
-            groupSuggestions?.groupId === scanDialogGroup.id
-              ? groupSuggestions.metadataKeys
-              : []
+            groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.metadataKeys : []
           }
           initialFiles={sharedReceiptFiles}
           onCreated={onReceiptCreated}
@@ -170,9 +158,7 @@ export function AppDialogs({
               groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
             }
             suggestedMetadataKeys={
-              groupSuggestions?.groupId === syncedGroup.id
-                ? groupSuggestions.metadataKeys
-                : []
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
             }
             duplicateExpense={duplicateExpense}
             editingQueuedItem={editingQueuedItem}
@@ -225,10 +211,15 @@ export function AppDialogs({
         {stopConfirmTarget && (
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
-              <strong>{formatExpenseTitle(stopConfirmTarget.rule.payee, stopConfirmTarget.rule.description)}</strong> (
-              {formatMinor(stopConfirmTarget.rule.amount_minor, activeGroupCurrency)}/{formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no
-              longer appear as a suggested recurring bill. Existing expenses in
-              your ledger will not be affected.
+              <strong>
+                {formatExpenseTitle(
+                  stopConfirmTarget.rule.payee,
+                  stopConfirmTarget.rule.description,
+                )}
+              </strong>{' '}
+              ({formatMinor(stopConfirmTarget.rule.amount_minor, activeGroupCurrency)}/
+              {formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no longer appear as a
+              suggested recurring bill. Existing expenses in your ledger will not be affected.
             </p>
             <div className="form-actions">
               <button

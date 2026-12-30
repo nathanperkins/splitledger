@@ -113,11 +113,7 @@ describe('spending helpers', () => {
     );
     assert.equal(formatSpendingItemsCount([{ kind: 'refund' }]), '1 refund');
     assert.equal(
-      formatSpendingItemsCount([
-        { kind: 'expense' },
-        { kind: 'refund' },
-        { kind: 'refund' },
-      ]),
+      formatSpendingItemsCount([{ kind: 'expense' }, { kind: 'refund' }, { kind: 'refund' }]),
       '1 expense · 2 refunds',
     );
   });
@@ -171,15 +167,42 @@ describe('spending helpers', () => {
       involved_only: false,
     };
     assert.equal(
-      doesSpendingSummaryMatchFilters(qSummary, '2026-Q4', '', '', false, true, 'quarter', 'my_share'),
+      doesSpendingSummaryMatchFilters(
+        qSummary,
+        '2026-Q4',
+        '',
+        '',
+        false,
+        true,
+        'quarter',
+        'my_share',
+      ),
       true,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(qSummary, '2026-Q4', '', '', false, false, 'quarter', 'group'),
+      doesSpendingSummaryMatchFilters(
+        qSummary,
+        '2026-Q4',
+        '',
+        '',
+        false,
+        false,
+        'quarter',
+        'group',
+      ),
       false,
     );
     assert.equal(
-      doesSpendingSummaryMatchFilters(qSummary, '2026-Q3', '', '', false, false, 'quarter', 'my_share'),
+      doesSpendingSummaryMatchFilters(
+        qSummary,
+        '2026-Q3',
+        '',
+        '',
+        false,
+        false,
+        'quarter',
+        'my_share',
+      ),
       false,
     );
     const allSummary = {
@@ -192,7 +215,16 @@ describe('spending helpers', () => {
       involved_only: false,
     };
     assert.equal(
-      doesSpendingSummaryMatchFilters(allSummary, 'all_time', '', '', false, false, 'all_time', 'group'),
+      doesSpendingSummaryMatchFilters(
+        allSummary,
+        'all_time',
+        '',
+        '',
+        false,
+        false,
+        'all_time',
+        'group',
+      ),
       true,
     );
   });
@@ -221,10 +253,19 @@ describe('spending helpers', () => {
 
     assert.equal(formatSpendingDateSpan('', ''), '');
     assert.equal(formatSpendingDateSpan('2026-10-10', '2026-10-25', 'month'), 'Oct 2026');
-    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-12-22', 'month'), 'Oct 2026 – Dec 2026');
-    assert.equal(formatSpendingDateSpan('2025-11-20', '2026-02-02', 'month'), 'Nov 2025 – Feb 2026');
+    assert.equal(
+      formatSpendingDateSpan('2026-10-10', '2026-12-22', 'month'),
+      'Oct 2026 – Dec 2026',
+    );
+    assert.equal(
+      formatSpendingDateSpan('2025-11-20', '2026-02-02', 'month'),
+      'Nov 2025 – Feb 2026',
+    );
     assert.equal(formatSpendingDateSpan('2026-10-10', '2026-10-10', 'exact'), 'Oct 10, 2026');
-    assert.equal(formatSpendingDateSpan('2026-10-10', '2026-12-22', 'exact'), 'Oct 10, 2026 – Dec 22, 2026');
+    assert.equal(
+      formatSpendingDateSpan('2026-10-10', '2026-12-22', 'exact'),
+      'Oct 10, 2026 – Dec 22, 2026',
+    );
   });
 
   it('filters mixed-category items by exact category slice', () => {
@@ -282,17 +323,14 @@ describe('spending helpers', () => {
         isEmpty: false,
       },
     );
-    assert.deepEqual(
-      computeSharedPersonalSplit({ shared_net_minor: 0, personal_net_minor: 0 }),
-      {
-        sharedPct: null,
-        personalPct: null,
-        barSharedWidthPct: 0,
-        barPersonalWidthPct: 0,
-        hasNegativeNet: false,
-        isEmpty: true,
-      },
-    );
+    assert.deepEqual(computeSharedPersonalSplit({ shared_net_minor: 0, personal_net_minor: 0 }), {
+      sharedPct: null,
+      personalPct: null,
+      barSharedWidthPct: 0,
+      barPersonalWidthPct: 0,
+      hasNegativeNet: false,
+      isEmpty: true,
+    });
     assert.deepEqual(
       computeSharedPersonalSplit({ shared_net_minor: 5000, personal_net_minor: -1000 }),
       {
@@ -329,17 +367,14 @@ describe('spending helpers', () => {
         isEmpty: false,
       },
     );
-    assert.deepEqual(
-      computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 3000 }),
-      {
-        fixedPct: 0,
-        variablePct: 100,
-        barFixedWidthPct: 0,
-        barVariableWidthPct: 100,
-        hasNegativeNet: false,
-        isEmpty: false,
-      },
-    );
+    assert.deepEqual(computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 3000 }), {
+      fixedPct: 0,
+      variablePct: 100,
+      barFixedWidthPct: 0,
+      barVariableWidthPct: 100,
+      hasNegativeNet: false,
+      isEmpty: false,
+    });
     assert.deepEqual(
       computeFixedVariableSplit({ fixed_net_minor: -200, variable_net_minor: 3000 }),
       {
@@ -351,17 +386,14 @@ describe('spending helpers', () => {
         isEmpty: false,
       },
     );
-    assert.deepEqual(
-      computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 0 }),
-      {
-        fixedPct: null,
-        variablePct: null,
-        barFixedWidthPct: 0,
-        barVariableWidthPct: 0,
-        hasNegativeNet: false,
-        isEmpty: true,
-      },
-    );
+    assert.deepEqual(computeFixedVariableSplit({ fixed_net_minor: 0, variable_net_minor: 0 }), {
+      fixedPct: null,
+      variablePct: null,
+      barFixedWidthPct: 0,
+      barVariableWidthPct: 0,
+      hasNegativeNet: false,
+      isEmpty: true,
+    });
 
     assert.equal(computeBarWidthPct(0, 1000), 0);
     assert.equal(computeBarWidthPct(-500, 1000), 0);

@@ -82,8 +82,7 @@ export const authApi = {
       body,
     }),
 
-  getPushConfig: (signal?: AbortSignal) =>
-    request<PushConfigDTO>('/api/push/config', { signal }),
+  getPushConfig: (signal?: AbortSignal) => request<PushConfigDTO>('/api/push/config', { signal }),
 
   subscribePush: (body: SubscribePushInput) =>
     request<PushSubscriptionDTO>('/api/push/subscribe', {

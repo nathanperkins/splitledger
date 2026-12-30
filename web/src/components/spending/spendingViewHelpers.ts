@@ -1,8 +1,4 @@
-import type {
-  CategorySpendingDTO,
-  SpendingSummaryDTO,
-  TagSpendingDTO,
-} from '../../api/client';
+import type { CategorySpendingDTO, SpendingSummaryDTO, TagSpendingDTO } from '../../api/client';
 import {
   formatDateWithYear,
   formatQuarterMonthsRange,

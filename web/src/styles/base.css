@@ -54,9 +54,7 @@
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
   --shadow-modal: 0 20px 50px rgb(0 0 0 / 0.25);
 
-  --font-sans:
-    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   accent-color: var(--color-accent);
@@ -197,7 +195,10 @@ body {
   background-color: var(--color-surface);
   color: var(--color-text);
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .app-menu-trigger:hover {
@@ -253,7 +254,9 @@ body {
   .app-menu-panel {
     opacity: 1;
     translate: 0 0;
-    transition: opacity 120ms ease, translate 120ms ease;
+    transition:
+      opacity 120ms ease,
+      translate 120ms ease;
   }
   @starting-style {
     .app-menu-panel {
@@ -306,7 +309,10 @@ body {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .app-menu-item:hover:not(:disabled) {
@@ -401,7 +407,10 @@ body {
   justify-content: center;
   gap: 0.375rem;
   text-decoration: none;
-  transition: background-color 120ms ease, border-color 120ms ease, filter 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    filter 120ms ease;
 }
 
 .btn:hover:not(:disabled) {
@@ -725,4 +734,3 @@ body {
   gap: 0.5rem;
   padding-top: 0.125rem;
 }
-

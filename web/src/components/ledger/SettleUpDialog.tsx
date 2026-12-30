@@ -137,12 +137,8 @@ function SettleUpForm({
   const fallbackOther =
     group.members.find((m) => m.id !== currentUserId)?.id ?? group.members[0]?.id ?? '';
 
-  const [fromUserId, setFromUserId] = useState(
-    defaultTransfer?.from_user_id ?? currentUserId,
-  );
-  const [toUserId, setToUserId] = useState(
-    defaultTransfer?.to_user_id ?? fallbackOther,
-  );
+  const [fromUserId, setFromUserId] = useState(defaultTransfer?.from_user_id ?? currentUserId);
+  const [toUserId, setToUserId] = useState(defaultTransfer?.to_user_id ?? fallbackOther);
   const [currency, setCurrency] = useState<SupportedCurrency>(groupCurrency);
   const [manualRate, setManualRate] = useState('');
   const [targetCanonicalMinor, setTargetCanonicalMinor] = useState<number>(
@@ -247,7 +243,14 @@ function SettleUpForm({
         setAmountInput(minorToInputValue(converted, currency));
       }
     }
-  }, [isForeign, amountTouched, targetCanonicalMinor, inverseFx.fetchedRate, groupCurrency, currency]);
+  }, [
+    isForeign,
+    amountTouched,
+    targetCanonicalMinor,
+    inverseFx.fetchedRate,
+    groupCurrency,
+    currency,
+  ]);
 
   const parsedAmountMinor = parseDecimalToMinor(amountInput, currency);
   const amountMinor = parsedAmountMinor ?? 0;
@@ -258,7 +261,7 @@ function SettleUpForm({
     ? manualRateValid
       ? manualRate.trim()
       : null
-    : fx.fetchedRate?.rate ?? null;
+    : (fx.fetchedRate?.rate ?? null);
   const convertedCanonicalMinor = isForeign
     ? parsedAmountMinor != null && parsedAmountMinor > 0 && activeRate
       ? convertMinorWithRate(parsedAmountMinor, currency, groupCurrency, activeRate)
@@ -280,11 +283,7 @@ function SettleUpForm({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api
-        .getVenmoLink(
-          group.id,
-          { toUserId, amountMinor, note },
-          controller.signal,
-        )
+        .getVenmoLink(group.id, { toUserId, amountMinor, note }, controller.signal)
         .then((res) => {
           if (controller.signal.aborted) {
             return;
@@ -311,9 +310,7 @@ function SettleUpForm({
           }
           setVenmoLink(null);
           setVenmoErr(
-            err instanceof ApiError
-              ? err.message
-              : 'Venmo link unavailable for this recipient.',
+            err instanceof ApiError ? err.message : 'Venmo link unavailable for this recipient.',
           );
         });
     }, 180);
@@ -411,9 +408,7 @@ function SettleUpForm({
                 key={`${tr.from_user_id}-${tr.to_user_id}`}
                 type="button"
                 className="chip"
-                aria-pressed={
-                  fromUserId === tr.from_user_id && toUserId === tr.to_user_id
-                }
+                aria-pressed={fromUserId === tr.from_user_id && toUserId === tr.to_user_id}
                 onClick={() => {
                   setFromUserId(tr.from_user_id);
                   setToUserId(tr.to_user_id);
@@ -534,9 +529,7 @@ function SettleUpForm({
             className="input"
             aria-invalid="false"
             value={method}
-            onChange={(e) =>
-              setMethod(e.target.value as 'venmo' | 'zelle' | 'cash' | 'bank')
-            }
+            onChange={(e) => setMethod(e.target.value as 'venmo' | 'zelle' | 'cash' | 'bank')}
           >
             {venmoAllowed && <option value="venmo">Venmo</option>}
             <option value="zelle">Zelle</option>

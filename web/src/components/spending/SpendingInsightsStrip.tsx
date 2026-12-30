@@ -32,10 +32,7 @@ export function SpendingInsightsStrip({
   return (
     <div className="spending-insights-strip stack-sm">
       {pace && (
-        <article
-          className="card spending-pace-card"
-          aria-labelledby="spending-pace-heading"
-        >
+        <article className="card spending-pace-card" aria-labelledby="spending-pace-heading">
           <div className="spending-insights-head">
             <h3 id="spending-pace-heading" className="spending-insights-heading">
               Monthly Pace
@@ -50,7 +47,10 @@ export function SpendingInsightsStrip({
               {netSpendMinor < 0 ? (
                 <>
                   <strong className="mono tone-pos">Net credit so far</strong>
-                  <span className="muted" aria-hidden="true"> · </span>
+                  <span className="muted" aria-hidden="true">
+                    {' '}
+                    ·{' '}
+                  </span>
                   <span className="spending-pace-sub">
                     projection floored at{' '}
                     <strong className="mono">
@@ -63,7 +63,10 @@ export function SpendingInsightsStrip({
                   <strong className="mono">
                     {formatMinor(pace.daily_avg_minor, groupCurrency)}/day
                   </strong>
-                  <span className="muted" aria-hidden="true"> · </span>
+                  <span className="muted" aria-hidden="true">
+                    {' '}
+                    ·{' '}
+                  </span>
                   <span className="spending-pace-sub">
                     on pace for{' '}
                     <strong className="mono">
@@ -90,8 +93,7 @@ export function SpendingInsightsStrip({
                         pace.delta_vs_avg_minor > 0 ? 'tone-neg' : 'tone-pos'
                       }`}
                     >
-                      (
-                      {pace.delta_vs_avg_minor > 0 ? '+' : '-'}
+                      ({pace.delta_vs_avg_minor > 0 ? '+' : '-'}
                       {formatMinor(Math.abs(pace.delta_vs_avg_minor), groupCurrency)}{' '}
                       {pace.delta_vs_avg_minor > 0 ? 'above' : 'below'})
                     </span>
@@ -114,19 +116,13 @@ export function SpendingInsightsStrip({
             aria-valuenow={pace.days_elapsed}
             aria-valuetext={`${pace.days_elapsed} of ${pace.days_in_month} days elapsed`}
           >
-            <div
-              className="spending-pace-fill"
-              style={{ inlineSize: `${paceElapsedPct}%` }}
-            />
+            <div className="spending-pace-fill" style={{ inlineSize: `${paceElapsedPct}%` }} />
           </div>
         </article>
       )}
 
       {movers.length > 0 && (
-        <article
-          className="card spending-movers-card"
-          aria-labelledby="spending-movers-heading"
-        >
+        <article className="card spending-movers-card" aria-labelledby="spending-movers-heading">
           <div className="spending-insights-head">
             <h3 id="spending-movers-heading" className="spending-insights-heading">
               Biggest Movers
@@ -147,7 +143,8 @@ export function SpendingInsightsStrip({
                 mover.delta_pct !== undefined &&
                 mover.delta_pct !== null &&
                 Number.isFinite(mover.delta_pct);
-              const pctSign = hasPct && mover.delta_pct! > 0 ? '+' : hasPct && mover.delta_pct! < 0 ? '-' : '';
+              const pctSign =
+                hasPct && mover.delta_pct! > 0 ? '+' : hasPct && mover.delta_pct! < 0 ? '-' : '';
               const pctMag = hasPct ? Math.abs(mover.delta_pct!).toFixed(1) : '';
 
               return (

@@ -176,14 +176,8 @@ export function MetadataPairsEditor({
     [suggestionKeys, activeKeySet],
   );
 
-  const duplicateKeySet = useMemo(
-    () => new Set(compiled.duplicateKeys),
-    [compiled.duplicateKeys],
-  );
-  const blankKeyRowSet = useMemo(
-    () => new Set(compiled.blankKeyRowIds),
-    [compiled.blankKeyRowIds],
-  );
+  const duplicateKeySet = useMemo(() => new Set(compiled.duplicateKeys), [compiled.duplicateKeys]);
+  const blankKeyRowSet = useMemo(() => new Set(compiled.blankKeyRowIds), [compiled.blankKeyRowIds]);
   const overLengthKeySet = useMemo(
     () => new Set(compiled.overLengthKeyRowIds),
     [compiled.overLengthKeyRowIds],
@@ -213,7 +207,10 @@ export function MetadataPairsEditor({
   };
 
   return (
-    <fieldset className="metadata-editor fieldset-plain" aria-describedby={compiled.error ? `${hintId} ${errorId}` : hintId}>
+    <fieldset
+      className="metadata-editor fieldset-plain"
+      aria-describedby={compiled.error ? `${hintId} ${errorId}` : hintId}
+    >
       <div className="metadata-editor-header">
         <legend className="metadata-editor-legend">{label}</legend>
         <div className="metadata-editor-header-right">

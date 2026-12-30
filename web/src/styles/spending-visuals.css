@@ -75,7 +75,9 @@
   margin: 0;
   min-inline-size: 0.2rem;
   cursor: pointer;
-  transition: opacity 120ms ease, filter 120ms ease;
+  transition:
+    opacity 120ms ease,
+    filter 120ms ease;
 }
 
 .spending-comp-seg.is-other {
@@ -125,7 +127,9 @@
 }
 
 .spending-donut-slice {
-  transition: stroke-width 140ms ease, opacity 140ms ease;
+  transition:
+    stroke-width 140ms ease,
+    opacity 140ms ease;
 }
 
 .spending-donut-slice.is-dimmed {
@@ -223,7 +227,9 @@
 
 .spending-comp-legend-btn {
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .spending-comp-legend-btn:hover {
@@ -358,7 +364,10 @@
   background-color: var(--color-heat-0);
   color: var(--color-text);
   cursor: pointer;
-  transition: transform 100ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    transform 100ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .spending-heatmap-cell:hover {
@@ -800,4 +809,3 @@
     border-color: CanvasText;
   }
 }
-

@@ -121,7 +121,7 @@ export function shiftYearMonth(ym: string, deltaMonths: number): string {
   }
   const total = Number(match[1]) * 12 + (Number(match[2]) - 1) + deltaMonths;
   const year = Math.floor(total / 12);
-  const month = (total % 12 + 12) % 12 + 1;
+  const month = (((total % 12) + 12) % 12) + 1;
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 }
 
@@ -233,11 +233,7 @@ export function formatShortDate(isoDate: string, referenceYear?: number): string
     const m = Number(match[2]);
     const d = Number(match[3]);
     const probe = new Date(Date.UTC(y, m - 1, d));
-    if (
-      probe.getUTCFullYear() === y &&
-      probe.getUTCMonth() === m - 1 &&
-      probe.getUTCDate() === d
-    ) {
+    if (probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d) {
       return new Intl.DateTimeFormat('en-US', {
         month: 'short',
         day: 'numeric',

@@ -57,16 +57,13 @@ export const importsApi = {
   ): Promise<ImportDraftDTO> => {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await safeFetch(
-      `/api/groups/${encodeURIComponent(groupId)}/imports/parse`,
-      {
-        method: 'POST',
-        body: formData,
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal,
-      },
-    );
+    const res = await safeFetch(`/api/groups/${encodeURIComponent(groupId)}/imports/parse`, {
+      method: 'POST',
+      body: formData,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+    });
     if (!res.ok) {
       throw await readApiError(res, `Statement import failed (HTTP ${res.status})`);
     }
@@ -162,19 +159,17 @@ export const importsApi = {
       qs.set('include_cleared', 'true');
     }
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await request<RawListImportDraftsResponse>(
-      `/api/import-drafts${suffix}`,
-      { signal },
-    );
+    const res = await request<RawListImportDraftsResponse>(`/api/import-drafts${suffix}`, {
+      signal,
+    });
     return { drafts: (res.drafts ?? []).map(normImportDraftSummary) };
   },
 
   getImportDraft: async (draftId: string, signal?: AbortSignal): Promise<ImportDraftDTO> =>
     normImportDraft(
-      await request<RawImportDraftDTO>(
-        `/api/import-drafts/${encodeURIComponent(draftId)}`,
-        { signal },
-      ),
+      await request<RawImportDraftDTO>(`/api/import-drafts/${encodeURIComponent(draftId)}`, {
+        signal,
+      }),
     ),
 
   updateImportDraftRow: async (

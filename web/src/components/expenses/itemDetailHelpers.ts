@@ -19,11 +19,7 @@ import {
   serializeMetadataPairs,
   type MetadataPairRow,
 } from './MetadataPairsEditor';
-import {
-  compileSplitDraft,
-  serializeSplitDraft,
-  type SplitDraftState,
-} from './SplitEditor';
+import { compileSplitDraft, serializeSplitDraft, type SplitDraftState } from './SplitEditor';
 import { parseTagsText } from './TagsAutocompleteInput';
 
 export interface ExpenseEditFormValues {
@@ -129,23 +125,23 @@ export function buildEditPayload(
       : null;
   const isUnchangedForeignTuple = Boolean(
     isForeign &&
-      originalDetail &&
-      origCurrency === inputCurrency &&
-      rawAmountMinor !== null &&
-      rawAmountMinor === originalDetail.original_amount_minor &&
-      expDate === originalDetail.expense_date &&
-      ((originalDetail.fx_source === 'manual' &&
-        trimmedManualRate === (originalDetail.fx_rate ?? '').trim()) ||
-        (originalDetail.fx_source !== 'manual' && !hasManualRate)),
+    originalDetail &&
+    origCurrency === inputCurrency &&
+    rawAmountMinor !== null &&
+    rawAmountMinor === originalDetail.original_amount_minor &&
+    expDate === originalDetail.expense_date &&
+    ((originalDetail.fx_source === 'manual' &&
+      trimmedManualRate === (originalDetail.fx_rate ?? '').trim()) ||
+      (originalDetail.fx_source !== 'manual' && !hasManualRate)),
   );
   const preserveManualDate = Boolean(
     isForeign &&
-      hasManualRate &&
-      originalDetail?.fx_source === 'manual' &&
-      origCurrency === inputCurrency &&
-      trimmedManualRate === (originalDetail.fx_rate ?? '').trim() &&
-      expDate === originalDetail.expense_date &&
-      originalDetail.fx_rate_date,
+    hasManualRate &&
+    originalDetail?.fx_source === 'manual' &&
+    origCurrency === inputCurrency &&
+    trimmedManualRate === (originalDetail.fx_rate ?? '').trim() &&
+    expDate === originalDetail.expense_date &&
+    originalDetail.fx_rate_date,
   );
   const metadataOnlyForeignEdit = Boolean(
     isUnchangedForeignTuple && !hasManualRate && !fetchedRateText && fetchError,
@@ -185,14 +181,9 @@ export function buildEditPayload(
     }
   }
 
-  const compiled = compileSplitDraft(
-    draft,
-    members,
-    canonicalAmountMinor,
-    groupCurrency,
-    paidBy,
-    { hadInitialItems: (originalDetail?.items?.length ?? 0) > 0 },
-  );
+  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency, paidBy, {
+    hadInitialItems: (originalDetail?.items?.length ?? 0) > 0,
+  });
   if (compiled.error || !compiled.payload) {
     return { error: compiled.error ?? 'Invalid split configuration.' };
   }
@@ -220,9 +211,7 @@ export function buildEditPayload(
             ...(isForeign && hasManualRate
               ? {
                   fx_rate: trimmedManualRate,
-                  fx_rate_date: preserveManualDate
-                    ? originalDetail!.fx_rate_date!
-                    : expDate,
+                  fx_rate_date: preserveManualDate ? originalDetail!.fx_rate_date! : expDate,
                 }
               : {}),
           }),
@@ -302,9 +291,7 @@ export function formatExpenseSettlementStatus(detail: ExpenseDetailDTO): string 
     if (openNames.length > 0) {
       parts.push(`open: ${formatNameList(openNames, 3)}`);
     }
-    return parts.length > 0
-      ? ` · Partially settled (${parts.join('; ')})`
-      : ' · Partially settled';
+    return parts.length > 0 ? ` · Partially settled (${parts.join('; ')})` : ' · Partially settled';
   }
   return ' · Open (unsettled)';
 }

@@ -16,10 +16,7 @@ import {
   SettledAdjustmentCard,
   SettledSettlementCard,
 } from './LedgerSettlementCards';
-import {
-  createMonthDividerTracker,
-  type ChronologicalEntry,
-} from './ledgerFeedHelpers';
+import { createMonthDividerTracker, type ChronologicalEntry } from './ledgerFeedHelpers';
 
 export function LedgerViewMismatchState({
   isChronological,
@@ -36,16 +33,10 @@ export function LedgerViewMismatchState({
     <div className="stack-md" data-ledger-view={isChronological ? 'chronological' : 'grouped'}>
       {ledgerViewError && !chronologicalLoading ? (
         <div className="empty-cycle stack-sm" role="alert">
-          <div>
-            Failed to load {isChronological ? 'chronological' : 'cycle-grouped'} ledger.
-          </div>
+          <div>Failed to load {isChronological ? 'chronological' : 'cycle-grouped'} ledger.</div>
           {onRetryLedger && (
             <div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onRetryLedger}
-              >
+              <button type="button" className="btn btn-sm" onClick={onRetryLedger}>
                 Retry
               </button>
             </div>

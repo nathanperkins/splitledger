@@ -281,11 +281,13 @@ export function buildStackedTrendData(
     tokenByKey.set(item.key, item.colorToken);
   }
   const topKeySet = new Set(
-    legend.filter((item) => !item.isOther && item.colorToken !== 'cat-other').map((item) => item.key),
+    legend
+      .filter((item) => !item.isOther && item.colorToken !== 'cat-other')
+      .map((item) => item.key),
   );
   const hasOtherBucket = legend.some((item) => item.isOther);
   const singleOtherKey = !hasOtherBucket
-    ? legend.find((item) => item.colorToken === 'cat-other')?.key ?? null
+    ? (legend.find((item) => item.colorToken === 'cat-other')?.key ?? null)
     : null;
 
   for (const bucket of buckets) {

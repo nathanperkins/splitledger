@@ -46,9 +46,7 @@ export function AdjustmentCardRight({
         </div>
       ) : (
         <div
-          className={`card-ledger-row card-net ${
-            adj.delta_minor > 0 ? 'tone-pos' : 'tone-neg'
-          }`}
+          className={`card-ledger-row card-net ${adj.delta_minor > 0 ? 'tone-pos' : 'tone-neg'}`}
         >
           <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
           <span className="card-ledger-verb" aria-hidden="true">
@@ -57,9 +55,7 @@ export function AdjustmentCardRight({
           <span className="card-ledger-amount tabular" aria-hidden="true">
             {deltaLabel}
           </span>
-          <span className="visually-hidden">
-            Your net change {deltaLabel}
-          </span>
+          <span className="visually-hidden">Your net change {deltaLabel}</span>
         </div>
       )}
     </div>
@@ -85,9 +81,7 @@ export function ExpenseCardRight({
 }) {
   const totalLabel = formatMinor(totalMinor, groupCurrency);
   const payerName =
-    paidByUserId === currentUserId
-      ? 'You'
-      : paidByName || memberNames[paidByUserId] || 'Someone';
+    paidByUserId === currentUserId ? 'You' : paidByName || memberNames[paidByUserId] || 'Someone';
   const payerAvatarUser = resolveAvatarUser(paidByUserId, paidByName);
   const currentAvatarUser = resolveAvatarUser(currentUserId, 'You');
   const netAbsLabel = formatMinor(Math.abs(userNetMinor), groupCurrency);
@@ -100,10 +94,7 @@ export function ExpenseCardRight({
         <span className="card-ledger-verb muted" aria-hidden="true">
           paid
         </span>
-        <span
-          className={`card-amount tabular${notInvolved ? ' muted' : ''}`}
-          aria-hidden="true"
-        >
+        <span className={`card-amount tabular${notInvolved ? ' muted' : ''}`} aria-hidden="true">
           {totalLabel}
         </span>
         <span className="visually-hidden">
@@ -119,11 +110,7 @@ export function ExpenseCardRight({
           No balance impact
         </div>
       ) : (
-        <div
-          className={`card-ledger-row card-net ${
-            userNetMinor > 0 ? 'tone-pos' : 'tone-neg'
-          }`}
-        >
+        <div className={`card-ledger-row card-net ${userNetMinor > 0 ? 'tone-pos' : 'tone-neg'}`}>
           <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
           <span className="card-ledger-verb" aria-hidden="true">
             {netVerb}
@@ -161,13 +148,9 @@ export function PaymentCardRight({
 }) {
   const amountLabel = formatMinor(amountMinor, groupCurrency);
   const payerName =
-    fromUserId === currentUserId
-      ? 'You'
-      : fromName || memberNames[fromUserId] || 'Someone';
+    fromUserId === currentUserId ? 'You' : fromName || memberNames[fromUserId] || 'Someone';
   const receiverName =
-    toUserId === currentUserId
-      ? 'you'
-      : toName || memberNames[toUserId] || 'Someone';
+    toUserId === currentUserId ? 'you' : toName || memberNames[toUserId] || 'Someone';
   const payerAvatarUser = resolveAvatarUser(fromUserId, fromName);
   const receiverAvatarUser = resolveAvatarUser(toUserId, toName);
   const currentAvatarUser = resolveAvatarUser(currentUserId, 'You');
@@ -187,9 +170,7 @@ export function PaymentCardRight({
           <UserAvatar size="sm" user={receiverAvatarUser} className="card-ledger-avatar" />
         </span>
         {notInvolved ? (
-          <span className="card-net card-non-participant-label muted">
-            Not involving you
-          </span>
+          <span className="card-net card-non-participant-label muted">Not involving you</span>
         ) : (
           <span className={`card-amount tabular${callerReceived ? ' tone-pos' : ''}`}>
             {amountLabel}
@@ -200,9 +181,7 @@ export function PaymentCardRight({
       <div className="card-ledger-row card-payment-wide-row" aria-hidden="true">
         <UserAvatar size="sm" user={payerAvatarUser} className="card-ledger-avatar" />
         <span className="card-ledger-verb muted">paid</span>
-        <span className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>
-          {amountLabel}
-        </span>
+        <span className={`card-amount tabular${notInvolved ? ' muted' : ''}`}>{amountLabel}</span>
       </div>
       {notInvolved ? (
         <div
@@ -283,11 +262,7 @@ export function RefundCardRight({
           No balance impact
         </div>
       ) : (
-        <div
-          className={`card-ledger-row card-net ${
-            userNetMinor > 0 ? 'tone-pos' : 'tone-neg'
-          }`}
-        >
+        <div className={`card-ledger-row card-net ${userNetMinor > 0 ? 'tone-pos' : 'tone-neg'}`}>
           <UserAvatar size="sm" user={currentAvatarUser} className="card-ledger-avatar" />
           <span className="card-ledger-verb" aria-hidden="true">
             {netVerb}

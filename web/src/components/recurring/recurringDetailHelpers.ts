@@ -1,14 +1,7 @@
-import type {
-  GroupMemberDTO,
-  LinkableExpenseDTO,
-  RecurringRuleDTO,
-} from '../../api/client';
+import type { GroupMemberDTO, LinkableExpenseDTO, RecurringRuleDTO } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { currencyExponent, formatMinor, formatNum } from '../../lib/money';
-import {
-  isDayOfMonthAnchored,
-  type RecurringFrequency,
-} from '../../lib/recurring';
+import { isDayOfMonthAnchored, type RecurringFrequency } from '../../lib/recurring';
 import {
   createInitialSplitDraft,
   serializeSplitDraft,

@@ -25,10 +25,7 @@ const PANEL_WIDTH = 344;
 const ESTIMATED_PANEL_HEIGHT = 416;
 
 function supportsPopover(): boolean {
-  return (
-    typeof HTMLElement !== 'undefined' &&
-    Object.hasOwn(HTMLElement.prototype, 'popover')
-  );
+  return typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 }
 
 interface EmojiPickerPopoverProps {
@@ -57,9 +54,7 @@ export function EmojiPickerPopover({
   dialogLabel = 'Emoji picker',
 }: EmojiPickerPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
-  const [recentEmojis, setRecentEmojis] = useState<string[]>(() =>
-    getRecentEmojis(mode),
-  );
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => getRecentEmojis(mode));
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia(MOBILE_QUERY).matches : false,
   );
@@ -122,8 +117,7 @@ export function EmojiPickerPopover({
     const availableHeight = Math.max(0, vh - minTop - VIEWPORT_MARGIN);
     const availableBelow = vh - (rect.bottom + 6) - VIEWPORT_MARGIN;
     const availableAbove = rect.top - 6 - minTop;
-    const preferBelow =
-      availableBelow >= measuredHeight || availableBelow >= availableAbove;
+    const preferBelow = availableBelow >= measuredHeight || availableBelow >= availableAbove;
 
     let top: number;
     let maxHeight: number;
@@ -278,9 +272,7 @@ export function EmojiPickerPopover({
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      {...(useNativePopover
-        ? ({ popover: 'auto' } as Record<string, string>)
-        : {})}
+      {...(useNativePopover ? ({ popover: 'auto' } as Record<string, string>) : {})}
     >
       <Suspense
         fallback={
@@ -295,9 +287,7 @@ export function EmojiPickerPopover({
             }}
           >
             <div className="emoji-picker-header">
-              <span className="emoji-picker-section-label">
-                Loading full emoji picker…
-              </span>
+              <span className="emoji-picker-section-label">Loading full emoji picker…</span>
               <button
                 type="button"
                 className="emoji-picker-close-btn"
@@ -417,11 +407,7 @@ export function EmojiField({
           disabled={disabled}
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
-          aria-label={
-            displayEmoji
-              ? `Choose emoji (current: ${displayEmoji})`
-              : 'Choose emoji'
-          }
+          aria-label={displayEmoji ? `Choose emoji (current: ${displayEmoji})` : 'Choose emoji'}
           onClick={() => setOpen((v) => !v)}
         >
           <span aria-hidden="true">{displayEmoji || '😀'}</span>

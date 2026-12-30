@@ -289,6 +289,10 @@ jobs:
         working-directory: web
         run: pnpm run lint:knip
 
+      - name: Check frontend formatting (oxfmt)
+        working-directory: web
+        run: pnpm run format:check
+
       - name: Run frontend tests (if configured)
         working-directory: web
         run: pnpm run --if-present test

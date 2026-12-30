@@ -29,11 +29,7 @@ export const AVATAR_EMOJI_PRESETS = [
 ] as const;
 
 export const MAX_AVATAR_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MiB
-export const ALLOWED_AVATAR_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-]);
+export const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export function sanitizeAvatarColor(raw?: string | null): string | null {
   if (!raw) {

@@ -181,8 +181,7 @@ export function computeItemsRefundPreview(
 
   const cur = expense.currency || 'USD';
   const zeroStr = formatMinor(0, cur);
-  const targetAmount =
-    overrideAmountMinor !== null ? overrideAmountMinor : defaultTotal;
+  const targetAmount = overrideAmountMinor !== null ? overrideAmountMinor : defaultTotal;
   if (overrideAmountMinor !== null) {
     if (targetAmount <= 0) {
       return {
@@ -230,7 +229,8 @@ export function computeItemsRefundPreview(
         remainingRefundableMinor,
         creditedByUser: {},
         itemAmounts: {},
-        error: 'Computed refund is non-positive due to proportional discounts; enter an explicit refund amount.',
+        error:
+          'Computed refund is non-positive due to proportional discounts; enter an explicit refund amount.',
       };
     }
     if (targetAmount <= 0) {

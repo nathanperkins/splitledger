@@ -72,7 +72,8 @@ export function SplitwiseSetupPanel({
   const [validationError, setValidationError] = useState('');
 
   const selectedGroup = useMemo(
-    () => inspected.groups.find((g) => g.splitwise_group_id === selectedGroupId) ?? inspected.groups[0],
+    () =>
+      inspected.groups.find((g) => g.splitwise_group_id === selectedGroupId) ?? inspected.groups[0],
     [inspected.groups, selectedGroupId],
   );
 
@@ -113,7 +114,11 @@ export function SplitwiseSetupPanel({
     if (!selectedGroup) {
       return '';
     }
-    if (selectedGroup.splitwise_group_id === 0 && selectedFriendIds.length > 0 && selectedGroup.friends) {
+    if (
+      selectedGroup.splitwise_group_id === 0 &&
+      selectedFriendIds.length > 0 &&
+      selectedGroup.friends
+    ) {
       const fset = new Set(selectedFriendIds);
       let latest = '';
       for (const f of selectedGroup.friends) {
@@ -203,7 +208,8 @@ export function SplitwiseSetupPanel({
             Splitwise JSON Import Setup
           </h3>
           <p className="hint" style={{ margin: '0.15rem 0 0' }}>
-            {file.name} · Choose a Splitwise group, map members, and review options before creating a private draft.
+            {file.name} · Choose a Splitwise group, map members, and review options before creating
+            a private draft.
           </p>
         </div>
         <span className="badge badge-accent" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
@@ -214,10 +220,15 @@ export function SplitwiseSetupPanel({
       {inspected.target_group_has_history && (
         <div className="alert alert-warn" role="status">
           <strong>Existing group history detected:</strong> {group.name} already has{' '}
-          {inspected.active_expense_count} active {inspected.active_expense_count === 1 ? 'expense' : 'expenses'}
-          {inspected.settlement_count > 0 ? `, ${inspected.settlement_count} ${inspected.settlement_count === 1 ? 'settlement' : 'settlements'}` : ''}
-          {inspected.checkpoint_count > 0 ? `, and ${inspected.checkpoint_count} settlement ${inspected.checkpoint_count === 1 ? 'checkpoint' : 'checkpoints'}` : ''}.
-          Review duplicates and opening balance options carefully before committing.
+          {inspected.active_expense_count} active{' '}
+          {inspected.active_expense_count === 1 ? 'expense' : 'expenses'}
+          {inspected.settlement_count > 0
+            ? `, ${inspected.settlement_count} ${inspected.settlement_count === 1 ? 'settlement' : 'settlements'}`
+            : ''}
+          {inspected.checkpoint_count > 0
+            ? `, and ${inspected.checkpoint_count} settlement ${inspected.checkpoint_count === 1 ? 'checkpoint' : 'checkpoints'}`
+            : ''}
+          . Review duplicates and opening balance options carefully before committing.
         </div>
       )}
 
@@ -249,7 +260,8 @@ export function SplitwiseSetupPanel({
           <div className="splitwise-group-stats hint tabular">
             {selectedGroup.min_date && selectedGroup.max_date && (
               <span>
-                Dates: {formatDateWithYear(selectedGroup.min_date)} – {formatDateWithYear(selectedGroup.max_date)}
+                Dates: {formatDateWithYear(selectedGroup.min_date)} –{' '}
+                {formatDateWithYear(selectedGroup.max_date)}
               </span>
             )}
             {selectedGroup.currency_counts &&
@@ -276,37 +288,40 @@ export function SplitwiseSetupPanel({
         )}
       </div>
 
-      {selectedGroup && selectedGroup.splitwise_group_id === 0 && (selectedGroup.friends?.length ?? 0) > 0 && (
-        <fieldset className="fieldset-plain splitwise-friends-box">
-          <legend className="hint" style={{ fontWeight: 650, marginBottom: '0.35rem' }}>
-            Filter non-group expenses by friend (optional — leave all unchecked to import all)
-          </legend>
-          <div className="checkbox-row">
-            {selectedGroup.friends!.map((f) => {
-              const checked = selectedFriendIds.includes(f.splitwise_user_id);
-              return (
-                <label key={f.splitwise_user_id} className="checkbox-pill">
-                  <input
-                    type="checkbox"
-                    disabled={busy}
-                    checked={checked}
-                    onChange={() => toggleFriend(f.splitwise_user_id)}
-                  />
-                  <span>
-                    {f.name} ({f.expense_count})
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
+      {selectedGroup &&
+        selectedGroup.splitwise_group_id === 0 &&
+        (selectedGroup.friends?.length ?? 0) > 0 && (
+          <fieldset className="fieldset-plain splitwise-friends-box">
+            <legend className="hint" style={{ fontWeight: 650, marginBottom: '0.35rem' }}>
+              Filter non-group expenses by friend (optional — leave all unchecked to import all)
+            </legend>
+            <div className="checkbox-row">
+              {selectedGroup.friends!.map((f) => {
+                const checked = selectedFriendIds.includes(f.splitwise_user_id);
+                return (
+                  <label key={f.splitwise_user_id} className="checkbox-pill">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={checked}
+                      onChange={() => toggleFriend(f.splitwise_user_id)}
+                    />
+                    <span>
+                      {f.name} ({f.expense_count})
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
 
       {visibleMembers.length > 0 && (
         <div className="stack-sm">
           <h4 className="splitwise-subheading">Member mapping</h4>
           <p className="hint" style={{ margin: 0 }}>
-            Placeholder members cannot sign in and are only added to {group.name} if you commit rows referencing them.
+            Placeholder members cannot sign in and are only added to {group.name} if you commit rows
+            referencing them.
           </p>
           <div className="splitwise-mapping-list">
             {visibleMembers.map((m) => {
@@ -434,12 +449,7 @@ export function SplitwiseSetupPanel({
       </div>
 
       <div className="form-actions">
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={onCancel}
-        >
+        <button type="button" className="btn" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
         <button

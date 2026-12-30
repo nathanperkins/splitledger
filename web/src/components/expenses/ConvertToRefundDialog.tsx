@@ -322,12 +322,12 @@ function ConvertToRefundBody({
 
   const canSubmit = Boolean(
     reverseEligible &&
-      selectedParentId &&
-      preview &&
-      !loadingPreview &&
-      !previewError &&
-      !noteTooLong &&
-      !submitting,
+    selectedParentId &&
+    preview &&
+    !loadingPreview &&
+    !previewError &&
+    !noteTooLong &&
+    !submitting,
   );
 
   const handleSubmit = async (e: FormEvent) => {
@@ -358,8 +358,7 @@ function ConvertToRefundBody({
     : [];
   const filteredWarnings = preview
     ? preview.warnings.filter(
-        (w) =>
-          !w.startsWith('already_settled:') && !w.startsWith('used_minimal_form:'),
+        (w) => !w.startsWith('already_settled:') && !w.startsWith('used_minimal_form:'),
       )
     : [];
 
@@ -437,7 +436,11 @@ function ConvertToRefundBody({
           </search>
 
           {candidatesError && (
-            <div className="alert alert-danger flex-between" role="alert" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
+            <div
+              className="alert alert-danger flex-between"
+              role="alert"
+              style={{ gap: '0.6rem', flexWrap: 'wrap' }}
+            >
               <span>{candidatesError}</span>
               <button
                 type="button"
@@ -546,7 +549,11 @@ function ConvertToRefundBody({
             </fieldset>
 
             {previewError && (
-              <div className="alert alert-danger flex-between" role="alert" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
+              <div
+                className="alert alert-danger flex-between"
+                role="alert"
+                style={{ gap: '0.6rem', flexWrap: 'wrap' }}
+              >
                 <span>{previewError}</span>
                 <button
                   type="button"
@@ -631,7 +638,9 @@ function ConvertToRefundBody({
 
                 {preview?.minimal_form_required && (
                   <p className="hint" role="status" style={{ margin: 0 }}>
-                    Only the net transfer amount ({formatMinor(preview.amount_minor, currency)}) is credited because the full amount exceeds this expense&apos;s remaining refundable balance.
+                    Only the net transfer amount ({formatMinor(preview.amount_minor, currency)}) is
+                    credited because the full amount exceeds this expense&apos;s remaining
+                    refundable balance.
                   </p>
                 )}
 
@@ -660,7 +669,9 @@ function ConvertToRefundBody({
                 className="input convert-refund-textarea"
                 disabled={submitting}
                 aria-invalid={noteTooLong ? 'true' : 'false'}
-                aria-describedby={noteTooLong ? 'convert-note-error convert-note-hint' : 'convert-note-hint'}
+                aria-describedby={
+                  noteTooLong ? 'convert-note-error convert-note-hint' : 'convert-note-hint'
+                }
                 value={note}
                 onChange={(e) => {
                   noteEditedRef.current = true;
@@ -669,7 +680,12 @@ function ConvertToRefundBody({
                 placeholder="Optional note explaining this refund"
               />
               {noteTooLong && (
-                <div id="convert-note-error" className="hint" role="alert" style={{ color: 'var(--color-danger-fg)' }}>
+                <div
+                  id="convert-note-error"
+                  className="hint"
+                  role="alert"
+                  style={{ color: 'var(--color-danger-fg)' }}
+                >
                   Note must be at most {MAX_NOTE_RUNES} characters (currently {noteRuneCount}).
                 </div>
               )}
@@ -687,19 +703,10 @@ function ConvertToRefundBody({
         )}
 
         <div className="form-actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={submitting}
-            onClick={onCancel}
-          >
+          <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={!canSubmit}
-          >
+          <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
             {submitting ? 'Converting…' : 'Convert to Refund'}
           </button>
         </div>

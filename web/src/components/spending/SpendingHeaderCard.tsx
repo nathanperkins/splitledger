@@ -59,11 +59,7 @@ export function SpendingHeaderCard({
         </div>
 
         <div className="spending-header-controls">
-          <div
-            className="spending-segmented"
-            role="group"
-            aria-label="Spending view mode"
-          >
+          <div className="spending-segmented" role="group" aria-label="Spending view mode">
             {SPENDING_VIEW_MODE_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -77,11 +73,7 @@ export function SpendingHeaderCard({
             ))}
           </div>
 
-          <div
-            className="spending-segmented"
-            role="group"
-            aria-label="Spending scope"
-          >
+          <div className="spending-segmented" role="group" aria-label="Spending scope">
             {SPENDING_SCOPE_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -96,7 +88,11 @@ export function SpendingHeaderCard({
           </div>
 
           {!isTagsView && groupId && (
-            <div className="export-actions" role="group" aria-label="Budgets and export spending report">
+            <div
+              className="export-actions"
+              role="group"
+              aria-label="Budgets and export spending report"
+            >
               <button
                 type="button"
                 className="btn btn-sm"
@@ -164,11 +160,7 @@ export function SpendingHeaderCard({
               </div>
             </div>
           ) : (
-            <div
-              className="month-picker"
-              role="group"
-              aria-label={`Select ${period}`}
-            >
+            <div className="month-picker" role="group" aria-label={`Select ${period}`}>
               <button
                 type="button"
                 className="btn btn-sm"

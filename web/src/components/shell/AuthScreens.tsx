@@ -130,11 +130,7 @@ export function SignedOutScreen({
         {shareIntakeBanner && (
           <div className="alert alert-warn flex-between" role="alert">
             <span>{shareIntakeBanner}</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={onDismissShareBanner}
-            >
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onDismissShareBanner}>
               Dismiss
             </button>
           </div>
@@ -223,4 +219,3 @@ export function InviteAcceptScreen({
     </>
   );
 }
-

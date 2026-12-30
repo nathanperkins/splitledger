@@ -1,10 +1,6 @@
 import type { Dispatch, DragEvent, RefObject, SetStateAction } from 'react';
 import type { GroupDetailDTO, GroupSummaryDTO } from '../../api/client';
-import {
-  formatFileSize,
-  isPdfFile,
-  MAX_RECEIPT_FILES,
-} from './scanReceiptHelpers';
+import { formatFileSize, isPdfFile, MAX_RECEIPT_FILES } from './scanReceiptHelpers';
 
 interface ReceiptUploadStageProps {
   group: GroupDetailDTO;
@@ -232,7 +228,8 @@ export function ReceiptUploadStage({
               Drop receipt photos or PDFs here, or choose files
             </p>
             <p className="hint" style={{ margin: 0 }}>
-              JPEG, PNG, WebP, or PDF up to 10 MiB each (up to {MAX_RECEIPT_FILES} files / 14 MiB total).
+              JPEG, PNG, WebP, or PDF up to 10 MiB each (up to {MAX_RECEIPT_FILES} files / 14 MiB
+              total).
             </p>
             <input
               ref={fileInputRef}
@@ -270,11 +267,7 @@ export function ReceiptUploadStage({
                   Cancel Queue
                 </button>
                 {!scanning && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => onAdvanceQueue('skipped')}
-                  >
+                  <button type="button" className="btn" onClick={() => onAdvanceQueue('skipped')}>
                     Skip
                   </button>
                 )}

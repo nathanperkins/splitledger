@@ -62,10 +62,7 @@ export function SpendingTrendsCard({
   const trendBuckets = summary?.trends ?? [];
   const trendsMatchWindow = period !== 'month' || trendBuckets.length === trendMonths;
   const trendSummary = computeTrendBucketsSummary(trendBuckets);
-  const trendScale = computeTrendBarScale(
-    trendBuckets,
-    trendSummary?.averageNetSpendMinor,
-  );
+  const trendScale = computeTrendBarScale(trendBuckets, trendSummary?.averageNetSpendMinor);
   const stackedTrendData = buildStackedTrendData(trendBuckets);
   const showStackedBars = trendChartMode === 'category' && stackedTrendData.canStack;
   const showStackedConflictNote =
@@ -122,7 +119,8 @@ export function SpendingTrendsCard({
 
   const showTrendsCard =
     Boolean(groupId) &&
-    (loading || (trendBuckets.length > 0 && ((summaryMatchesFilters && trendsMatchWindow) || !error)));
+    (loading ||
+      (trendBuckets.length > 0 && ((summaryMatchesFilters && trendsMatchWindow) || !error)));
 
   if (!showTrendsCard) {
     return null;
@@ -186,9 +184,7 @@ export function SpendingTrendsCard({
           <h3 id="spending-trends-heading" className="history-heading">
             Spending Trends
           </h3>
-          {trendRangeLabel && (
-            <p className="spending-trends-range muted">{trendRangeLabel}</p>
-          )}
+          {trendRangeLabel && <p className="spending-trends-range muted">{trendRangeLabel}</p>}
         </div>
 
         <div className="spending-trends-controls">
@@ -218,11 +214,7 @@ export function SpendingTrendsCard({
           )}
 
           {period === 'month' && (
-            <div
-              className="spending-trends-window"
-              role="group"
-              aria-label="Trend window"
-            >
+            <div className="spending-trends-window" role="group" aria-label="Trend window">
               {TREND_WINDOW_OPTIONS.map((win) => (
                 <button
                   key={win}
@@ -261,8 +253,7 @@ export function SpendingTrendsCard({
                         : ' muted'
                   }`}
                 >
-                  <span aria-hidden="true">{trendDelta.symbol}</span>{' '}
-                  {trendDelta.label}
+                  <span aria-hidden="true">{trendDelta.symbol}</span> {trendDelta.label}
                 </span>
               )}
             </div>
@@ -270,7 +261,8 @@ export function SpendingTrendsCard({
 
           {showStackedConflictNote && (
             <p className="hint spending-trends-zero-note" role="status">
-              Stacked category view is unavailable when any period or category has negative net spend (refunds exceed spend). Showing total bars.
+              Stacked category view is unavailable when any period or category has negative net
+              spend (refunds exceed spend). Showing total bars.
             </p>
           )}
 
@@ -304,26 +296,21 @@ export function SpendingTrendsCard({
                 role="group"
                 aria-label={`${period === 'all_time' ? 'Yearly' : 'Monthly'} net spend bar chart (${trendBuckets.length} bars)`}
               >
-                {trendScale.hasAnyValue &&
-                  trendScale.avgLineBottomPct !== null &&
-                  trendSummary && (
-                    <div className="spending-trend-avg-layer" aria-hidden="true">
-                      <div
-                        className={`spending-trend-avg-line${
-                          trendScale.avgLineBottomPct > 85 ? ' is-near-top' : ''
-                        }`}
-                        style={{ insetBlockEnd: `${trendScale.avgLineBottomPct}%` }}
-                      >
-                        <span className="spending-trend-avg-pill mono tabular">
-                          Avg{' '}
-                          {formatCompactTrendAmount(
-                            trendSummary.averageNetSpendMinor,
-                            groupCurrency,
-                          )}
-                        </span>
-                      </div>
+                {trendScale.hasAnyValue && trendScale.avgLineBottomPct !== null && trendSummary && (
+                  <div className="spending-trend-avg-layer" aria-hidden="true">
+                    <div
+                      className={`spending-trend-avg-line${
+                        trendScale.avgLineBottomPct > 85 ? ' is-near-top' : ''
+                      }`}
+                      style={{ insetBlockEnd: `${trendScale.avgLineBottomPct}%` }}
+                    >
+                      <span className="spending-trend-avg-pill mono tabular">
+                        Avg{' '}
+                        {formatCompactTrendAmount(trendSummary.averageNetSpendMinor, groupCurrency)}
+                      </span>
                     </div>
-                  )}
+                  </div>
+                )}
                 {trendBuckets.map((bucket, idx) => {
                   const geom = trendScale.bars[idx];
                   const isSelected = Boolean(bucket.is_active);
@@ -334,15 +321,13 @@ export function SpendingTrendsCard({
                   const stackedSegs = showStackedBars
                     ? (stackedTrendData.segmentsByBucketKey[bucket.key] ?? [])
                     : [];
-                  const baseAriaLabel = buildTrendBucketAriaLabel(
-                    bucket,
-                    groupCurrency,
-                    isMyShare,
-                  );
+                  const baseAriaLabel = buildTrendBucketAriaLabel(bucket, groupCurrency, isMyShare);
                   const ariaLabel =
                     showStackedBars && stackedSegs.length > 0
                       ? `${baseAriaLabel}. Breakdown: ${stackedSegs
-                          .map((seg) => `${seg.label} ${formatMinor(seg.amountMinor, groupCurrency)}`)
+                          .map(
+                            (seg) => `${seg.label} ${formatMinor(seg.amountMinor, groupCurrency)}`,
+                          )
                           .join(', ')}`
                       : baseAriaLabel;
                   const initialLabel =
@@ -363,10 +348,7 @@ export function SpendingTrendsCard({
                       title={ariaLabel}
                       onClick={() => handleTrendBucketClick(bucket)}
                     >
-                      <span
-                        className="spending-trend-value mono tabular"
-                        aria-hidden="true"
-                      >
+                      <span className="spending-trend-value mono tabular" aria-hidden="true">
                         {compactVal}
                       </span>
 
@@ -422,13 +404,9 @@ export function SpendingTrendsCard({
                       </span>
 
                       <span className="spending-trend-month" aria-hidden="true">
-                        <span className="spending-trend-month-full">
-                          {bucket.label}
-                        </span>
+                        <span className="spending-trend-month-full">{bucket.label}</span>
                         {trendBuckets.length >= 10 && (
-                          <span className="spending-trend-month-compact">
-                            {initialLabel}
-                          </span>
+                          <span className="spending-trend-month-compact">{initialLabel}</span>
                         )}
                       </span>
                     </button>

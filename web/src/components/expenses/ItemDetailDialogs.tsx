@@ -150,7 +150,8 @@ export function ItemDetailDialogs({
         title="Delete expense?"
         description={
           <>
-            Delete <strong>{expenseTitle}</strong> ({formatMinor(detail.amount_minor, groupCurrency)})?{' '}
+            Delete <strong>{expenseTitle}</strong> (
+            {formatMinor(detail.amount_minor, groupCurrency)})?{' '}
             {detail.latest_snapshot || detail.settlement_status === 'settled'
               ? 'Because this expense is already settled, deleting it will create an adjustment/reversal in the open cycle.'
               : detail.settlement_status === 'partially_settled'
@@ -177,10 +178,8 @@ export function ItemDetailDialogs({
           pendingDeleteRefund ? (
             <>
               Delete{' '}
-              <strong>
-                {formatRefundTitle(pendingDeleteRefund.description, expenseTitle)}
-              </strong>{' '}
-              ({formatMinor(pendingDeleteRefund.amount_minor, groupCurrency)})?{' '}
+              <strong>{formatRefundTitle(pendingDeleteRefund.description, expenseTitle)}</strong> (
+              {formatMinor(pendingDeleteRefund.amount_minor, groupCurrency)})?{' '}
               {pendingDeleteRefund.status === 'pending'
                 ? 'This will remove the pending refund from this expense.'
                 : 'This will remove the refund credit from the group balance.'}{' '}

@@ -1,14 +1,7 @@
-import type {
-  ImportDraftDTO,
-  SplitwiseBalancePreview,
-} from '../../api/client';
+import type { ImportDraftDTO, SplitwiseBalancePreview } from '../../api/client';
 import { formatMinor } from '../../lib/money';
 import { ModalDialog } from '../ui/ModalDialog';
-import type {
-  DiscardDraftTarget,
-  DiscardRowTarget,
-  DraftStats,
-} from './importRowHelpers';
+import type { DiscardDraftTarget, DiscardRowTarget, DraftStats } from './importRowHelpers';
 
 interface ImportConfirmDialogsProps {
   groupName: string;
@@ -75,9 +68,9 @@ export function ImportConfirmDialogs({
         {discardTarget && (
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
-              This permanently removes the private draft{' '}
-              <strong>{discardTarget.label}</strong> and all uncommitted candidate
-              rows. Expenses already committed to your ledger will not be affected.
+              This permanently removes the private draft <strong>{discardTarget.label}</strong> and
+              all uncommitted candidate rows. Expenses already committed to your ledger will not be
+              affected.
             </p>
             <div className="form-actions">
               <button
@@ -121,8 +114,8 @@ export function ImportConfirmDialogs({
         {discardRowTarget && (
           <div className="form-stack">
             <p style={{ margin: 0, fontSize: '0.9rem' }}>
-              Remove <strong>{discardRowTarget.label}</strong> from this private
-              import draft? You can re-upload the statement later if needed.
+              Remove <strong>{discardRowTarget.label}</strong> from this private import draft? You
+              can re-upload the statement later if needed.
             </p>
             <div className="form-actions">
               <button
@@ -248,14 +241,19 @@ export function ImportConfirmDialogs({
                   : 'Verify dates and member splits before committing.'}
               </div>
             )}
-            {balancePreview && Object.keys(balancePreview.expected_post_import_balances).length > 0 && (
-              <div className="import-info-note tabular">
-                <strong>Initial Splitwise parse net</strong> (+ owed / − owes; excludes existing ledger balances, deselections, and edits):{' '}
-                {Object.entries(balancePreview.expected_post_import_balances)
-                  .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`)
-                  .join(' · ')}
-              </div>
-            )}
+            {balancePreview &&
+              Object.keys(balancePreview.expected_post_import_balances).length > 0 && (
+                <div className="import-info-note tabular">
+                  <strong>Initial Splitwise parse net</strong> (+ owed / − owes; excludes existing
+                  ledger balances, deselections, and edits):{' '}
+                  {Object.entries(balancePreview.expected_post_import_balances)
+                    .map(
+                      ([uid, minor]) =>
+                        `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`,
+                    )
+                    .join(' · ')}
+                </div>
+              )}
             {(() => {
               const stubsToAdd = (activeDraft?.pending_stubs ?? []).filter((s) =>
                 draftStats.selectedStubIds.has(s.id),
@@ -272,7 +270,9 @@ export function ImportConfirmDialogs({
             })()}
             {draftStats.replacementTargets.length > 0 && (
               <div className="import-info-note">
-                <strong>In-place replacements</strong> (preserves ID, history, comments, reactions, existing metadata — merging or overwriting any added here — receipt photo, and linked refunds):
+                <strong>In-place replacements</strong> (preserves ID, history, comments, reactions,
+                existing metadata — merging or overwriting any added here — receipt photo, and
+                linked refunds):
                 <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.15rem' }}>
                   {draftStats.replacementTargets.map((t, idx) => (
                     <li key={`${idx}-${t.targetTitle}`}>

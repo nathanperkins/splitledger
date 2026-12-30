@@ -143,15 +143,11 @@ export function RecurringDetailView({
     triggerReload,
   });
 
-  const memberNames = useMemo(
-    () => new Map(members.map((m) => [m.id, m.name])),
-    [members],
-  );
+  const memberNames = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
 
   useEffect(() => {
     const requestKey = `${groupId}:${ruleId}`;
-    const isSilentRefresh =
-      lastLoadedKeyRef.current === requestKey && detail !== null;
+    const isSilentRefresh = lastLoadedKeyRef.current === requestKey && detail !== null;
     if (isSilentRefresh && edit.isEditingRef.current) {
       return;
     }
@@ -225,7 +221,12 @@ export function RecurringDetailView({
       setActionError("You're offline — reconnect to confirm recurring bills.");
       return;
     }
-    if (!detail || !detail.rule.active || !detail.rule.is_due || busyRecurringIds.has(detail.rule.id)) {
+    if (
+      !detail ||
+      !detail.rule.active ||
+      !detail.rule.is_due ||
+      busyRecurringIds.has(detail.rule.id)
+    ) {
       return;
     }
     const maxDecimals = currencyExponent(currency);
@@ -315,7 +316,12 @@ export function RecurringDetailView({
   return (
     <section className="stack-md recurring-detail-view" aria-labelledby="recurring-detail-title">
       <div className="detail-nav">
-        <button type="button" className="btn btn-sm" disabled={edit.saving} onClick={edit.handleRequestBack}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={edit.saving}
+          onClick={edit.handleRequestBack}
+        >
           ← {backLabel}
         </button>
         <CopyLinkButton

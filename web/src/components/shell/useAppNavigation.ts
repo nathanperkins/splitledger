@@ -356,10 +356,7 @@ export function useAppNavigation({
       setSettlementLabel('');
       setSettlementBackLabel(origin === 'activity' ? 'Back to Activity' : 'Back to Ledger');
       if (gid) {
-        navigate(
-          { kind: 'settlement', groupId: gid, checkpointId },
-          { backTo: origin },
-        );
+        navigate({ kind: 'settlement', groupId: gid, checkpointId }, { backTo: origin });
       }
     },
     [activeGroupIdRef, navigate, setSelectedExpenseId, setSelectedRecurringRuleId],
@@ -470,12 +467,7 @@ export function useAppNavigation({
     window.requestAnimationFrame(() => {
       scrollAndFocusRecurringSection();
     });
-  }, [
-    switchTab,
-    scrollAndFocusRecurringSection,
-    setSelectedExpenseId,
-    setSelectedRecurringRuleId,
-  ]);
+  }, [switchTab, scrollAndFocusRecurringSection, setSelectedExpenseId, setSelectedRecurringRuleId]);
 
   useEffect(() => {
     if (

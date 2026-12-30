@@ -129,8 +129,7 @@ export function SpendingBudgetsDialog({
 
   const handleAddRow = () => {
     const usedKeys = new Set(rows.map((r) => r.category.trim().toLowerCase()));
-    const nextCat =
-      categoryChoices.find((c) => !usedKeys.has(c.toLowerCase())) ?? '';
+    const nextCat = categoryChoices.find((c) => !usedKeys.has(c.toLowerCase())) ?? '';
     setRows((prev) => [
       ...prev,
       {
@@ -216,9 +215,7 @@ export function SpendingBudgetsDialog({
       if (!mountedRef.current) {
         return;
       }
-      setError(
-        err instanceof Error ? err.message : 'Failed to save monthly budgets.',
-      );
+      setError(err instanceof Error ? err.message : 'Failed to save monthly budgets.');
     } finally {
       if (mountedRef.current) {
         setBusy(false);
@@ -246,9 +243,7 @@ export function SpendingBudgetsDialog({
       if (!mountedRef.current) {
         return;
       }
-      setError(
-        err instanceof Error ? err.message : 'Failed to clear monthly budgets.',
-      );
+      setError(err instanceof Error ? err.message : 'Failed to clear monthly budgets.');
     } finally {
       if (mountedRef.current) {
         setBusy(false);
@@ -269,9 +264,7 @@ export function SpendingBudgetsDialog({
       subtitle="Tracks shared group net spend (excluding personal-only expenses). Optional push alerts notify everyone once at 80% and 100% for the current month only."
     >
       <form className="form-stack" onSubmit={handleSave} noValidate>
-        {!statusReady && (
-          <p className="muted budget-empty-hint">Loading current budgets…</p>
-        )}
+        {!statusReady && <p className="muted budget-empty-hint">Loading current budgets…</p>}
         <div className="budget-dialog-section">
           <div className="budget-dialog-row-head">
             <label htmlFor={overallInputId} className="field-label-text">
@@ -373,9 +366,7 @@ export function SpendingBudgetsDialog({
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setRows((prev) =>
-                          prev.map((r) =>
-                            r.id === row.id ? { ...r, alertsEnabled: checked } : r,
-                          ),
+                          prev.map((r) => (r.id === row.id ? { ...r, alertsEnabled: checked } : r)),
                         );
                       }}
                       disabled={busy}
@@ -387,9 +378,7 @@ export function SpendingBudgetsDialog({
                     type="button"
                     className="btn btn-sm"
                     aria-label={`Remove ${row.category || `category ${idx + 1}`} budget`}
-                    onClick={() =>
-                      setRows((prev) => prev.filter((r) => r.id !== row.id))
-                    }
+                    onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
                     disabled={busy}
                   >
                     Remove
@@ -421,12 +410,7 @@ export function SpendingBudgetsDialog({
             <span />
           )}
           <div className="budget-dialog-actions-right">
-            <button
-              type="button"
-              className="btn"
-              onClick={onClose}
-              disabled={busy}
-            >
+            <button type="button" className="btn" onClick={onClose} disabled={busy}>
               Cancel
             </button>
             <button

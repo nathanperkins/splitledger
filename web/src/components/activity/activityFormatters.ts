@@ -1,9 +1,5 @@
 import type { LedgerResponse } from '../../api/client';
-import {
-  formatDateWithYear,
-  formatEventDateTime,
-  isTimestampString,
-} from '../../lib/dates';
+import { formatDateWithYear, formatEventDateTime, isTimestampString } from '../../lib/dates';
 import { formatMinor, formatNum, formatSignedMinor } from '../../lib/money';
 import {
   formatFrequencyBadge,
@@ -38,10 +34,7 @@ export function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-export function resolveMemberName(
-  userId: string,
-  memberNames: Map<string, string>,
-): string {
+export function resolveMemberName(userId: string, memberNames: Map<string, string>): string {
   return memberNames.get(userId) ?? userId;
 }
 
@@ -188,9 +181,7 @@ export function formatWeightEntries(
 ): string {
   const parts = Object.entries(obj)
     .sort(([a], [b]) =>
-      resolveMemberName(a, memberNames).localeCompare(
-        resolveMemberName(b, memberNames),
-      ),
+      resolveMemberName(a, memberNames).localeCompare(resolveMemberName(b, memberNames)),
     )
     .map(([uid, val]) => {
       const name = resolveMemberName(uid, memberNames);
@@ -334,9 +325,7 @@ export function formatFieldValue(
       return value.map((v) => `#${String(v)}`).join(' ');
     }
     if (key === 'participants' || key === 'user_ids') {
-      return value
-        .map((v) => resolveMemberName(String(v), memberNames))
-        .join(', ');
+      return value.map((v) => resolveMemberName(String(v), memberNames)).join(', ');
     }
     return value
       .map((item) =>
@@ -349,11 +338,15 @@ export function formatFieldValue(
   if (isPlainObject(value)) {
     if (key === 'default_split_config' || key === 'split_config') {
       const modeVal =
-        nonEmptyString(record.default_split_mode) ??
-        nonEmptyString(record.split_mode);
+        nonEmptyString(record.default_split_mode) ?? nonEmptyString(record.split_mode);
       return formatSplitConfig(value, modeVal, memberNames, totalMemberCount, recCurrency);
     }
-    if (key === 'splits' || key === 'credited_by_user' || key === 'exact_minor' || key === 'exact_cents') {
+    if (
+      key === 'splits' ||
+      key === 'credited_by_user' ||
+      key === 'exact_minor' ||
+      key === 'exact_cents'
+    ) {
       return formatWeightEntries(value, memberNames, 'minor', recCurrency);
     }
     if (key === 'percents') {

@@ -75,11 +75,16 @@ function computePayloadAmountMinor(payload: CreateExpenseInput): number {
   }
   if (Array.isArray(payload.items) && payload.items.length > 0) {
     const itemsSum = payload.items.reduce((acc, it) => {
-      const amt = typeof it.amount_minor === 'number' && Number.isFinite(it.amount_minor) ? it.amount_minor : 0;
+      const amt =
+        typeof it.amount_minor === 'number' && Number.isFinite(it.amount_minor)
+          ? it.amount_minor
+          : 0;
       return acc + amt;
     }, 0);
-    const tax = typeof payload.tax_minor === 'number' && payload.tax_minor > 0 ? payload.tax_minor : 0;
-    const tip = typeof payload.tip_minor === 'number' && payload.tip_minor > 0 ? payload.tip_minor : 0;
+    const tax =
+      typeof payload.tax_minor === 'number' && payload.tax_minor > 0 ? payload.tax_minor : 0;
+    const tip =
+      typeof payload.tip_minor === 'number' && payload.tip_minor > 0 ? payload.tip_minor : 0;
     return itemsSum + tax + tip;
   }
   return 0;
@@ -152,11 +157,7 @@ export function loadOfflineQueue(userId: string): QueuedExpenseItem[] {
       return [];
     }
     const parsed = JSON.parse(raw) as Partial<StoredOfflineQueue>;
-    if (
-      parsed?.version !== 1 ||
-      parsed.userId !== userId ||
-      !Array.isArray(parsed.items)
-    ) {
+    if (parsed?.version !== 1 || parsed.userId !== userId || !Array.isArray(parsed.items)) {
       storage.removeItem(key);
       return [];
     }
@@ -279,8 +280,7 @@ export function updateQueuedExpense(
     }
     changed = true;
     const nextPayload = patch.payload ? sanitizePayload(patch.payload) : item.payload;
-    const nextFxPending =
-      patch.fxPending !== undefined ? patch.fxPending : item.fxPending;
+    const nextFxPending = patch.fxPending !== undefined ? patch.fxPending : item.fxPending;
     const updated: QueuedExpenseItem = {
       ...item,
       payload: nextPayload,

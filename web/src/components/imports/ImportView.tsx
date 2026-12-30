@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   api,
   type GroupDetailDTO,
@@ -14,19 +8,9 @@ import {
   type SplitwiseBalancePreview,
   type SplitwiseInspectResponse,
 } from '../../api/client';
-import {
-  computeDraftStats,
-  filterDraftRows,
-  formatCommitSummaryLabel,
-} from './importDraftStats';
-import {
-  ImportConfirmDialogs,
-} from './ImportConfirmDialogs';
-import {
-  ImportCommitBanner,
-  ImportDraftHeader,
-  ImportPagination,
-} from './ImportDraftHeader';
+import { computeDraftStats, filterDraftRows, formatCommitSummaryLabel } from './importDraftStats';
+import { ImportConfirmDialogs } from './ImportConfirmDialogs';
+import { ImportCommitBanner, ImportDraftHeader, ImportPagination } from './ImportDraftHeader';
 import { ImportRowCard } from './ImportRowCard';
 import {
   buildParentExpenseOptions,
@@ -41,10 +25,7 @@ import {
   type ParentExpenseOption,
   type RowFormState,
 } from './importRowHelpers';
-import {
-  ImportDraftsList,
-  ImportUploadCard,
-} from './ImportUploadPanel';
+import { ImportDraftsList, ImportUploadCard } from './ImportUploadPanel';
 import { SplitwiseSetupPanel } from './SplitwiseSetupPanel';
 import { useImportDraftActions } from './useImportDraftActions';
 import { useImportRowActions } from './useImportRowActions';
@@ -303,11 +284,20 @@ export function ImportView({
   };
 
   const anyRowBusy = savingRowIds.size > 0 || deletingRowIds.size > 0;
-  const globalBusy = uploading || splitwiseBusy || bulkBusy || committing || discarding || discardingRow || anyRowBusy;
-  const globalRowLock = bulkBusy || committing || discarding || discardingRow || uploading || splitwiseBusy;
+  const globalBusy =
+    uploading ||
+    splitwiseBusy ||
+    bulkBusy ||
+    committing ||
+    discarding ||
+    discardingRow ||
+    anyRowBusy;
+  const globalRowLock =
+    bulkBusy || committing || discarding || discardingRow || uploading || splitwiseBusy;
 
   const draftStats = useMemo(
-    () => (activeDraft ? computeDraftStats(activeDraft, rowForms, draftMembers, group.currency) : null),
+    () =>
+      activeDraft ? computeDraftStats(activeDraft, rowForms, draftMembers, group.currency) : null,
     [activeDraft, rowForms, draftMembers, group.currency],
   );
 
@@ -490,10 +480,7 @@ export function ImportView({
       {/* Batch Draft Review Editor */}
       {activeDraft && draftStats && (
         <fieldset className="offline-fieldset stack-md" disabled={offline}>
-          <section
-            className="card stack-md import-review-card"
-            aria-labelledby={reviewHeadingId}
-          >
+          <section className="card stack-md import-review-card" aria-labelledby={reviewHeadingId}>
             <ImportDraftHeader
               reviewHeadingId={reviewHeadingId}
               reviewHeadingRef={reviewHeadingRef}
@@ -520,12 +507,11 @@ export function ImportView({
 
             {activeDraft.rows.length === 0 ? (
               <div className="empty-cycle">
-                All rows have been removed from this draft. You can discard the empty draft or upload another statement.
+                All rows have been removed from this draft. You can discard the empty draft or
+                upload another statement.
               </div>
             ) : filteredRows.length === 0 ? (
-              <div className="empty-cycle">
-                No draft rows match the active filter.
-              </div>
+              <div className="empty-cycle">No draft rows match the active filter.</div>
             ) : (
               <div className="import-row-list">
                 {pagedRows.map((row) => (

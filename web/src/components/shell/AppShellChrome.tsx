@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  type KeyboardEvent,
+  type MutableRefObject,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { GroupSummaryDTO, UserDTO } from '../../api/client';
 import { AppMenu } from '../ui/AppMenu';
@@ -122,11 +129,7 @@ export function AppTopBar({
       {shareIntakeBanner && (
         <div className="alert alert-warn flex-between" role="alert">
           <span>{shareIntakeBanner}</span>
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={onDismissShareBanner}
-          >
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onDismissShareBanner}>
             Dismiss
           </button>
         </div>
@@ -231,12 +234,7 @@ export function AppTabBar({
   };
 
   return (
-    <div
-      className="tab-bar"
-      role="tablist"
-      aria-label="Group views"
-      onKeyDown={handleTabKeyDown}
-    >
+    <div className="tab-bar" role="tablist" aria-label="Group views" onKeyDown={handleTabKeyDown}>
       <button
         ref={ledgerTabRef}
         id="tab-ledger"
@@ -301,8 +299,7 @@ export function AppTabBar({
             </span>
             <span className="visually-hidden">
               {' '}
-              ({importDraftCount} private{' '}
-              {importDraftCount === 1 ? 'draft' : 'drafts'})
+              ({importDraftCount} private {importDraftCount === 1 ? 'draft' : 'drafts'})
             </span>
           </>
         )}
@@ -366,11 +363,7 @@ export function LiveRefreshPill({
     >
       <span className="live-refresh-pill-dot" aria-hidden="true" />
       <span className="live-refresh-pill-text">New updates available</span>
-      <button
-        type="button"
-        className="live-refresh-pill-action"
-        onClick={onRefresh}
-      >
+      <button type="button" className="live-refresh-pill-action" onClick={onRefresh}>
         Refresh
       </button>
       <button
