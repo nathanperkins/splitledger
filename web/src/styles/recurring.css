@@ -151,9 +151,61 @@
   gap: 0.4rem;
 }
 
+.recurring-cadence-groups {
+  display: grid;
+  gap: 1rem;
+}
+
+.recurring-cadence-group {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.recurring-cadence-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-inline-size: 0;
+  color: var(--color-muted);
+}
+
+.recurring-cadence-heading {
+  margin: 0;
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  color: var(--color-muted);
+}
+
+.recurring-cadence-divider-line {
+  flex: 1 1 1rem;
+  min-inline-size: 0.75rem;
+  height: 0;
+  border-block-start: 1px solid var(--color-border);
+}
+
+.recurring-cadence-count {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-muted);
+}
+
+@media (forced-colors: active) {
+  .recurring-cadence-divider-line {
+    border-block-start-color: CanvasText;
+  }
+}
+
 .recurring-list {
   display: grid;
   gap: 0.55rem;
+  min-inline-size: 0;
 }
 
 .recurring-row {

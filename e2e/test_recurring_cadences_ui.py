@@ -153,35 +153,60 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(biweekly_panel).not_to_contain_text("Day ")
             expect(biweekly_panel).not_to_contain_text("Every month")
 
-            # 6. Navigate to Recurring tab -> Recurring Bills and verify persistence across reload.
+            # 6. Navigate to Recurring tab -> Recurring Bills and verify cadence groups & persistence across reload.
             page.get_by_role("tab", name="Recurring").click()
             expect(page.locator("#panel-recurring")).to_be_visible()
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
-            water_row = recurring_section.locator(".recurring-row").filter(has_text="City Water District")
-            trash_row = recurring_section.locator(".recurring-row").filter(has_text="Trash & Recycling")
-            lawn_row = recurring_section.locator(".recurring-row").filter(has_text="Lawn Crew")
-            expect(water_row.locator(".badge", has_text="Quarterly")).to_be_visible()
-            expect(trash_row.locator(".badge", has_text="Weekly")).to_be_visible()
+
+            active_groups = recurring_section.locator(":scope > .recurring-cadence-groups")
+            weekly_group = active_groups.locator(':scope > section[data-cadence="weekly"]')
+            biweekly_group = active_groups.locator(':scope > section[data-cadence="biweekly"]')
+            quarterly_group = active_groups.locator(':scope > section[data-cadence="quarterly"]')
+            expect(weekly_group.get_by_role("heading", name="Weekly", exact=True)).to_be_visible()
+            expect(biweekly_group.get_by_role("heading", name="Biweekly", exact=True)).to_be_visible()
+            expect(quarterly_group.get_by_role("heading", name="Quarterly", exact=True)).to_be_visible()
+
+            cadence_order = active_groups.locator(":scope > section[data-cadence]").evaluate_all(
+                "els => els.map(el => el.getAttribute('data-cadence'))"
+            )
+            assert cadence_order.index("weekly") < cadence_order.index("biweekly") < cadence_order.index("quarterly"), (
+                f"Expected weekly -> biweekly -> quarterly order, got {cadence_order}"
+            )
+
+            water_row = quarterly_group.locator(".recurring-row").filter(has_text="City Water District")
+            trash_row = weekly_group.locator(".recurring-row").filter(has_text="Trash & Recycling")
+            lawn_row = biweekly_group.locator(".recurring-row").filter(has_text="Lawn Crew")
+            expect(water_row).to_be_visible()
+            expect(trash_row).to_be_visible()
+            expect(lawn_row).to_be_visible()
+            for cadence_label in ("Weekly", "Biweekly", "Monthly", "Quarterly", "Yearly"):
+                expect(water_row.locator(".badge", has_text=cadence_label)).to_have_count(0)
+                expect(trash_row.locator(".badge", has_text=cadence_label)).to_have_count(0)
+                expect(lawn_row.locator(".badge", has_text=cadence_label)).to_have_count(0)
             expect(trash_row).to_contain_text(f"Every {weekly_weekday}")
             expect(trash_row).not_to_contain_text("Day ")
-            expect(lawn_row.locator(".badge", has_text="Biweekly")).to_be_visible()
             expect(lawn_row).to_contain_text(f"Every other {today_weekday}")
             expect(lawn_row).not_to_contain_text("Day ")
 
             page.reload(wait_until="domcontentloaded")
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
+            reloaded_active = recurring_section.locator(":scope > .recurring-cadence-groups")
+            reloaded_weekly = reloaded_active.locator(':scope > section[data-cadence="weekly"]')
+            reloaded_biweekly = reloaded_active.locator(':scope > section[data-cadence="biweekly"]')
+            reloaded_quarterly = reloaded_active.locator(':scope > section[data-cadence="quarterly"]')
+            expect(reloaded_weekly.get_by_role("heading", name="Weekly", exact=True)).to_be_visible()
+            expect(reloaded_biweekly.get_by_role("heading", name="Biweekly", exact=True)).to_be_visible()
+            expect(reloaded_quarterly.get_by_role("heading", name="Quarterly", exact=True)).to_be_visible()
             expect(
-                recurring_section.locator(".recurring-row")
-                .filter(has_text="City Water District")
-                .locator(".badge", has_text="Quarterly")
+                reloaded_quarterly.locator(".recurring-row").filter(has_text="City Water District")
             ).to_be_visible()
-            reloaded_trash = recurring_section.locator(".recurring-row").filter(has_text="Trash & Recycling")
-            expect(reloaded_trash.locator(".badge", has_text="Weekly")).to_be_visible()
+            reloaded_trash = reloaded_weekly.locator(".recurring-row").filter(has_text="Trash & Recycling")
+            expect(reloaded_trash).to_be_visible()
             expect(reloaded_trash).to_contain_text(f"Every {weekly_weekday}")
-            reloaded_lawn = recurring_section.locator(".recurring-row").filter(has_text="Lawn Crew")
-            expect(reloaded_lawn.locator(".badge", has_text="Biweekly")).to_be_visible()
+            reloaded_lawn = reloaded_biweekly.locator(".recurring-row").filter(has_text="Lawn Crew")
+            expect(reloaded_lawn).to_be_visible()
             expect(reloaded_lawn).to_contain_text(f"Every other {today_weekday}")
 
             assert_no_horizontal_overflow(page, "desktop-recurring-light")
@@ -208,11 +233,20 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(mobile_page.locator("#panel-recurring")).to_be_visible()
             mobile_rec = mobile_page.locator("#recurring-bills-section")
             expect(mobile_rec).to_be_visible()
-            expect(mobile_rec.locator(".recurring-row").filter(has_text="City Water District")).to_be_visible()
-            mobile_trash = mobile_rec.locator(".recurring-row").filter(has_text="Trash & Recycling")
+            mobile_active = mobile_rec.locator(":scope > .recurring-cadence-groups")
+            expect(
+                mobile_active.locator(':scope > section[data-cadence="quarterly"] .recurring-row').filter(
+                    has_text="City Water District"
+                )
+            ).to_be_visible()
+            mobile_trash = mobile_active.locator(':scope > section[data-cadence="weekly"] .recurring-row').filter(
+                has_text="Trash & Recycling"
+            )
             expect(mobile_trash).to_be_visible()
             expect(mobile_trash).to_contain_text(f"Every {weekly_weekday}")
-            mobile_lawn = mobile_rec.locator(".recurring-row").filter(has_text="Lawn Crew")
+            mobile_lawn = mobile_active.locator(':scope > section[data-cadence="biweekly"] .recurring-row').filter(
+                has_text="Lawn Crew"
+            )
             expect(mobile_lawn).to_be_visible()
             expect(mobile_lawn).to_contain_text(f"Every other {today_weekday}")
             assert_no_horizontal_overflow(mobile_page, "mobile-recurring")

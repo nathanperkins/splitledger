@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { GroupDetailDTO, RecurringRuleDTO } from '../../api/client';
 import { resolveItemIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
 import { splitExpenseDisplay } from '../../lib/expenseLabel';
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import {
-  formatFrequencyBadge,
   formatFrequencyWeekdayLabel,
+  groupRecurringByCadence,
   isDayOfMonthAnchored,
 } from '../../lib/recurring';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
@@ -46,8 +46,11 @@ export function RecurringView({
   offline = false,
 }: RecurringViewProps) {
   const groupCurrency = normalizeCurrency(group.currency);
+  const idPrefix = useId();
   const activeRecurring = recurringRules.filter((r) => r.active);
   const stoppedRecurring = recurringRules.filter((r) => !r.active);
+  const activeGroups = groupRecurringByCadence(activeRecurring);
+  const stoppedGroups = groupRecurringByCadence(stoppedRecurring);
   const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
 
   return (
@@ -103,80 +106,111 @@ export function RecurringView({
           No active recurring bills right now. Stopped schedules remain listed below for reference.
         </p>
       ) : (
-        <div className="recurring-list">
-          {activeRecurring.map((rule) => {
-            const busy = busyRecurringIds.has(rule.id);
-            const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
-            const weekdayLabel = !showAnchorDay
-              ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
-              : '';
-            const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
-            const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
+        <div className="recurring-cadence-groups">
+          {activeGroups.map((cadenceGroup) => {
+            const headingId = `${idPrefix}-active-${cadenceGroup.frequency}`;
             return (
-              <div key={rule.id} className="recurring-row recurring-row-clickable">
-                <button
-                  type="button"
-                  className="recurring-row-main recurring-row-trigger"
-                  onClick={() => onOpenRecurring(rule.id)}
-                >
-                  <div className="card-title-row">
-                    <span>
-                      <span aria-hidden="true">
-                        {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
-                      </span>{' '}
-                      {primary}
-                      {secondary && (
-                        <span className="card-meta" style={{ fontWeight: 500 }}>
-                          {' '}
-                          · {secondary}
-                        </span>
-                      )}
+              <section
+                key={cadenceGroup.frequency}
+                className="recurring-cadence-group"
+                aria-labelledby={headingId}
+                data-cadence={cadenceGroup.frequency}
+              >
+                <div className="recurring-cadence-divider">
+                  <h3 id={headingId} className="recurring-cadence-heading">
+                    {cadenceGroup.label}
+                  </h3>
+                  <span className="recurring-cadence-divider-line" aria-hidden="true" />
+                  <span className="recurring-cadence-count tabular">
+                    {cadenceGroup.items.length}
+                    <span className="visually-hidden">
+                      {cadenceGroup.items.length === 1 ? ' bill' : ' bills'}
                     </span>
-                    <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
-                    {rule.is_due && <span className="badge badge-accent">Due now</span>}
-                    {rule.instance_count > 0 && (
-                      <span className="badge tabular">{rule.instance_count} linked</span>
-                    )}
-                    {rule.category && <span className="badge badge-category">{rule.category}</span>}
-                  </div>
-                  <div className="card-meta">
-                    {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
-                    {showAnchorDay
-                      ? ` · Day ${rule.day_of_month}`
-                      : weekdayLabel
-                        ? ` · ${weekdayLabel}`
-                        : ''}{' '}
-                    · Next: {formatDateWithYear(rule.next_run_date)}
-                  </div>
-                </button>
-                <div className="recurring-row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={`Edit ${ruleLabel}`}
-                    disabled={offline}
-                    title={offline ? 'Requires an internet connection' : undefined}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenRecurring(rule.id, { edit: true });
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    disabled={offline || busy}
-                    title={offline ? 'Requires an internet connection' : undefined}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onStopRecurring(rule);
-                    }}
-                  >
-                    {busy ? 'Stopping…' : 'Stop repeating'}
-                  </button>
+                  </span>
                 </div>
-              </div>
+                <div className="recurring-list">
+                  {cadenceGroup.items.map((rule) => {
+                    const busy = busyRecurringIds.has(rule.id);
+                    const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
+                    const weekdayLabel = !showAnchorDay
+                      ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
+                      : '';
+                    const { primary, secondary } = splitExpenseDisplay(
+                      rule.payee,
+                      rule.description,
+                    );
+                    const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
+                    return (
+                      <div key={rule.id} className="recurring-row recurring-row-clickable">
+                        <button
+                          type="button"
+                          className="recurring-row-main recurring-row-trigger"
+                          onClick={() => onOpenRecurring(rule.id)}
+                        >
+                          <div className="card-title-row">
+                            <span>
+                              <span aria-hidden="true">
+                                {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
+                              </span>{' '}
+                              {primary}
+                              {secondary && (
+                                <span className="card-meta" style={{ fontWeight: 500 }}>
+                                  {' '}
+                                  · {secondary}
+                                </span>
+                              )}
+                            </span>
+                            {rule.is_due && <span className="badge badge-accent">Due now</span>}
+                            {rule.instance_count > 0 && (
+                              <span className="badge tabular">{rule.instance_count} linked</span>
+                            )}
+                            {rule.category && (
+                              <span className="badge badge-category">{rule.category}</span>
+                            )}
+                          </div>
+                          <div className="card-meta">
+                            {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
+                            {rule.paid_by_name}
+                            {showAnchorDay
+                              ? ` · Day ${rule.day_of_month}`
+                              : weekdayLabel
+                                ? ` · ${weekdayLabel}`
+                                : ''}{' '}
+                            · Next: {formatDateWithYear(rule.next_run_date)}
+                          </div>
+                        </button>
+                        <div className="recurring-row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`Edit ${ruleLabel}`}
+                            disabled={offline}
+                            title={offline ? 'Requires an internet connection' : undefined}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenRecurring(rule.id, { edit: true });
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={offline || busy}
+                            title={offline ? 'Requires an internet connection' : undefined}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onStopRecurring(rule);
+                            }}
+                          >
+                            {busy ? 'Stopping…' : 'Stop repeating'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             );
           })}
         </div>
@@ -187,39 +221,68 @@ export function RecurringView({
           <h3 className="recurring-stopped-heading">
             Stopped Recurring Bills ({stoppedRecurring.length})
           </h3>
-          <div className="recurring-list">
-            {stoppedRecurring.map((rule) => {
-              const { primary, secondary } = splitExpenseDisplay(rule.payee, rule.description);
+          <div className="recurring-cadence-groups">
+            {stoppedGroups.map((cadenceGroup) => {
+              const headingId = `${idPrefix}-stopped-${cadenceGroup.frequency}`;
               return (
-                <button
-                  key={rule.id}
-                  type="button"
-                  className="recurring-stopped-row recurring-row-trigger"
-                  onClick={() => onOpenRecurring(rule.id)}
+                <section
+                  key={cadenceGroup.frequency}
+                  className="recurring-cadence-group"
+                  aria-labelledby={headingId}
+                  data-cadence={cadenceGroup.frequency}
                 >
-                  <div className="card-title-row">
-                    <span>
-                      <span aria-hidden="true">
-                        {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
-                      </span>{' '}
-                      {primary}
-                      {secondary && (
-                        <span className="card-meta" style={{ fontWeight: 500 }}>
-                          {' '}
-                          · {secondary}
-                        </span>
-                      )}
+                  <div className="recurring-cadence-divider">
+                    <h4 id={headingId} className="recurring-cadence-heading">
+                      {cadenceGroup.label}
+                    </h4>
+                    <span className="recurring-cadence-divider-line" aria-hidden="true" />
+                    <span className="recurring-cadence-count tabular">
+                      {cadenceGroup.items.length}
+                      <span className="visually-hidden">
+                        {cadenceGroup.items.length === 1 ? ' bill' : ' bills'}
+                      </span>
                     </span>
-                    <span className="badge badge-warn">Stopped</span>
-                    <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
-                    {rule.instance_count > 0 && (
-                      <span className="badge tabular">{rule.instance_count} linked</span>
-                    )}
                   </div>
-                  <div className="card-meta">
-                    {formatMinor(rule.amount_minor, groupCurrency)} · Paid by {rule.paid_by_name}
+                  <div className="recurring-list">
+                    {cadenceGroup.items.map((rule) => {
+                      const { primary, secondary } = splitExpenseDisplay(
+                        rule.payee,
+                        rule.description,
+                      );
+                      return (
+                        <button
+                          key={rule.id}
+                          type="button"
+                          className="recurring-stopped-row recurring-row-trigger"
+                          onClick={() => onOpenRecurring(rule.id)}
+                        >
+                          <div className="card-title-row">
+                            <span>
+                              <span aria-hidden="true">
+                                {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
+                              </span>{' '}
+                              {primary}
+                              {secondary && (
+                                <span className="card-meta" style={{ fontWeight: 500 }}>
+                                  {' '}
+                                  · {secondary}
+                                </span>
+                              )}
+                            </span>
+                            <span className="badge badge-warn">Stopped</span>
+                            {rule.instance_count > 0 && (
+                              <span className="badge tabular">{rule.instance_count} linked</span>
+                            )}
+                          </div>
+                          <div className="card-meta">
+                            {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
+                            {rule.paid_by_name}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                </button>
+                </section>
               );
             })}
           </div>

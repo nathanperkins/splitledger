@@ -213,3 +213,59 @@ export function nextRecurringDueDate(
       return advanceCalendarMonthsISO(year, month - 1, effectiveAnchor, 1);
   }
 }
+
+export interface RecurringCadenceGroup<T> {
+  frequency: RecurringFrequency;
+  label: string;
+  items: T[];
+}
+
+export function groupRecurringByCadence<
+  T extends {
+    id: string;
+    frequency?: string;
+    amount_minor: number;
+    next_run_date?: string;
+    payee?: string;
+  },
+>(rules: readonly T[]): RecurringCadenceGroup<T>[] {
+  const buckets = new Map<RecurringFrequency, T[]>();
+  for (const rule of rules) {
+    const frequency = normalizeRecurringFrequency(rule.frequency);
+    const list = buckets.get(frequency);
+    if (list) {
+      list.push(rule);
+    } else {
+      buckets.set(frequency, [rule]);
+    }
+  }
+
+  const groups: RecurringCadenceGroup<T>[] = [];
+  for (const option of RECURRING_FREQUENCY_OPTIONS) {
+    const items = buckets.get(option.value);
+    if (!items || items.length === 0) {
+      continue;
+    }
+    items.sort((a, b) => {
+      if (b.amount_minor !== a.amount_minor) {
+        return b.amount_minor - a.amount_minor;
+      }
+      const aDate = a.next_run_date ?? '';
+      const bDate = b.next_run_date ?? '';
+      if (aDate !== bDate) {
+        return aDate < bDate ? -1 : 1;
+      }
+      const payeeCmp = (a.payee ?? '').localeCompare(b.payee ?? '');
+      if (payeeCmp !== 0) {
+        return payeeCmp;
+      }
+      return a.id.localeCompare(b.id);
+    });
+    groups.push({
+      frequency: option.value,
+      label: option.label,
+      items,
+    });
+  }
+  return groups;
+}
