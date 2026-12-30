@@ -1,0 +1,560 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  api,
+  type GroupBudgetsStatusDTO,
+  type SpendingItemDTO,
+  type SpendingSummaryDTO,
+  type TagSpendingDTO,
+} from '../../api/client';
+import { buildCategoryColorMap } from '../../lib/categoryColors';
+import { shiftYear, shiftYearMonth, shiftYearQuarter } from '../../lib/dates';
+import {
+  type SpendingPeriod,
+  type SpendingScope,
+  type SpendingViewMode,
+  computeSpendingItemsTotals,
+  doesSpendingSummaryMatchFilters,
+} from '../../lib/spending';
+import type { CompositionChartMode } from './SpendingCompositionChart';
+import {
+  buildActiveFilterLabel,
+  formatTagCountLabel,
+  getActivePeriodKey,
+  getPeriodHeadingLabel,
+  getPeriodSubLabel,
+  sortSpendingCategories,
+  sortSpendingTags,
+} from './spendingViewHelpers';
+
+export interface UseSpendingViewStateArgs {
+  groupId: string | null;
+  viewMode: SpendingViewMode;
+  period: SpendingPeriod;
+  month: string;
+  onChangeMonth: (nextMonth: string) => void;
+  quarter: string;
+  onChangeQuarter: (nextQuarter: string) => void;
+  year: string;
+  onChangeYear: (nextYear: string) => void;
+  scope: SpendingScope;
+  involvedOnly: boolean;
+  activeCategory: string;
+  activeTag: string;
+  activeUntagged: boolean;
+  onSelectCategory: (category: string) => void;
+  onSelectTag: (tag: string) => void;
+  onSelectUntagged: (untagged: boolean) => void;
+  onClearFilters: () => void;
+  summary: SpendingSummaryDTO | null;
+  loading: boolean;
+  error: string;
+  refreshTick: number;
+}
+
+export function useSpendingViewState({
+  groupId,
+  viewMode,
+  period,
+  month,
+  onChangeMonth,
+  quarter,
+  onChangeQuarter,
+  year,
+  onChangeYear,
+  scope,
+  involvedOnly,
+  activeCategory,
+  activeTag,
+  activeUntagged,
+  onSelectCategory,
+  onSelectTag,
+  onSelectUntagged,
+  onClearFilters,
+  summary,
+  loading,
+  error,
+  refreshTick,
+}: UseSpendingViewStateArgs) {
+  const [exportDialogFormat, setExportDialogFormat] = useState<'csv' | 'json' | null>(null);
+  const [budgetsDialogOpen, setBudgetsDialogOpen] = useState(false);
+  const [budgetsStatus, setBudgetsStatus] = useState<GroupBudgetsStatusDTO | null>(null);
+  const [budgetsRefreshTick, setBudgetsRefreshTick] = useState(0);
+  const [compositionMode, setCompositionMode] = useState<CompositionChartMode>('bar');
+  const [trendChartMode, setTrendChartMode] = useState<'total' | 'category'>('total');
+  const [selectedDay, setSelectedDay] = useState('');
+  const [activeMerchantKey, setActiveMerchantKey] = useState('');
+  const [selectedMerchantLabel, setSelectedMerchantLabel] = useState('');
+  const [merchantItemsState, setMerchantItemsState] = useState<{
+    key: string;
+    items: SpendingItemDTO[];
+  } | null>(null);
+  const [merchantItemsLoading, setMerchantItemsLoading] = useState(false);
+  const [merchantItemsError, setMerchantItemsError] = useState('');
+  const [merchantFetchRetryTick, setMerchantFetchRetryTick] = useState(0);
+  const matchingSectionRef = useRef<HTMLElement | null>(null);
+  const pendingScrollToMatchingRef = useRef(false);
+  const lastMerchantFetchRef = useRef<{ key: string; refreshTick: number; retryTick: number } | null>(null);
+
+  const activePeriodKey = getActivePeriodKey(period, month, quarter, year);
+  const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
+  const merchantFetchKey = JSON.stringify([
+    groupId ?? '',
+    period,
+    activePeriodKey,
+    scope,
+    effectiveInvolvedOnly,
+    activeCategory.toLowerCase(),
+    activeTag,
+    activeUntagged,
+  ]);
+
+  useEffect(() => {
+    setExportDialogFormat(null);
+    setBudgetsDialogOpen(false);
+    setBudgetsStatus(null);
+  }, [groupId]);
+
+  useEffect(() => {
+    if (!groupId || viewMode === 'tags' || period !== 'month') {
+      return;
+    }
+    const controller = new AbortController();
+    api
+      .getGroupBudgets(groupId, month, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setBudgetsStatus(res);
+        }
+      })
+      .catch(() => {
+        // Leave existing budget state unchanged on transient/offline failure.
+      });
+    return () => controller.abort();
+  }, [groupId, viewMode, period, month, refreshTick, budgetsRefreshTick]);
+
+  useEffect(() => {
+    setCompositionMode('bar');
+  }, [groupId, viewMode]);
+
+  useEffect(() => {
+    setSelectedDay('');
+    setActiveMerchantKey('');
+    setSelectedMerchantLabel('');
+    setMerchantItemsState(null);
+    setMerchantItemsError('');
+    setMerchantItemsLoading(false);
+    setMerchantFetchRetryTick(0);
+  }, [groupId, viewMode, period, activePeriodKey, scope, effectiveInvolvedOnly]);
+
+  const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
+  const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
+  const isMyShare = scope === 'my_share';
+
+  const sortedCategories = sortSpendingCategories(summary?.by_category);
+  const catColorInfo = buildCategoryColorMap(sortedCategories);
+  const maxCatNet = Math.max(
+    1,
+    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
+  );
+
+  const sortedTags = sortSpendingTags(summary?.by_tag);
+  const maxTagNet = Math.max(
+    1,
+    ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
+  );
+
+  const hasBreakdownFilter = Boolean(
+    activeCategory || activeTag || activeUntagged || activeMerchantKey || selectedDay,
+  );
+  const hasActiveFilter = Boolean(
+    activeCategory ||
+      activeTag ||
+      activeUntagged ||
+      effectiveInvolvedOnly ||
+      activeMerchantKey ||
+      selectedDay,
+  );
+  const availableCategories = summary?.available_categories ?? [];
+  const availableTags = summary?.available_tags ?? [];
+  const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
+  const displayedCategories =
+    activeCategory &&
+    !availableCategories.some(
+      (cat) => cat.toLowerCase() === activeCategory.toLowerCase(),
+    )
+      ? [activeCategory, ...availableCategories]
+      : availableCategories;
+  const displayedTags =
+    !activeUntagged && activeTag && !availableTags.includes(activeTag)
+      ? [activeTag, ...availableTags]
+      : availableTags;
+  const showTagsFilterGroup = displayedTags.length > 0 || showUntaggedChip;
+  const tagCountLabel = formatTagCountLabel(sortedTags);
+
+  const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
+    summary,
+    activePeriodKey,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    effectiveInvolvedOnly,
+    period,
+    scope,
+  );
+  const summaryMatchesPeriod = Boolean(
+    summary &&
+      summary.group_id === groupId &&
+      (summary.period ?? 'month') === period &&
+      summary.month === activePeriodKey,
+  );
+  const summaryHasItems =
+    summaryMatchesFilters && Array.isArray(summary?.items);
+  const needMerchantItemsFetch =
+    viewMode === 'periods' &&
+    Boolean(groupId) &&
+    Boolean(activeMerchantKey || selectedDay) &&
+    summaryMatchesFilters &&
+    !summaryHasItems;
+
+  useEffect(() => {
+    if (!needMerchantItemsFetch || !groupId) {
+      setMerchantItemsLoading(false);
+      setMerchantItemsError('');
+      return;
+    }
+    const prev = lastMerchantFetchRef.current;
+    const sameKey = prev !== null && prev.key === merchantFetchKey;
+    const isSilentRefresh =
+      sameKey &&
+      prev.refreshTick !== refreshTick &&
+      prev.retryTick === merchantFetchRetryTick &&
+      merchantItemsState?.key === merchantFetchKey;
+    if (
+      sameKey &&
+      prev.refreshTick === refreshTick &&
+      prev.retryTick === merchantFetchRetryTick &&
+      merchantItemsState?.key === merchantFetchKey
+    ) {
+      setMerchantItemsLoading(false);
+      setMerchantItemsError('');
+      return;
+    }
+    lastMerchantFetchRef.current = {
+      key: merchantFetchKey,
+      refreshTick,
+      retryTick: merchantFetchRetryTick,
+    };
+    const controller = new AbortController();
+    if (!isSilentRefresh) {
+      setMerchantItemsLoading(true);
+      setMerchantItemsError('');
+    }
+    api
+      .getSpending(
+        groupId,
+        month,
+        {
+          period,
+          quarter,
+          year,
+          scope,
+          trendMonths: 3,
+          category: activeCategory,
+          tag: activeTag,
+          untagged: activeUntagged,
+          involvedOnly: effectiveInvolvedOnly,
+          includeItems: true,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMerchantItemsState({
+            key: merchantFetchKey,
+            items: res.items ?? [],
+          });
+          setMerchantItemsLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && !isSilentRefresh) {
+          setMerchantItemsError(
+            err instanceof Error ? err.message : 'Failed to load filtered items.',
+          );
+          setMerchantItemsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    needMerchantItemsFetch,
+    groupId,
+    merchantItemsState?.key,
+    merchantFetchKey,
+    refreshTick,
+    merchantFetchRetryTick,
+    month,
+    period,
+    quarter,
+    year,
+    scope,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    effectiveInvolvedOnly,
+  ]);
+
+  const selectedMerchantName =
+    activeMerchantKey && summaryMatchesFilters
+      ? (summary?.top_merchants.find((m) => m.merchant_key === activeMerchantKey)
+          ?.display_name ??
+        (selectedMerchantLabel || activeMerchantKey))
+      : selectedMerchantLabel || activeMerchantKey;
+
+  const baseMatchingItems = summaryHasItems
+    ? (summary?.items ?? null)
+    : (activeMerchantKey || selectedDay) && merchantItemsState?.key === merchantFetchKey
+      ? merchantItemsState.items
+      : null;
+
+  const matchingItems =
+    baseMatchingItems === null
+      ? null
+      : baseMatchingItems.filter((item) => {
+          if (activeMerchantKey && (item.merchant_key || '') !== activeMerchantKey) {
+            return false;
+          }
+          if (selectedDay && item.date.slice(0, 10) !== selectedDay) {
+            return false;
+          }
+          return true;
+        });
+
+  const matchingNetMinor =
+    (activeMerchantKey || selectedDay) && matchingItems !== null
+      ? computeSpendingItemsTotals(matchingItems).netMinor
+      : (summary?.net_spend_minor ?? 0);
+
+  const isEmptyPeriod =
+    summary !== null &&
+    summaryMatchesFilters &&
+    summary.gross_spend_minor === 0 &&
+    summary.confirmed_refunds_minor === 0 &&
+    summary.pending_refunds_minor === 0;
+  const showFilterCard =
+    (summary !== null &&
+      (displayedCategories.length > 0 ||
+        showTagsFilterGroup ||
+        scope === 'group' ||
+        hasActiveFilter ||
+        !isEmptyPeriod)) ||
+    hasActiveFilter ||
+    Boolean(error) ||
+    loading;
+
+  useEffect(() => {
+    if (!hasBreakdownFilter || !pendingScrollToMatchingRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const el = matchingSectionRef.current;
+      if (!el) {
+        if (summaryMatchesFilters) {
+          pendingScrollToMatchingRef.current = false;
+        }
+        return;
+      }
+      pendingScrollToMatchingRef.current = false;
+      const rect = el.getBoundingClientRect();
+      const inView = rect.top >= 0 && rect.top <= window.innerHeight * 0.7;
+      if (!inView) {
+        const reduced =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    hasBreakdownFilter,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    activeMerchantKey,
+    selectedDay,
+    isEmptyPeriod,
+    summaryMatchesFilters,
+  ]);
+
+  const handleBarSelectCategory = (category: string) => {
+    const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectCategory(isSelected ? '' : category);
+  };
+
+  const handleBarSelectTagItem = (item: TagSpendingDTO) => {
+    if (item.untagged) {
+      if (!activeUntagged) {
+        pendingScrollToMatchingRef.current = true;
+      }
+      onSelectUntagged(!activeUntagged);
+      return;
+    }
+    const isSelected = !activeUntagged && activeTag === item.tag;
+    if (!isSelected) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    onSelectTag(isSelected ? '' : item.tag);
+  };
+
+  const handleSelectMerchant = (merchantKey: string) => {
+    setMerchantItemsError('');
+    if (merchantKey && merchantKey !== activeMerchantKey) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    setActiveMerchantKey(merchantKey);
+    if (!merchantKey) {
+      setSelectedMerchantLabel('');
+      return;
+    }
+    const matched = summaryMatchesFilters
+      ? summary?.top_merchants.find((m) => m.merchant_key === merchantKey)
+      : undefined;
+    setSelectedMerchantLabel(matched?.display_name ?? merchantKey);
+  };
+
+  const handleSelectDay = (date: string) => {
+    setMerchantItemsError('');
+    if (date && date !== selectedDay) {
+      pendingScrollToMatchingRef.current = true;
+    }
+    setSelectedDay(date);
+  };
+
+  const handleClearAllFilters = () => {
+    setSelectedDay('');
+    setActiveMerchantKey('');
+    setSelectedMerchantLabel('');
+    setMerchantItemsError('');
+    onClearFilters();
+  };
+
+  const handlePrevPeriod = () => {
+    if (period === 'month') {
+      onChangeMonth(shiftYearMonth(month, -1));
+    } else if (period === 'quarter') {
+      onChangeQuarter(shiftYearQuarter(quarter, -1));
+    } else if (period === 'year') {
+      onChangeYear(shiftYear(year, -1));
+    }
+  };
+
+  const handleNextPeriod = () => {
+    if (period === 'month') {
+      onChangeMonth(shiftYearMonth(month, 1));
+    } else if (period === 'quarter') {
+      onChangeQuarter(shiftYearQuarter(quarter, 1));
+    } else if (period === 'year') {
+      onChangeYear(shiftYear(year, 1));
+    }
+  };
+
+  const handleRetryMerchantItems = () => {
+    setMerchantItemsError('');
+    setMerchantFetchRetryTick((n) => n + 1);
+  };
+
+  const handleBudgetsSaved = (updated: GroupBudgetsStatusDTO) => {
+    if (updated.group_id === groupId && updated.month === month) {
+      setBudgetsStatus(updated);
+    }
+    setBudgetsRefreshTick((n) => n + 1);
+  };
+
+  const handleBudgetsCleared = () => {
+    setBudgetsStatus((prev) =>
+      prev && prev.group_id === groupId
+        ? { ...prev, has_budgets: false, overall: undefined, categories: [] }
+        : prev,
+    );
+    setBudgetsRefreshTick((n) => n + 1);
+  };
+
+  const activeFilterLabel = buildActiveFilterLabel({
+    isMyShare,
+    activeCategory,
+    activeTag,
+    activeUntagged,
+    effectiveInvolvedOnly,
+    activeMerchantKey,
+    selectedMerchantName,
+    selectedDay,
+    summaryMatchesFilters,
+    summary,
+  });
+
+  const showSummarySections = Boolean(summary && (summaryMatchesFilters || !error));
+  const isStaleSummary = !summaryMatchesFilters && loading;
+  const emptyContextLabel =
+    period === 'all_time'
+      ? 'all time'
+      : period === 'month'
+        ? `${periodLabel} (${month})`
+        : periodLabel;
+
+  return {
+    exportDialogFormat,
+    setExportDialogFormat,
+    budgetsDialogOpen,
+    setBudgetsDialogOpen,
+    budgetsStatus,
+    compositionMode,
+    setCompositionMode,
+    trendChartMode,
+    setTrendChartMode,
+    selectedDay,
+    activeMerchantKey,
+    merchantItemsLoading,
+    merchantItemsError,
+    matchingSectionRef,
+    activePeriodKey,
+    effectiveInvolvedOnly,
+    periodLabel,
+    periodSubLabel,
+    isMyShare,
+    sortedCategories,
+    catColorInfo,
+    maxCatNet,
+    sortedTags,
+    maxTagNet,
+    hasBreakdownFilter,
+    hasActiveFilter,
+    availableCategories,
+    showUntaggedChip,
+    displayedCategories,
+    displayedTags,
+    showTagsFilterGroup,
+    tagCountLabel,
+    summaryMatchesFilters,
+    summaryMatchesPeriod,
+    matchingItems,
+    matchingNetMinor,
+    isEmptyPeriod,
+    showFilterCard,
+    activeFilterLabel,
+    showSummarySections,
+    isStaleSummary,
+    emptyContextLabel,
+    handleBarSelectCategory,
+    handleBarSelectTagItem,
+    handleSelectMerchant,
+    handleSelectDay,
+    handleClearAllFilters,
+    handlePrevPeriod,
+    handleNextPeriod,
+    handleRetryMerchantItems,
+    handleBudgetsSaved,
+    handleBudgetsCleared,
+  };
+}

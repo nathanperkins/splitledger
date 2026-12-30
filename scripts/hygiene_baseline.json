@@ -58,7 +58,6 @@
     "web/src/components/recurring/CreateRecurringDialog.tsx": 910,
     "web/src/components/recurring/RecurringDetailView.tsx": 2017,
     "web/src/components/spending/SpendingTagsView.tsx": 890,
-    "web/src/components/spending/SpendingView.tsx": 2105,
     "web/src/lib/splitDraft.test.ts": {
       "limit": 1182,
       "reason": "Added required GroupMemberDTO fields in makeMember for tsconfig.test.json typechecking"
