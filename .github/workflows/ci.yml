@@ -285,6 +285,10 @@ jobs:
         working-directory: web
         run: pnpm run lint:css
 
+      - name: Run frontend dead code check (knip)
+        working-directory: web
+        run: pnpm run lint:knip
+
       - name: Run frontend tests (if configured)
         working-directory: web
         run: pnpm run --if-present test

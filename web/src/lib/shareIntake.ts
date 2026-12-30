@@ -86,12 +86,6 @@ export async function deleteSharedFiles(shareId: string): Promise<void> {
   }
 }
 
-export async function readAndDeleteSharedFiles(shareId: string): Promise<File[]> {
-  const files = await readSharedFiles(shareId);
-  await deleteSharedFiles(shareId);
-  return files;
-}
-
 export async function clearAllSharedFiles(): Promise<void> {
   try {
     const db = await openShareDB();

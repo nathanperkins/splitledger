@@ -40,7 +40,6 @@ export type RawSettlementCycleSpendingDTO =
   components['schemas']['SettlementCycleSpendingDTO'];
 export type RawRecurringRuleDTO = components['schemas']['RecurringRuleDTO'];
 export type RawRecurringInstanceDTO = components['schemas']['RecurringInstanceDTO'];
-export type RawRecurringStatsDTO = components['schemas']['RecurringStatsDTO'];
 export type RawRecurringRuleDetailDTO = components['schemas']['RecurringRuleDetailDTO'];
 export type RawLinkableExpenseDTO = components['schemas']['LinkableExpenseDTO'];
 export type RawListRecurringResponse = components['schemas']['ListRecurringOutputBody'];
@@ -130,7 +129,6 @@ export type UpdateDefaultSplitInput = components['schemas']['UpdateDefaultSplitI
 export type CreateRefundInput = components['schemas']['CreateRefundInputBody'];
 export type PatchRefundInput = components['schemas']['PatchRefundInputBody'];
 export type RefundItemDTO = components['schemas']['RefundItemDTO'];
-export type RefundItemInputDTO = components['schemas']['RefundItemInputDTO'];
 export type SettledRefundDTO = RawSettledRefundDTO;
 export type CategorySpendingDTO = components['schemas']['CategorySpendingDTO'];
 export type TagSpendingDTO = components['schemas']['TagSpendingDTO'];
@@ -245,11 +243,7 @@ export type SpendingTrendBucketDTO = components['schemas']['SpendingTrendBucketD
 export type SpendingFixedVariableDTO = components['schemas']['SpendingFixedVariableDTO'];
 export type SpendingMerchantDTO = components['schemas']['SpendingMerchantDTO'];
 export type SpendingCategoryMoverDTO = components['schemas']['SpendingCategoryMoverDTO'];
-export type SpendingPaceDTO = components['schemas']['SpendingPaceDTO'];
 export type SpendingDailyPointDTO = components['schemas']['SpendingDailyPointDTO'];
-export type SpendingWrappedExpenseDTO = components['schemas']['SpendingWrappedExpenseDTO'];
-export type SpendingWrappedMerchantDTO = components['schemas']['SpendingWrappedMerchantDTO'];
-export type SpendingWrappedMonthDTO = components['schemas']['SpendingWrappedMonthDTO'];
 
 export type SpendingWrappedDTO = Omit<RawSpendingWrappedDTO, 'by_member'> & {
   by_member?: SpendingMemberShareDTO[];
@@ -297,7 +291,6 @@ export type GroupBudgetsStatusDTO = Omit<
   categories: BudgetStatusRowDTO[];
   available_categories: string[];
 };
-export type BudgetCategoryTargetInput = components['schemas']['BudgetCategoryTargetInput'];
 export type PutGroupBudgetsBody = RawPutGroupBudgetsBody;
 export type SpendingSharedPersonalDTO = components['schemas']['SpendingSharedPersonalDTO'];
 export type SpendingMemberShareDTO = components['schemas']['SpendingMemberShareDTO'];
@@ -350,7 +343,6 @@ export type RecurringRuleDTO = Omit<RawRecurringRuleDTO, 'tags'> & {
   tags: string[];
 };
 export type RecurringInstanceDTO = RawRecurringInstanceDTO;
-export type RecurringStatsDTO = RawRecurringStatsDTO;
 export type RecurringRuleDetailDTO = Omit<RawRecurringRuleDetailDTO, 'rule' | 'instances'> & {
   rule: RecurringRuleDTO;
   instances: RecurringInstanceDTO[];

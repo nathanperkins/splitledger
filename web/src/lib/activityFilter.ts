@@ -1,4 +1,4 @@
-import type { ActivityLogDTO, GroupMemberDTO } from '../api/client.ts';
+import type { ActivityLogDTO } from '../api/client.ts';
 import { getEventYearMonth } from './dates.ts';
 
 export type ActivityEventCategory =
@@ -57,12 +57,6 @@ export const DEFAULT_ACTIVITY_FILTERS: ActivityFilterState = {
   month: 'all',
   source: 'all',
 };
-
-export interface ActivityMemberOption {
-  id: string;
-  name: string;
-  isHistorical: boolean;
-}
 
 const GROUP_ACTIONS = new Set([
   'group_updated',
@@ -140,16 +134,6 @@ export function getActivityCategory(
   return 'other';
 }
 
-export function getActivityCategoryOptions(
-  activities: readonly Pick<ActivityLogDTO, 'action' | 'entity_type'>[],
-): ActivityCategoryOption[] {
-  const hasOther = activities.some((a) => getActivityCategory(a) === 'other');
-  if (!hasOther) {
-    return [...ACTIVITY_CATEGORY_OPTIONS];
-  }
-  return [...ACTIVITY_CATEGORY_OPTIONS, { value: 'other', label: 'Other' }];
-}
-
 export function hasActiveActivityFilters(filters: ActivityFilterState): boolean {
   return (
     filters.query.trim() !== '' ||
@@ -158,54 +142,6 @@ export function hasActiveActivityFilters(filters: ActivityFilterState): boolean 
     filters.month !== 'all' ||
     filters.source !== 'all'
   );
-}
-
-export function getActivityMemberOptions(
-  activities: readonly Pick<ActivityLogDTO, 'actor_user_id' | 'actor_name'>[],
-  members: readonly Pick<GroupMemberDTO, 'id' | 'name'>[],
-): ActivityMemberOption[] {
-  const byId = new Map<string, ActivityMemberOption>();
-
-  for (const m of members) {
-    const id = m.id.trim();
-    if (!id) {
-      continue;
-    }
-    byId.set(id, {
-      id,
-      name: m.name.trim() || id,
-      isHistorical: false,
-    });
-  }
-
-  for (const a of activities) {
-    const id = a.actor_user_id.trim();
-    if (!id || byId.has(id)) {
-      continue;
-    }
-    byId.set(id, {
-      id,
-      name: a.actor_name.trim() || id,
-      isHistorical: true,
-    });
-  }
-
-  return Array.from(byId.values()).sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
-  );
-}
-
-export function getActivityMonthOptions(
-  activities: readonly Pick<ActivityLogDTO, 'created_at'>[],
-): string[] {
-  const months = new Set<string>();
-  for (const a of activities) {
-    const ym = getEventYearMonth(a.created_at);
-    if (ym) {
-      months.add(ym);
-    }
-  }
-  return Array.from(months).sort((a, b) => b.localeCompare(a));
 }
 
 export interface IndexedActivity {
