@@ -103,15 +103,27 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.mouse.move(0, 0)
             maybe_shot(page, shot_dir, "desktop-categories-settings-light.png", full_page=True)
 
-            # 1b. Verify group_updated activity log records the category addition.
+            # 1b. Verify categories-only group_updated edits burst-group and record the category addition.
             page.get_by_role("tab", name="Activity").click()
             expect(page.locator("#panel-activity")).to_be_visible()
-            grp_row = page.locator(".activity-row").filter(has_text="updated group settings").first
-            expect(grp_row).to_be_visible()
-            grp_row.get_by_role("button", name=re.compile(r"^View details for ")).click()
-            grp_panel = grp_row.locator(".activity-detail-panel")
-            expect(grp_panel).to_contain_text("Categories")
-            expect(grp_panel).to_contain_text("Hobbies")
+            cat_group = (
+                page.locator(".activity-group-card")
+                .filter(has_text="Alex updated group categories (3 changes)")
+                .first
+            )
+            expect(cat_group).to_be_visible()
+            expect(cat_group).to_contain_text("3× group updated")
+            cat_group.get_by_role("button", name=re.compile(r"^Show 3 items")).click()
+            cat_children = cat_group.locator(".activity-group-child")
+            expect(cat_children).to_have_count(3)
+            # Items are newest-first; the 3rd child is the original "Hobbies" category addition diff.
+            add_row = cat_children.nth(2).locator(".activity-row")
+            add_row.get_by_role("button", name=re.compile(r"^View details for ")).click()
+            grp_panel = add_row.locator(".activity-detail-panel")
+            diff_row = grp_panel.locator(".activity-diff-row")
+            expect(diff_row).to_contain_text("Categories")
+            expect(diff_row.locator(".activity-diff-before")).not_to_contain_text("Hobbies")
+            expect(diff_row.locator(".activity-diff-after")).to_contain_text("Hobbies")
 
             # 1c. Switch to Ledger -> add an Auto-category expense ("Trader Joe's Groceries" -> Groceries).
             page.get_by_role("tab", name="Ledger").click()
