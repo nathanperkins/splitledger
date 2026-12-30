@@ -1,0 +1,882 @@
+package db_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+
+	"github.com/nathanperkins/splitledger/internal/db"
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+)
+
+func TestForeignKeyAndCheckConstraints(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, q := openTestDB(t)
+	now := db.NowRFC3339()
+
+	alex, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_alex",
+		Email:     "alex@example.com",
+		Name:      "Alex",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create alex: %v", err)
+	}
+	sam, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_sam",
+		Email:     "sam@example.com",
+		Name:      "Sam",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create sam: %v", err)
+	}
+
+	// Multiple NULL google_sub values are allowed under UNIQUE.
+	if alex.GoogleSub.Valid || sam.GoogleSub.Valid {
+		t.Fatalf("expected NULL google_sub for both users")
+	}
+
+	// Case-insensitive email uniqueness enforced by COLLATE NOCASE.
+	if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_alex_dup",
+		Email:     "ALEX@Example.COM",
+		Name:      "Alex Dup",
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected COLLATE NOCASE UNIQUE error for duplicate email")
+	}
+
+	// Empty string google_sub rejected by CHECK constraint.
+	if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_empty_sub",
+		Email:     "empty@example.com",
+		Name:      "Empty Sub",
+		GoogleSub: sql.NullString{String: "", Valid: true},
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected CHECK constraint error for empty google_sub")
+	}
+
+	// Foreign key enforced on group_members.
+	if err := q.AddGroupMember(ctx, sqlc.AddGroupMemberParams{
+		GroupID:  "nonexistent",
+		UserID:   alex.ID,
+		Role:     "owner",
+		JoinedAt: now,
+	}); err == nil {
+		t.Fatal("expected foreign key error for nonexistent group_id")
+	}
+
+	// Invalid default_split_mode rejected by CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO groups (id, name, default_split_mode, created_at)
+		VALUES ('g_bad', 'Bad', 'itemized', ?)
+	`, now); err == nil {
+		t.Fatal("expected CHECK constraint error for default_split_mode='itemized'")
+	}
+
+	group, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_home",
+		Name:                   "Household",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	// expenses.amount_minor > 0 CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		VALUES ('e_zero', ?, 'Zero', '2026-12-01', 0, ?, 'equal', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for expenses.amount_minor = 0")
+	}
+
+	// settlements.from_user_id <> to_user_id CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
+		VALUES ('s_self', ?, ?, ?, 100, 'venmo', '2026-12-01', ?, ?)
+	`, group.ID, alex.ID, alex.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for self-settlement")
+	}
+
+	// Insert valid expense with unique receipt_uri.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_1', ?, 'Groceries', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err != nil {
+		t.Fatalf("insert valid expense: %v", err)
+	}
+	// Duplicate receipt_uri must fail UNIQUE partial index.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, receipt_uri, created_by, created_at, updated_at)
+		VALUES ('e_dup_rcpt', ?, 'Groceries Dup', '2026-12-01', 10000, ?, 'equal', 'local://rcpt1.jpg', ?, ?, ?)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected UNIQUE partial index error for duplicate receipt_uri")
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
+		VALUES ('s_1', ?, ?, ?, 5000, 'venmo', '2026-12-02', ?, ?)
+	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert settlement s_1: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlements (id, group_id, from_user_id, to_user_id, amount_minor, method, settled_date, created_by, created_at)
+		VALUES ('s_2', ?, ?, ?, 1000, 'venmo', '2026-12-09', ?, ?)
+	`, group.ID, sam.ID, alex.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert settlement s_2: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_1', ?, ?, 's_1', 1, '2026-12-02', ?)
+	`, group.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert checkpoint c_1: %v", err)
+	}
+	// Duplicate (settlement_id, user_id) in user_checkpoints must fail UNIQUE constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_dup_s1', ?, ?, 's_1', 2, '2026-12-09', ?)
+	`, group.ID, sam.ID, now); err == nil {
+		t.Fatal("expected UNIQUE (settlement_id, user_id) error on user_checkpoints")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO user_checkpoints (id, group_id, user_id, settlement_id, seq, settled_date, created_at)
+		VALUES ('c_2', ?, ?, 's_2', 2, '2026-12-09', ?)
+	`, group.ID, sam.ID, now); err != nil {
+		t.Fatalf("insert checkpoint c_2: %v", err)
+	}
+
+	// Multiple settlements closed by the same user_checkpoint_id are allowed (migration 007),
+	// while PRIMARY KEY (settlement_id, user_id) and FKs remain enforced.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_1')
+	`, sam.ID); err != nil {
+		t.Fatalf("insert settlement_user_checkpoints 1: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_2', ?, 'c_1')
+	`, sam.ID); err != nil {
+		t.Fatalf("expected second settlement closed by same checkpoint c_1 to succeed, got: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_2')
+	`, sam.ID); err == nil {
+		t.Fatal("expected PRIMARY KEY (settlement_id, user_id) error on settlement_user_checkpoints")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO settlement_user_checkpoints (settlement_id, user_id, user_checkpoint_id)
+		VALUES ('s_1', ?, 'c_missing')
+	`, alex.ID); err == nil {
+		t.Fatal("expected FK error for missing user_checkpoint_id on settlement_user_checkpoints")
+	}
+	var sucIdxCount int
+	if err := sqlDB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index'
+		  AND tbl_name = 'settlement_user_checkpoints'
+		  AND name = 'idx_settlement_user_checkpoints_checkpoint'
+	`).Scan(&sucIdxCount); err != nil || sucIdxCount != 1 {
+		t.Fatalf("expected idx_settlement_user_checkpoints_checkpoint index, count=%d err=%v", sucIdxCount, err)
+	}
+
+	// delta_minor <> 0 CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO adjustments (
+			id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
+			baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+			updated_total_minor, updated_user_net_minor, updated_splits_json,
+			delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
+		) VALUES (
+			'a_zero', ?, 'e_1', ?, 'edit', 'c_1',
+			10000, -5000, '{}',
+			10000, -5000, '{}',
+			0, 'no-op', NULL, ?, ?, ?
+		)
+	`, group.ID, sam.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for delta_minor = 0")
+	}
+
+	insertAdj := func(id string, settledCP any) error {
+		_, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO adjustments (
+				id, group_id, expense_id, affected_user_id, kind, baseline_checkpoint_id,
+				baseline_total_minor, baseline_user_net_minor, baseline_splits_json,
+				updated_total_minor, updated_user_net_minor, updated_splits_json,
+				delta_minor, summary, settled_checkpoint_id, created_by, created_at, updated_at
+			) VALUES (
+				?, ?, 'e_1', ?, 'edit', 'c_1',
+				10000, -5000, '{}',
+				12000, -6000, '{}',
+				-1000, 'edited', ?, ?, ?, ?
+			)
+		`, id, group.ID, sam.ID, settledCP, alex.ID, now, now)
+		return err
+	}
+
+	if err := insertAdj("a_open_1", nil); err != nil {
+		t.Fatalf("insert first open adjustment: %v", err)
+	}
+	if err := insertAdj("a_open_2", nil); err == nil {
+		t.Fatal("expected partial unique index to reject second open adjustment")
+	}
+	if err := insertAdj("a_settled_1", "c_1"); err != nil {
+		t.Fatalf("insert first settled adjustment: %v", err)
+	}
+	if err := insertAdj("a_settled_2", "c_2"); err != nil {
+		t.Fatalf("insert second settled adjustment: %v", err)
+	}
+
+	// Refunds table CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_zero', ?, 'e_1', 'Zero refund', '2026-12-03', 0, 'USD',
+			?, 'full', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.amount_minor = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_mode', ?, 'e_1', 'Bad mode', '2026-12-03', 1000, 'USD',
+			?, 'invalid', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.mode='invalid'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_status', ?, 'e_1', 'Bad status', '2026-12-03', 1000, 'USD',
+			?, 'full', '[]', '{}', 'settled', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for refunds.status='settled'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_bad_fk', ?, 'e_missing', 'Bad FK', '2026-12-03', 1000, 'USD',
+			?, 'full', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing expense_id on refunds")
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (
+			id, group_id, expense_id, description, refund_date, amount_minor, currency,
+			received_by_user_id, mode, refunded_items_json, splits_json, status, note,
+			created_by, created_at, updated_at
+		) VALUES (
+			'r_ok', ?, 'e_1', 'Valid refund', '2026-12-03', 1000, 'USD',
+			?, 'proportional', '[]', '{}', 'confirmed', '',
+			?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err != nil {
+		t.Fatalf("insert valid refund: %v", err)
+	}
+
+	// refund_user_snapshots CHECK and UNIQUE constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
+		) VALUES (
+			'rs_bad_credit', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			-1, -1, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative credited_minor")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
+		) VALUES (
+			'rs_ok', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			500, 500, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err != nil {
+		t.Fatalf("insert valid refund snapshot: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refund_user_snapshots (
+			id, refund_id, expense_id, user_checkpoint_id, user_id,
+			description, refund_date, amount_minor, received_by_user_id,
+			credited_minor, user_net_minor, splits_json, created_at
+		) VALUES (
+			'rs_dup', 'r_ok', 'e_1', 'c_1', ?,
+			'Valid refund', '2026-12-03', 1000, ?,
+			500, 500, '{}', ?
+		)
+	`, sam.ID, alex.ID, now); err == nil {
+		t.Fatal("expected UNIQUE (refund_id, user_checkpoint_id, user_id) error")
+	}
+
+	// recurring_rules CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_zero', ?, 'Internet', 0, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.amount_minor = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_mode', ?, 'Internet', 5000, ?, 'itemized', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.split_mode='itemized'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_day0', ?, 'Internet', 5000, ?, 'default', 0, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.day_of_month = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_day32', ?, 'Internet', 5000, ?, 'default', 32, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.day_of_month = 32")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_active', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 2, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.active = 2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_neg', ?, 'Internet', -500, ?, 'default', 1, '2026-12-01', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative recurring_rules.amount_minor")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_fk', 'g_missing', 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing group_id on recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_payer_fk', ?, 'Internet', 5000, 'u_missing', 'default', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing paid_by_user_id on recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_creator_fk', ?, 'Internet', 5000, ?, 'default', 15, '2026-12-15', 1, 'u_missing', ?, ?
+		)
+	`, group.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing created_by on recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO recurring_rules (
+			id, group_id, description, amount_minor, paid_by_user_id, split_mode,
+			frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at
+		) VALUES (
+			'rr_bad_freq', ?, 'Internet', 5000, ?, 'default', 'daily', 15, '2026-12-15', 1, ?, ?, ?
+		)
+	`, group.ID, alex.ID, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for recurring_rules.frequency='daily'")
+	}
+	if _, err := q.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
+		ID:              "rr_ok",
+		GroupID:         group.ID,
+		Description:     "Sonic Fiber Internet",
+		Icon:            "🌐",
+		Category:        "Utilities",
+		TagsJson:        `["utilities","internet"]`,
+		AmountMinor:     5000,
+		Currency:        "USD",
+		PaidByUserID:    alex.ID,
+		SplitMode:       "default",
+		SplitConfigJson: "{}",
+		Frequency:       "monthly",
+		DayOfMonth:      31,
+		NextRunDate:     "2026-12-31",
+		Active:          1,
+		CreatedBy:       alex.ID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("insert valid recurring rule: %v", err)
+	}
+	// ON DELETE RESTRICT prevents deleting a group or user referenced by recurring_rules.
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, group.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by recurring_rules")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, alex.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by recurring_rules")
+	}
+
+	// attachments table CHECK, UNIQUE, and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_zero.jpg', ?, 'local://att_zero.jpg', 'image/jpeg', 0, ?, ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for attachments.size_bytes = 0")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_neg.jpg', ?, 'local://att_neg.jpg', 'image/jpeg', -5, ?, ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for negative attachments.size_bytes")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_bad_group.jpg', 'g_missing', 'local://att_bad_group.jpg', 'image/jpeg', 12, ?, ?)
+	`, alex.ID, now); err == nil {
+		t.Fatal("expected FK constraint error for missing group_id on attachments")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO attachments (id, group_id, uri, content_type, size_bytes, uploaded_by, created_at)
+		VALUES ('att_bad_user.jpg', ?, 'local://att_bad_user.jpg', 'image/jpeg', 12, 'u_missing', ?)
+	`, group.ID, now); err == nil {
+		t.Fatal("expected FK constraint error for missing uploaded_by on attachments")
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_ok.jpg",
+		GroupID:     group.ID,
+		Uri:         "local://att_ok.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   256,
+		UploadedBy:  alex.ID,
+		CreatedAt:   now,
+	}); err != nil {
+		t.Fatalf("insert valid attachment: %v", err)
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_dup_uri.jpg",
+		GroupID:     group.ID,
+		Uri:         "local://att_ok.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   256,
+		UploadedBy:  alex.ID,
+		CreatedAt:   now,
+	}); err == nil {
+		t.Fatal("expected UNIQUE constraint error for duplicate attachments.uri")
+	}
+	// Clean delete helper works; verify group/user delete restriction via a second group/user.
+	if err := q.DeleteAttachmentByURI(ctx, "local://att_ok.jpg"); err != nil {
+		t.Fatalf("delete attachment by uri: %v", err)
+	}
+	if _, err := q.GetAttachmentByURI(ctx, "local://att_ok.jpg"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows after DeleteAttachmentByURI, got %v", err)
+	}
+	gOnlyAtt, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_att",
+		Name:                   "Attachment Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_att: %v", err)
+	}
+	uOnlyAtt, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_only_att",
+		Email:     "onlyatt@example.com",
+		Name:      "OnlyAtt",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create u_only_att: %v", err)
+	}
+	if _, err := q.CreateAttachment(ctx, sqlc.CreateAttachmentParams{
+		ID:          "att_restrict.jpg",
+		GroupID:     gOnlyAtt.ID,
+		Uri:         "local://att_restrict.jpg",
+		ContentType: "image/jpeg",
+		SizeBytes:   128,
+		UploadedBy:  uOnlyAtt.ID,
+		CreatedAt:   now,
+	}); err != nil {
+		t.Fatalf("insert att_restrict: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyAtt.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by attachments")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, uOnlyAtt.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting user referenced by attachments")
+	}
+
+	// push_subscriptions CHECK, UNIQUE, and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+		VALUES ('ps_empty_ep', ?, '', 'k', 'a', '', ?, ?)
+	`, alex.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for empty push endpoint")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+		VALUES ('ps_bad_user', 'u_missing', 'https://push.example.com/1', 'k', 'a', '', ?, ?)
+	`, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing user_id on push_subscriptions")
+	}
+	if _, err := q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
+		ID:        "ps_1",
+		UserID:    alex.ID,
+		Endpoint:  "https://push.example.com/alex",
+		P256dh:    "k1",
+		Auth:      "a1",
+		UserAgent: "test",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert valid push subscription: %v", err)
+	}
+	// Cross-user upsert with same endpoint must not overwrite (returns sql.ErrNoRows).
+	if _, err := q.UpsertPushSubscription(ctx, sqlc.UpsertPushSubscriptionParams{
+		ID:        "ps_hijack",
+		UserID:    sam.ID,
+		Endpoint:  "https://push.example.com/alex",
+		P256dh:    "k2",
+		Auth:      "a2",
+		UserAgent: "evil",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows on cross-user endpoint collision, got %v", err)
+	}
+
+	// group_invites CHECK, UNIQUE, and FK constraints.
+	validHash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, created_at)
+		VALUES ('inv_short', ?, 'too-short', ?, '2027-01-01T00:00:00.000000000Z', ?)
+	`, group.ID, alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for short token_hash")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, accepted_by, accepted_at, created_at)
+		VALUES ('inv_half_acc', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?, NULL, ?)
+	`, group.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", alex.ID, sam.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error when accepted_by set without accepted_at")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, created_at)
+		VALUES ('inv_upper_hash', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?)
+	`, group.ID, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", alex.ID, now); err == nil {
+		t.Fatal("expected CHECK constraint error for uppercase hex token_hash")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO group_invites (id, group_id, token_hash, created_by, expires_at, accepted_by, accepted_at, revoked_at, created_at)
+		VALUES ('inv_acc_and_rev', ?, ?, ?, '2027-01-01T00:00:00.000000000Z', ?, ?, ?, ?)
+	`, group.ID, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", alex.ID, sam.ID, now, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error when both accepted_at and revoked_at are set")
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_ok",
+		GroupID:   group.ID,
+		TokenHash: validHash,
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert valid group invite: %v", err)
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_dup",
+		GroupID:   group.ID,
+		TokenHash: validHash,
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected UNIQUE constraint error for duplicate token_hash")
+	}
+	gOnlyInv, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_inv",
+		Name:                   "Invite Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_inv: %v", err)
+	}
+	if _, err := q.CreateGroupInvite(ctx, sqlc.CreateGroupInviteParams{
+		ID:        "inv_restrict",
+		GroupID:   gOnlyInv.ID,
+		TokenHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		CreatedBy: alex.ID,
+		ExpiresAt: "2027-01-01T00:00:00.000000000Z",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert inv_restrict: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyInv.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT error deleting group referenced by group_invites")
+	}
+
+	// import_drafts CHECK and FK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_src', ?, ?, 'chase', 'local_csv', ?, ?)
+	`, alex.ID, group.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for invalid import_drafts.source")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_mode', ?, ?, 'citi', 'ocr', ?, ?)
+	`, alex.ID, group.ID, now, now); err == nil {
+		t.Fatal("expected CHECK constraint error for invalid import_drafts.parser_mode")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_drafts (id, owner_user_id, target_group_id, source, parser_mode, created_at, updated_at)
+		VALUES ('d_bad_owner', 'u_missing', ?, 'citi', 'local_csv', ?, ?)
+	`, group.ID, now, now); err == nil {
+		t.Fatal("expected FK constraint error for missing owner_user_id on import_drafts")
+	}
+
+	gOnlyImp, err := q.CreateGroup(ctx, sqlc.CreateGroupParams{
+		ID:                     "g_only_imp",
+		Name:                   "Import Group",
+		DefaultSplitMode:       "equal",
+		DefaultSplitConfigJson: "{}",
+		SimplifyDebts:          1,
+		CreatedAt:              now,
+	})
+	if err != nil {
+		t.Fatalf("create g_only_imp: %v", err)
+	}
+	uOnlyImp, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+		ID:        "u_only_imp",
+		Email:     "onlyimp@example.com",
+		Name:      "OnlyImp",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create u_only_imp: %v", err)
+	}
+	draft, err := q.CreateImportDraft(ctx, sqlc.CreateImportDraftParams{
+		ID:            "d_ok",
+		OwnerUserID:   uOnlyImp.ID,
+		TargetGroupID: gOnlyImp.ID,
+		Source:        "citi",
+		ParserMode:    "local_csv",
+		FilenameHint:  "citi.csv",
+		WarningsJson:  "[]",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("insert valid import_draft: %v", err)
+	}
+	// ON DELETE RESTRICT on owner_user_id and target_group_id.
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM groups WHERE id = ?`, gOnlyImp.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT deleting group referenced by import_drafts")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, uOnlyImp.ID); err == nil {
+		t.Fatal("expected ON DELETE RESTRICT deleting user referenced by import_drafts")
+	}
+
+	// import_draft_rows CHECK constraints.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
+		VALUES ('dr_neg_idx', ?, -1, '2026-12-20', 'Coffee', 500, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for negative row_index")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
+		VALUES ('dr_zero_amt', ?, 0, '2026-12-20', 'Coffee', 0, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for zero amount_minor")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, is_refund, paid_by_user_id, fingerprint)
+		VALUES ('dr_bad_ref', ?, 0, '2026-12-20', 'Coffee', 500, 2, ?, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for is_refund=2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, split_mode, fingerprint)
+		VALUES ('dr_bad_split', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'itemized', 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for split_mode='itemized'")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, selected, fingerprint)
+		VALUES ('dr_bad_sel', ?, 0, '2026-12-20', 'Coffee', 500, ?, 2, 'fp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error for selected=2")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, duplicate_of_expense_id)
+		VALUES ('dr_bad_dup_fk', ?, 0, '2026-12-20', 'Coffee', 500, ?, 'fp', 'e_missing')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected FK constraint error for missing duplicate_of_expense_id")
+	}
+
+	// Create a valid draft row referencing a disposable expense and refund to verify ON DELETE SET NULL,
+	// UNIQUE (draft_id, row_index), mutual-exclusion CHECK, and ON DELETE CASCADE.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO expenses (id, group_id, description, expense_date, amount_minor, paid_by_user_id, split_mode, created_by, created_at, updated_at)
+		VALUES ('e_imp_tmp', ?, 'Temp Exp', '2026-12-20', 500, ?, 'equal', ?, ?, ?)
+	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
+		t.Fatalf("insert e_imp_tmp: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO refunds (id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, created_by, created_at, updated_at)
+		VALUES ('r_imp_tmp', ?, 'e_imp_tmp', 'Temp Ref', '2026-12-21', 200, 'USD', ?, 'proportional', '[]', '{}', 'confirmed', '', ?, ?, ?)
+	`, gOnlyImp.ID, uOnlyImp.ID, uOnlyImp.ID, now, now); err != nil {
+		t.Fatalf("insert r_imp_tmp: %v", err)
+	}
+	// Mutually exclusive committed_expense_id and committed_refund_id CHECK constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint, committed_expense_id, committed_refund_id)
+		VALUES ('dr_both_commit', ?, 99, '2026-12-20', 'Both', 500, ?, 'fp', 'e_imp_tmp', 'r_imp_tmp')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected CHECK constraint error when both committed_expense_id and committed_refund_id are set")
+	}
+
+	row, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:                       "dr_ok",
+		DraftID:                  draft.ID,
+		RowIndex:                 0,
+		RowDate:                  "2026-12-20",
+		Description:              "Coffee",
+		AmountMinor:              500,
+		IsRefund:                 0,
+		Category:                 "Dining",
+		TagsJson:                 `["coffee"]`,
+		PaidByUserID:             uOnlyImp.ID,
+		SplitMode:                "default",
+		SplitConfigJson:          "{}",
+		Fingerprint:              "fp_ok",
+		DuplicateOfExpenseID:     sql.NullString{String: "e_imp_tmp", Valid: true},
+		DuplicateReason:          "similar_expense",
+		SuggestedParentExpenseID: sql.NullString{String: "e_imp_tmp", Valid: true},
+		Selected:                 0,
+		CommittedAt:              sql.NullString{String: now, Valid: true},
+		CommittedExpenseID:       sql.NullString{String: "e_imp_tmp", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("insert valid import_draft_row: %v", err)
+	}
+	// UNIQUE (draft_id, row_index) constraint.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO import_draft_rows (id, draft_id, row_index, row_date, description, amount_minor, paid_by_user_id, fingerprint)
+		VALUES ('dr_dup_idx', ?, 0, '2026-12-20', 'Dup Idx', 500, ?, 'fp2')
+	`, draft.ID, uOnlyImp.ID); err == nil {
+		t.Fatal("expected UNIQUE (draft_id, row_index) constraint error")
+	}
+	rowRef, err := q.CreateImportDraftRow(ctx, sqlc.CreateImportDraftRowParams{
+		ID:                "dr_ok_ref",
+		DraftID:           draft.ID,
+		RowIndex:          1,
+		RowDate:           "2026-12-21",
+		Description:       "Coffee Refund",
+		AmountMinor:       200,
+		IsRefund:          1,
+		Category:          "Dining",
+		TagsJson:          `["coffee"]`,
+		PaidByUserID:      uOnlyImp.ID,
+		SplitMode:         "default",
+		SplitConfigJson:   "{}",
+		Fingerprint:       "fp_ref",
+		Selected:          0,
+		CommittedAt:       sql.NullString{String: now, Valid: true},
+		CommittedRefundID: sql.NullString{String: "r_imp_tmp", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("insert valid refund import_draft_row: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM refunds WHERE id = 'r_imp_tmp'`); err != nil {
+		t.Fatalf("delete r_imp_tmp: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM expenses WHERE id = 'e_imp_tmp'`); err != nil {
+		t.Fatalf("delete e_imp_tmp: %v", err)
+	}
+	gotRow, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: row.ID, DraftID: draft.ID})
+	if err != nil {
+		t.Fatalf("reload import_draft_row after expense delete: %v", err)
+	}
+	if gotRow.DuplicateOfExpenseID.Valid || gotRow.SuggestedParentExpenseID.Valid || gotRow.CommittedExpenseID.Valid {
+		t.Fatalf("expected ON DELETE SET NULL on expense FKs, got dup=%v parent=%v committed=%v",
+			gotRow.DuplicateOfExpenseID, gotRow.SuggestedParentExpenseID, gotRow.CommittedExpenseID)
+	}
+	gotRowRef, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: rowRef.ID, DraftID: draft.ID})
+	if err != nil {
+		t.Fatalf("reload refund import_draft_row after refund delete: %v", err)
+	}
+	if gotRowRef.CommittedRefundID.Valid {
+		t.Fatalf("expected ON DELETE SET NULL on committed_refund_id, got %v", gotRowRef.CommittedRefundID)
+	}
+	if err := q.DeleteImportDraft(ctx, draft.ID); err != nil {
+		t.Fatalf("delete import_draft: %v", err)
+	}
+	if _, err := q.GetImportDraftRow(ctx, sqlc.GetImportDraftRowParams{ID: row.ID, DraftID: draft.ID}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected ON DELETE CASCADE to delete import_draft_row, got %v", err)
+	}
+}
