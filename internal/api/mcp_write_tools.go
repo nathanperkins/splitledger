@@ -135,6 +135,46 @@ func mcpUpdateExpenseItemProperties() map[string]any {
 	}
 }
 
+func mcpAddRefundItemProperties() map[string]any {
+	return map[string]any{
+		"expense_id":  map[string]any{"type": "string", "description": "Parent expense identifier."},
+		"mode":        map[string]any{"type": "string", "enum": []string{"full", "items", "proportional", "custom"}, "description": "Refund split mode."},
+		"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
+		"currency":    map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
+		"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
+		"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
+		"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
+		"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Refund status (defaults to confirmed)."},
+		"note":        map[string]any{"type": "string", "description": "Optional refund note (max 500 characters)."},
+		"items": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"expense_item_id": map[string]any{"type": "string", "description": "Parent expense line item ID."},
+					"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity being refunded (defaults to 1)."},
+				},
+				"required":             []string{"expense_item_id"},
+				"additionalProperties": false,
+			},
+			"description": "Selected parent line items for items mode.",
+		},
+		"custom_credits": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"member": map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
+					"amount": map[string]any{"type": []string{"string", "number"}, "description": "Decimal credit amount for this member."},
+				},
+				"required":             []string{"member", "amount"},
+				"additionalProperties": false,
+			},
+			"description": "Explicit per-member credit amounts for custom mode.",
+		},
+	}
+}
+
 func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 	var expenseUIMeta mcp.Meta
 	if hasRead {
@@ -255,44 +295,8 @@ func (s *server) registerMCPWriteTools(srv *mcp.Server, hasRead bool) {
 					"minItems": 1,
 					"maxItems": maxMCPBatchSize,
 					"items": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"expense_id":  map[string]any{"type": "string", "description": "Parent expense identifier."},
-							"mode":        map[string]any{"type": "string", "enum": []string{"full", "items", "proportional", "custom"}, "description": "Refund split mode."},
-							"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional decimal refund amount (required for proportional/custom modes; optional for full/items modes)."},
-							"currency":    map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
-							"date":        map[string]any{"type": "string", "description": "Optional ISO refund date (YYYY-MM-DD). Defaults to server UTC today."},
-							"description": map[string]any{"type": "string", "description": "Optional refund description (max 200 characters)."},
-							"received_by": map[string]any{"type": "string", "description": "Optional member (user_id, email, or unique display name) receiving the refund. Defaults to parent expense payer."},
-							"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Refund status (defaults to confirmed)."},
-							"note":        map[string]any{"type": "string", "description": "Optional refund note (max 500 characters)."},
-							"items": map[string]any{
-								"type": "array",
-								"items": map[string]any{
-									"type": "object",
-									"properties": map[string]any{
-										"expense_item_id": map[string]any{"type": "string", "description": "Parent expense line item ID."},
-										"quantity":        map[string]any{"type": "integer", "minimum": 1, "description": "Quantity being refunded (defaults to 1)."},
-									},
-									"required":             []string{"expense_item_id"},
-									"additionalProperties": false,
-								},
-								"description": "Selected parent line items for items mode.",
-							},
-							"custom_credits": map[string]any{
-								"type": "array",
-								"items": map[string]any{
-									"type": "object",
-									"properties": map[string]any{
-										"member": map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
-										"amount": map[string]any{"type": []string{"string", "number"}, "description": "Decimal credit amount for this member."},
-									},
-									"required":             []string{"member", "amount"},
-									"additionalProperties": false,
-								},
-								"description": "Explicit per-member credit amounts for custom mode.",
-							},
-						},
+						"type":                 "object",
+						"properties":           mcpAddRefundItemProperties(),
 						"required":             []string{"expense_id", "mode"},
 						"additionalProperties": false,
 					},

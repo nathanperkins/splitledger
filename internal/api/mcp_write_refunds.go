@@ -87,6 +87,118 @@ type mcpAddRefundOutcome struct {
 	webURL     string
 }
 
+func prepareMCPAddRefundInput(gctx mcpGroupCtx, parentID string, in mcpAddRefundItemInput, now time.Time) (createRefundInput, string, error) {
+	desc, err := validateMCPTextField("description", in.Description, maxMCPRefundDescRunes, false)
+	if err != nil {
+		return createRefundInput{}, "", err
+	}
+	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
+	if err != nil {
+		return createRefundInput{}, "", err
+	}
+
+	curr := gctx.groupCurrency
+	if strings.TrimSpace(in.Currency) != "" {
+		curr, err = ledger.ValidateSupportedCurrency(in.Currency)
+		if err != nil {
+			return createRefundInput{}, "", err
+		}
+	}
+
+	refundDate := strings.TrimSpace(in.Date)
+	if refundDate == "" {
+		refundDate = now.Format("2006-01-02")
+	} else {
+		refundDate, err = validateISODate(refundDate)
+		if err != nil {
+			return createRefundInput{}, "", err
+		}
+	}
+
+	var amountMinorPtr *int64
+	if isRawJSONSet(in.Amount) {
+		minor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
+		if err != nil {
+			return createRefundInput{}, "", err
+		}
+		amountMinorPtr = &minor
+	}
+
+	var receivedByID string
+	if strings.TrimSpace(in.ReceivedBy) != "" {
+		m, err := resolveMCPGroupMember(gctx.members, in.ReceivedBy, gctx.callerID)
+		if err != nil {
+			return createRefundInput{}, "", err
+		}
+		receivedByID = m.ID
+	}
+
+	var items []RefundItemInputDTO
+	if len(in.Items) > 0 {
+		if len(in.Items) > maxExpenseItems {
+			return createRefundInput{}, "", fmt.Errorf("at most %d items are allowed per refund", maxExpenseItems)
+		}
+		items = make([]RefundItemInputDTO, 0, len(in.Items))
+		for i, it := range in.Items {
+			if containsControlChar(it.ExpenseItemID) {
+				return createRefundInput{}, "", fmt.Errorf("items[%d].expense_item_id must not contain control characters", i)
+			}
+			id := strings.TrimSpace(it.ExpenseItemID)
+			if id == "" {
+				return createRefundInput{}, "", fmt.Errorf("items[%d].expense_item_id is required", i)
+			}
+			qty := 1
+			if it.Quantity != nil {
+				if *it.Quantity < 1 || *it.Quantity > maxExpenseItemQty {
+					return createRefundInput{}, "", fmt.Errorf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty)
+				}
+				qty = *it.Quantity
+			}
+			items = append(items, RefundItemInputDTO{
+				ExpenseItemID: id,
+				Quantity:      qty,
+			})
+		}
+	}
+
+	var customCredits map[string]int64
+	if len(in.CustomCredits) > 0 {
+		if len(in.CustomCredits) > maxMCPSplitEntries {
+			return createRefundInput{}, "", fmt.Errorf("at most %d custom_credits entries are allowed", maxMCPSplitEntries)
+		}
+		customCredits = make(map[string]int64, len(in.CustomCredits))
+		for i, cc := range in.CustomCredits {
+			m, err := resolveMCPGroupMember(gctx.members, cc.Member, gctx.callerID)
+			if err != nil {
+				return createRefundInput{}, "", fmt.Errorf("custom_credits[%d].member: %s", i, err.Error())
+			}
+			if _, dup := customCredits[m.ID]; dup {
+				return createRefundInput{}, "", fmt.Errorf("duplicate member %q in custom_credits", m.Name)
+			}
+			minor, _, err := parseMCPAmountRaw(cc.Amount, curr, true)
+			if err != nil {
+				return createRefundInput{}, "", fmt.Errorf("custom_credits[%d].amount: %s", i, err.Error())
+			}
+			customCredits[m.ID] = minor
+		}
+	}
+
+	var createIn createRefundInput
+	createIn.GroupID = gctx.group.ID
+	createIn.ExpenseID = parentID
+	createIn.Body.Description = desc
+	createIn.Body.RefundDate = refundDate
+	createIn.Body.Mode = strings.TrimSpace(in.Mode)
+	createIn.Body.Status = strings.TrimSpace(in.Status)
+	createIn.Body.ReceivedByUserID = receivedByID
+	createIn.Body.AmountMinor = amountMinorPtr
+	createIn.Body.Currency = &curr
+	createIn.Body.Items = items
+	createIn.Body.CustomCredits = customCredits
+	createIn.Body.Note = note
+	return createIn, curr, nil
+}
+
 func (s *server) addMCPRefundItem(ctx context.Context, groupID string, in mcpAddRefundItemInput, now time.Time) mcpAddRefundOutcome {
 	expenseID := strings.TrimSpace(in.ExpenseID)
 	fail := func(code, msg string) mcpAddRefundOutcome {
@@ -124,114 +236,10 @@ func (s *server) addMCPRefundItem(ctx context.Context, groupID string, in mcpAdd
 		return outside(*outsideWin)
 	}
 
-	desc, err := validateMCPTextField("description", in.Description, maxMCPRefundDescRunes, false)
+	createIn, _, err := prepareMCPAddRefundInput(gctx, parent.ID, in, now)
 	if err != nil {
 		return fail("validation_error", err.Error())
 	}
-	note, err := validateMCPTextField("note", in.Note, maxMCPNoteRunes, true)
-	if err != nil {
-		return fail("validation_error", err.Error())
-	}
-
-	curr := gctx.groupCurrency
-	if strings.TrimSpace(in.Currency) != "" {
-		curr, err = ledger.ValidateSupportedCurrency(in.Currency)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	refundDate := strings.TrimSpace(in.Date)
-	if refundDate == "" {
-		refundDate = now.Format("2006-01-02")
-	} else {
-		refundDate, err = validateISODate(refundDate)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	var amountMinorPtr *int64
-	if isRawJSONSet(in.Amount) {
-		minor, _, err := parseMCPAmountRaw(in.Amount, curr, false)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		amountMinorPtr = &minor
-	}
-
-	var receivedByID string
-	if strings.TrimSpace(in.ReceivedBy) != "" {
-		m, err := resolveMCPGroupMember(gctx.members, in.ReceivedBy, gctx.callerID)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		receivedByID = m.ID
-	}
-
-	var items []RefundItemInputDTO
-	if len(in.Items) > 0 {
-		if len(in.Items) > maxExpenseItems {
-			return fail("validation_error", fmt.Sprintf("at most %d items are allowed per refund", maxExpenseItems))
-		}
-		items = make([]RefundItemInputDTO, 0, len(in.Items))
-		for i, it := range in.Items {
-			if containsControlChar(it.ExpenseItemID) {
-				return fail("validation_error", fmt.Sprintf("items[%d].expense_item_id must not contain control characters", i))
-			}
-			id := strings.TrimSpace(it.ExpenseItemID)
-			if id == "" {
-				return fail("validation_error", fmt.Sprintf("items[%d].expense_item_id is required", i))
-			}
-			qty := 1
-			if it.Quantity != nil {
-				if *it.Quantity < 1 || *it.Quantity > maxExpenseItemQty {
-					return fail("validation_error", fmt.Sprintf("items[%d].quantity must be between 1 and %d", i, maxExpenseItemQty))
-				}
-				qty = *it.Quantity
-			}
-			items = append(items, RefundItemInputDTO{
-				ExpenseItemID: id,
-				Quantity:      qty,
-			})
-		}
-	}
-
-	var customCredits map[string]int64
-	if len(in.CustomCredits) > 0 {
-		if len(in.CustomCredits) > maxMCPSplitEntries {
-			return fail("validation_error", fmt.Sprintf("at most %d custom_credits entries are allowed", maxMCPSplitEntries))
-		}
-		customCredits = make(map[string]int64, len(in.CustomCredits))
-		for i, cc := range in.CustomCredits {
-			m, err := resolveMCPGroupMember(gctx.members, cc.Member, gctx.callerID)
-			if err != nil {
-				return fail("validation_error", fmt.Sprintf("custom_credits[%d].member: %s", i, err.Error()))
-			}
-			if _, dup := customCredits[m.ID]; dup {
-				return fail("validation_error", fmt.Sprintf("duplicate member %q in custom_credits", m.Name))
-			}
-			minor, _, err := parseMCPAmountRaw(cc.Amount, curr, true)
-			if err != nil {
-				return fail("validation_error", fmt.Sprintf("custom_credits[%d].amount: %s", i, err.Error()))
-			}
-			customCredits[m.ID] = minor
-		}
-	}
-
-	var createIn createRefundInput
-	createIn.GroupID = gctx.group.ID
-	createIn.ExpenseID = parent.ID
-	createIn.Body.Description = desc
-	createIn.Body.RefundDate = refundDate
-	createIn.Body.Mode = strings.TrimSpace(in.Mode)
-	createIn.Body.Status = strings.TrimSpace(in.Status)
-	createIn.Body.ReceivedByUserID = receivedByID
-	createIn.Body.AmountMinor = amountMinorPtr
-	createIn.Body.Currency = &curr
-	createIn.Body.Items = items
-	createIn.Body.CustomCredits = customCredits
-	createIn.Body.Note = note
 
 	var txOutsideWin *mcpWindowMeta
 	out, err := s.createRefundWithGuard(ctx, &createIn, s.mcpWindowGuard(now, &txOutsideWin))

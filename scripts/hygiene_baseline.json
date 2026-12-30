@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 86,
-      "reason": "Added cohesive internal/api/mcp_reconcile_duplicates.go for Issue #526 check_duplicate_expenses batch reconciliation (pure matching lives in internal/ledger/reconcile.go)"
+      "limit": 87,
+      "reason": "Added cohesive internal/api/mcp_reconcile_duplicates.go (#526) and internal/api/mcp_preview_mutations.go (#527)"
     },
     "internal_api_prod_lines": {
-      "limit": 48968,
-      "reason": "+412 lines in internal/api for Issue #526 check_duplicate_expenses batch reconciliation (refunds, FX, order_id, recurring hints, Section 7.6 redaction) with pure math extracted to internal/ledger/reconcile.go"
+      "limit": 50057,
+      "reason": "Combined internal/api MCP reconciliation (#526) and read-only preview_mutations + FX memo + TOCTOU guards (#527)"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

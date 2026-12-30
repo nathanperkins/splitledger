@@ -26,10 +26,11 @@ Turn a pasted batch of emailed order confirmations, credit card alerts, or bank-
    - Call `list_suggestions` (`group_id`; optionally pass `payee` or `description` to receive a `suggested` `{ category, icon, tags }` object) for frequent `tags`, `metadata_keys`, and contextual category hints when helpful.
    - Optionally call `list_recurring_bills` (`group_id`) if any pasted alert looks like a scheduled subscription or fixed bill (so you can confirm a due bill via `confirm_recurring_bill` with `expected_run_date` from `next_run_date` instead of creating a duplicate expense).
 
-3. **Run batch reconciliation checks and window-aware matching before asking for confirmation**
+3. **Run batch reconciliation checks, window-aware matching, and dry-run validation before asking for confirmation**
    - Call `check_duplicate_expenses` with `candidates: [{ kind?, date, amount, currency, payee, description, order_id?, external_id? }]` (1–25 per call):
      - For **charges** (`kind: "debit"`, default), include foreign-currency charges too (matched against `original_amount_minor`/`original_currency` and `order_id`/`external_id`), and inspect `recurring_hints`, `amount_diff_formatted`, `refund_count`, and `candidate_before_rolling_cutoff`.
      - For **refunds / credits** (`kind: "refund"`, group `primary_currency` only), inspect both `existing_refund_matches` and `refund_parent_candidates` (falling back to `search_expenses` only when needed).
+   - Call `preview_mutations` (`group_id`, `add_expenses`, `update_expenses`, `add_refunds`, max 25 combined ops) to dry-run validate splits, read-only FX conversion, update diffs, refund caps, and redacted duplicate checks without mutating the ledger.
    - Check `mcp_window.rolling_cutoff_date` / `candidate_before_rolling_cutoff` before flagging older rows as missing: if an unmatched statement row has a `date` earlier than `mcp_window.rolling_cutoff_date` (and `check_duplicate_expenses` does not return a `{ "outside_mcp_window": true }` match), label it **out-of-window** instead of **missing**.
    - Surface every match clearly — including `{ "outside_mcp_window": true }` redacted matches and any `candidate_before_rolling_cutoff: true` warnings — and highlight any charge that matches a due recurring bill.
 

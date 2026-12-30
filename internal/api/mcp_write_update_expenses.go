@@ -59,6 +59,230 @@ type mcpUpdateExpenseOutcome struct {
 	webURL     string
 }
 
+func (s *server) prepareMCPUpdateExpensePatch(ctx context.Context, gctx mcpGroupCtx, existing sqlc.Expense, in mcpUpdateExpenseItemInput, guard expenseWindowGuard) (patchExpenseInput, *metadataPatch, *tagPatch, string, error) {
+	if in.UseDefaultSplit && (in.SplitMode != nil || in.Splits != nil) {
+		return patchExpenseInput{}, nil, nil, "validation_error", errors.New("use_default_split cannot be combined with split_mode or splits")
+	}
+
+	hasTagsReplace := in.Tags != nil
+	hasTagsIncremental := in.TagsAdd != nil || in.TagsRemove != nil
+	if hasTagsReplace && hasTagsIncremental {
+		return patchExpenseInput{}, nil, nil, "validation_error", errors.New("tags cannot be combined with tags_add or tags_remove")
+	}
+	var (
+		tagsPatch *tagPatch
+		err       error
+	)
+	if hasTagsIncremental {
+		tagsPatch, err = validateTagPatch(in.TagsAdd, in.TagsRemove)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+	}
+
+	hasMetadataReplace := in.Metadata != nil
+	hasMetadataIncremental := in.MetadataSet != nil || in.MetadataRemove != nil
+	if hasMetadataReplace && hasMetadataIncremental {
+		return patchExpenseInput{}, nil, nil, "validation_error", errors.New("metadata cannot be combined with metadata_set or metadata_remove")
+	}
+	var metaPatch *metadataPatch
+	if hasMetadataIncremental {
+		metaPatch, err = validateMetadataPatch(in.MetadataSet, in.MetadataRemove)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+	}
+
+	var patchIn patchExpenseInput
+	patchIn.GroupID = gctx.group.ID
+	patchIn.ExpenseID = existing.ID
+	patchIn.Body.Payee = in.Payee
+	patchIn.Body.Description = in.Description
+	patchIn.Body.ExpenseDate = in.Date
+	patchIn.Body.Category = in.Category
+	patchIn.Body.Tags = in.Tags
+	if hasMetadataReplace {
+		validatedMeta, err := validateMetadata(in.Metadata)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.Metadata = validatedMeta
+	}
+	patchIn.Body.FXRate = in.FXRate
+	patchIn.Body.FXRateDate = in.FXRateDate
+
+	// Determine currency for parsing amount/splits, matching prepareExpensePatchFX.
+	amountCurr := gctx.groupCurrency
+	if in.Currency != nil {
+		c, err := ledger.ValidateSupportedCurrency(*in.Currency)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.Currency = &c
+		amountCurr = c
+	} else if (in.FXRate != nil && strings.TrimSpace(*in.FXRate) != "") || (in.FXRateDate != nil && strings.TrimSpace(*in.FXRateDate) != "" && !isRawJSONSet(in.Amount)) {
+		if existing.OriginalCurrency.Valid && existing.OriginalCurrency.String != gctx.groupCurrency {
+			amountCurr = existing.OriginalCurrency.String
+		}
+	}
+
+	effectiveCurr := amountCurr
+	if in.Currency == nil && existing.OriginalCurrency.Valid && strings.TrimSpace(existing.OriginalCurrency.String) != "" {
+		effectiveCurr = strings.ToUpper(strings.TrimSpace(existing.OriginalCurrency.String))
+	}
+
+	effectiveSplitMode := existing.SplitMode
+	if in.UseDefaultSplit {
+		var cfgDTO DefaultSplitConfigDTO
+		if raw := strings.TrimSpace(gctx.group.DefaultSplitConfigJson); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &cfgDTO); err != nil {
+				return patchExpenseInput{}, nil, nil, "internal_error", errors.New("failed to parse group default split config")
+			}
+		}
+		sm := strings.TrimSpace(gctx.group.DefaultSplitMode)
+		if sm == "" {
+			sm = string(ledger.SplitEqual)
+		}
+		cfg := ledger.DefaultSplitConfig{
+			Mode:         ledger.SplitMode(sm),
+			Participants: cfgDTO.Participants,
+			Percents:     cfgDTO.Percents,
+			Shares:       cfgDTO.Shares,
+		}
+		if err := ledger.ValidateDefaultSplitConfig(cfg, gctx.members.IDs); err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.SplitMode = &sm
+		effectiveSplitMode = sm
+		switch cfg.Mode {
+		case ledger.SplitEqual:
+			if len(cfg.Participants) == 0 {
+				patchIn.Body.Participants = slices.Clone(gctx.members.IDs)
+			} else {
+				patchIn.Body.Participants = slices.Clone(cfg.Participants)
+			}
+		case ledger.SplitPercent:
+			patchIn.Body.Percents = cfg.Percents
+		case ledger.SplitShares:
+			patchIn.Body.Shares = cfg.Shares
+		default:
+			return patchExpenseInput{}, nil, nil, "validation_error", fmt.Errorf("unsupported default split mode %q", cfg.Mode)
+		}
+	} else if in.SplitMode != nil {
+		sm := strings.TrimSpace(*in.SplitMode)
+		patchIn.Body.SplitMode = &sm
+		if sm != "" {
+			effectiveSplitMode = sm
+		}
+	}
+
+	hasTax := isRawJSONSet(in.Tax)
+	hasTip := isRawJSONSet(in.Tip)
+	hasItems := len(in.Items) > 0
+	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
+	if effectiveCurr != gctx.groupCurrency {
+		if effectiveSplitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
+			return patchExpenseInput{}, nil, nil, "validation_error", fmt.Errorf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency)
+		}
+	}
+
+	if in.PaidBy != nil {
+		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy, gctx.callerID)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.PaidByUserID = &m.ID
+	}
+
+	if isRawJSONSet(in.Amount) {
+		minor, _, err := parseMCPAmountRaw(in.Amount, amountCurr, false)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.AmountMinor = &minor
+	}
+
+	// Preserve distinction between omitted items (nil) and explicit clear ([]).
+	if in.Items != nil {
+		if effectiveSplitMode == string(ledger.SplitPersonal) && len(in.Items) > 0 {
+			if err := validateMCPPersonalItems(in.Items); err != nil {
+				return patchExpenseInput{}, nil, nil, "validation_error", err
+			}
+		}
+		var existingByID map[string]sqlc.ExpenseItem
+		for _, it := range in.Items {
+			if strings.TrimSpace(it.ID) != "" && (it.Category == nil || it.AllocationMode == nil) {
+				existingByID = make(map[string]sqlc.ExpenseItem)
+				if err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+					caller, group, err := s.requireGroupMemberTx(ctx, q, gctx.group.ID)
+					if err != nil {
+						return err
+					}
+					row, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: existing.ID, GroupID: group.ID})
+					if err != nil {
+						return err
+					}
+					if guard != nil {
+						spRows, err := q.ListExpenseSplits(ctx, row.ID)
+						if err != nil {
+							return err
+						}
+						if err := guard(ctx, q, caller, group, row, spRows); err != nil {
+							return err
+						}
+					}
+					rows, err := q.ListExpenseItems(ctx, row.ID)
+					if err != nil {
+						return err
+					}
+					for _, itemRow := range rows {
+						existingByID[itemRow.ID] = itemRow
+					}
+					return nil
+				}); err != nil {
+					if errors.Is(err, errMCPOutsideWindow) {
+						return patchExpenseInput{}, nil, nil, "outside_mcp_window", err
+					}
+					return patchExpenseInput{}, nil, nil, "internal_error", errors.New("failed to load existing line items")
+				}
+				break
+			}
+		}
+		items, err := parseMCPItems(in.Items, gctx.members, gctx.groupCurrency, existingByID, gctx.callerID)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.Items = items
+	}
+	if hasTax {
+		minor, _, err := parseMCPAmountRaw(in.Tax, gctx.groupCurrency, true)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", fmt.Errorf("tax: %w", err)
+		}
+		patchIn.Body.TaxMinor = &minor
+	}
+	if hasTip {
+		minor, _, err := parseMCPAmountRaw(in.Tip, gctx.groupCurrency, true)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", fmt.Errorf("tip: %w", err)
+		}
+		patchIn.Body.TipMinor = &minor
+	}
+
+	if !in.UseDefaultSplit && (len(in.Splits) > 0 || (in.SplitMode != nil && ledger.SplitMode(strings.TrimSpace(*in.SplitMode)) == ledger.SplitEqual)) {
+		parsedSplits, err := parseMCPSplits(effectiveSplitMode, in.Splits, gctx.members, amountCurr, gctx.callerID)
+		if err != nil {
+			return patchExpenseInput{}, nil, nil, "validation_error", err
+		}
+		patchIn.Body.Participants = parsedSplits.participants
+		patchIn.Body.ExactMinor = parsedSplits.exactMinor
+		patchIn.Body.Percents = parsedSplits.percents
+		patchIn.Body.Shares = parsedSplits.shares
+	}
+
+	return patchIn, metaPatch, tagsPatch, "", nil
+}
+
 func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mcpUpdateExpenseItemInput, now time.Time) mcpUpdateExpenseOutcome {
 	expenseID := strings.TrimSpace(in.ExpenseID)
 	fail := func(code, msg string) mcpUpdateExpenseOutcome {
@@ -96,207 +320,15 @@ func (s *server) updateMCPExpenseItem(ctx context.Context, groupID string, in mc
 		return outside(*outsideWin)
 	}
 
-	if in.UseDefaultSplit && (in.SplitMode != nil || in.Splits != nil) {
-		return fail("validation_error", "use_default_split cannot be combined with split_mode or splits")
-	}
-
-	hasTagsReplace := in.Tags != nil
-	hasTagsIncremental := in.TagsAdd != nil || in.TagsRemove != nil
-	if hasTagsReplace && hasTagsIncremental {
-		return fail("validation_error", "tags cannot be combined with tags_add or tags_remove")
-	}
-	var tagsPatch *tagPatch
-	if hasTagsIncremental {
-		tagsPatch, err = validateTagPatch(in.TagsAdd, in.TagsRemove)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	hasMetadataReplace := in.Metadata != nil
-	hasMetadataIncremental := in.MetadataSet != nil || in.MetadataRemove != nil
-	if hasMetadataReplace && hasMetadataIncremental {
-		return fail("validation_error", "metadata cannot be combined with metadata_set or metadata_remove")
-	}
-	var metaPatch *metadataPatch
-	if hasMetadataIncremental {
-		metaPatch, err = validateMetadataPatch(in.MetadataSet, in.MetadataRemove)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	var patchIn patchExpenseInput
-	patchIn.GroupID = gctx.group.ID
-	patchIn.ExpenseID = existing.ID
-	patchIn.Body.Payee = in.Payee
-	patchIn.Body.Description = in.Description
-	patchIn.Body.ExpenseDate = in.Date
-	patchIn.Body.Category = in.Category
-	patchIn.Body.Tags = in.Tags
-	if hasMetadataReplace {
-		validatedMeta, err := validateMetadata(in.Metadata)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.Metadata = validatedMeta
-	}
-	patchIn.Body.FXRate = in.FXRate
-	patchIn.Body.FXRateDate = in.FXRateDate
-
-	// Determine currency for parsing amount/splits, matching prepareExpensePatchFX.
-	amountCurr := gctx.groupCurrency
-	if in.Currency != nil {
-		c, err := ledger.ValidateSupportedCurrency(*in.Currency)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.Currency = &c
-		amountCurr = c
-	} else if (in.FXRate != nil && strings.TrimSpace(*in.FXRate) != "") || (in.FXRateDate != nil && strings.TrimSpace(*in.FXRateDate) != "" && !isRawJSONSet(in.Amount)) {
-		if existing.OriginalCurrency.Valid && existing.OriginalCurrency.String != gctx.groupCurrency {
-			amountCurr = existing.OriginalCurrency.String
-		}
-	}
-
-	effectiveCurr := amountCurr
-	if in.Currency == nil && existing.OriginalCurrency.Valid && strings.TrimSpace(existing.OriginalCurrency.String) != "" {
-		effectiveCurr = strings.ToUpper(strings.TrimSpace(existing.OriginalCurrency.String))
-	}
-
-	effectiveSplitMode := existing.SplitMode
-	if in.UseDefaultSplit {
-		var cfgDTO DefaultSplitConfigDTO
-		if raw := strings.TrimSpace(gctx.group.DefaultSplitConfigJson); raw != "" {
-			if err := json.Unmarshal([]byte(raw), &cfgDTO); err != nil {
-				return fail("internal_error", "failed to parse group default split config")
-			}
-		}
-		sm := strings.TrimSpace(gctx.group.DefaultSplitMode)
-		if sm == "" {
-			sm = string(ledger.SplitEqual)
-		}
-		cfg := ledger.DefaultSplitConfig{
-			Mode:         ledger.SplitMode(sm),
-			Participants: cfgDTO.Participants,
-			Percents:     cfgDTO.Percents,
-			Shares:       cfgDTO.Shares,
-		}
-		if err := ledger.ValidateDefaultSplitConfig(cfg, gctx.members.IDs); err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.SplitMode = &sm
-		effectiveSplitMode = sm
-		switch cfg.Mode {
-		case ledger.SplitEqual:
-			if len(cfg.Participants) == 0 {
-				patchIn.Body.Participants = slices.Clone(gctx.members.IDs)
-			} else {
-				patchIn.Body.Participants = slices.Clone(cfg.Participants)
-			}
-		case ledger.SplitPercent:
-			patchIn.Body.Percents = cfg.Percents
-		case ledger.SplitShares:
-			patchIn.Body.Shares = cfg.Shares
-		default:
-			return fail("validation_error", fmt.Sprintf("unsupported default split mode %q", cfg.Mode))
-		}
-	} else if in.SplitMode != nil {
-		sm := strings.TrimSpace(*in.SplitMode)
-		patchIn.Body.SplitMode = &sm
-		if sm != "" {
-			effectiveSplitMode = sm
-		}
-	}
-
-	hasTax := isRawJSONSet(in.Tax)
-	hasTip := isRawJSONSet(in.Tip)
-	hasItems := len(in.Items) > 0
-	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
-	if effectiveCurr != gctx.groupCurrency {
-		if effectiveSplitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
-			return fail(
-				"validation_error",
-				fmt.Sprintf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency),
-			)
-		}
-	}
-
-	if in.PaidBy != nil {
-		m, err := resolveMCPGroupMember(gctx.members, *in.PaidBy, gctx.callerID)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.PaidByUserID = &m.ID
-	}
-
-	if isRawJSONSet(in.Amount) {
-		minor, _, err := parseMCPAmountRaw(in.Amount, amountCurr, false)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.AmountMinor = &minor
-	}
-
-	// Preserve distinction between omitted items (nil) and explicit clear ([]).
-	if in.Items != nil {
-		if effectiveSplitMode == string(ledger.SplitPersonal) && len(in.Items) > 0 {
-			if err := validateMCPPersonalItems(in.Items); err != nil {
-				return fail("validation_error", err.Error())
-			}
-		}
-		var existingByID map[string]sqlc.ExpenseItem
-		for _, it := range in.Items {
-			if strings.TrimSpace(it.ID) != "" && (it.Category == nil || it.AllocationMode == nil) {
-				existingByID = make(map[string]sqlc.ExpenseItem)
-				if err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-					rows, err := q.ListExpenseItems(ctx, existing.ID)
-					if err != nil {
-						return err
-					}
-					for _, row := range rows {
-						existingByID[row.ID] = row
-					}
-					return nil
-				}); err != nil {
-					return fail("internal_error", "failed to load existing line items")
-				}
-				break
-			}
-		}
-		items, err := parseMCPItems(in.Items, gctx.members, gctx.groupCurrency, existingByID, gctx.callerID)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.Items = items
-	}
-	if hasTax {
-		minor, _, err := parseMCPAmountRaw(in.Tax, gctx.groupCurrency, true)
-		if err != nil {
-			return fail("validation_error", "tax: "+err.Error())
-		}
-		patchIn.Body.TaxMinor = &minor
-	}
-	if hasTip {
-		minor, _, err := parseMCPAmountRaw(in.Tip, gctx.groupCurrency, true)
-		if err != nil {
-			return fail("validation_error", "tip: "+err.Error())
-		}
-		patchIn.Body.TipMinor = &minor
-	}
-
-	if !in.UseDefaultSplit && (len(in.Splits) > 0 || (in.SplitMode != nil && ledger.SplitMode(strings.TrimSpace(*in.SplitMode)) == ledger.SplitEqual)) {
-		parsedSplits, err := parseMCPSplits(effectiveSplitMode, in.Splits, gctx.members, amountCurr, gctx.callerID)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-		patchIn.Body.Participants = parsedSplits.participants
-		patchIn.Body.ExactMinor = parsedSplits.exactMinor
-		patchIn.Body.Percents = parsedSplits.percents
-		patchIn.Body.Shares = parsedSplits.shares
-	}
-
 	var txOutsideWin *mcpWindowMeta
+	patchIn, metaPatch, tagsPatch, errCode, err := s.prepareMCPUpdateExpensePatch(ctx, gctx, existing, in, s.mcpWindowGuard(now, &txOutsideWin))
+	if err != nil {
+		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {
+			return outside(*txOutsideWin)
+		}
+		return fail(errCode, err.Error())
+	}
+
 	out, err := s.updateExpenseWithGuard(ctx, &patchIn, s.mcpWindowGuard(now, &txOutsideWin), metaPatch, tagsPatch)
 	if err != nil {
 		if errors.Is(err, errMCPOutsideWindow) && txOutsideWin != nil {

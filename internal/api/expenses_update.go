@@ -18,34 +18,61 @@ import (
 	"github.com/nathanperkins/splitledger/internal/push"
 )
 
-func (s *server) applyExpenseUpdateTx(
+type validatedExpenseUpdate struct {
+	members            groupMembersData
+	existingSplits     []sqlc.ExpenseSplit
+	existingItems      []sqlc.ExpenseItem
+	existingCategory   string
+	existingTags       []string
+	existingMeta       map[string]string
+	payee              string
+	desc               string
+	expDate            string
+	icon               string
+	category           string
+	tags               []string
+	metadata           map[string]string
+	currency           string
+	paidBy             string
+	receiptURI         sql.NullString
+	nextAttURIs        []string
+	attachmentsChanged bool
+	mode               string
+	splitRes           ledger.SplitResult
+	dtoItems           []ExpenseItemDTO
+	taxMinor           int64
+	tipMinor           int64
+	itemsReplaced      bool
+	nextFingerprint    sql.NullString
+	isNoOp             bool
+	beforeState        expenseAuditState
+}
+
+func (s *server) validateExpenseUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
-	caller *sqlc.User,
 	group sqlc.Group,
 	existing sqlc.Expense,
 	fields expenseEditFieldsBody,
-	summarySuffix string,
 	fxUpdate *resolvedFX,
-	skipActivityLog bool,
 	metaPatch *metadataPatch,
 	tagsPatch *tagPatch,
-) (expenseUpdateResult, error) {
+) (validatedExpenseUpdate, error) {
 	if existing.DeletedAt.Valid {
-		return expenseUpdateResult{}, huma.Error409Conflict("cannot edit a deleted expense")
+		return validatedExpenseUpdate{}, huma.Error409Conflict("cannot edit a deleted expense")
 	}
 
 	members, err := loadGroupMembersData(ctx, q, group.ID)
 	if err != nil {
-		return expenseUpdateResult{}, err
+		return validatedExpenseUpdate{}, err
 	}
 	existingSplits, err := q.ListExpenseSplits(ctx, existing.ID)
 	if err != nil {
-		return expenseUpdateResult{}, err
+		return validatedExpenseUpdate{}, err
 	}
 	existingItems, err := q.ListExpenseItems(ctx, existing.ID)
 	if err != nil {
-		return expenseUpdateResult{}, err
+		return validatedExpenseUpdate{}, err
 	}
 
 	rawPayee := existing.Payee
@@ -58,14 +85,14 @@ func (s *server) applyExpenseUpdateTx(
 	}
 	payee, desc, err := validatePayeeAndDescription(rawPayee, rawDesc)
 	if err != nil {
-		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 
 	expDate := existing.ExpenseDate
 	if fields.ExpenseDate != nil {
 		parsed, err := validateISODate(*fields.ExpenseDate)
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		expDate = parsed
 	}
@@ -79,44 +106,47 @@ func (s *server) applyExpenseUpdateTx(
 	if existingCategory == "" {
 		existingCategory = ledger.DefaultFallbackCategory
 	}
-	category, err := resolvePatchedCategory(fields.Category, existingCategory, parseGroupCategoriesJSON(group.CategoriesJson))
+	groupCats := parseGroupCategoriesJSON(group.CategoriesJson)
+	category, err := resolvePatchedCategory(fields.Category, existingCategory, groupCats)
 	if err != nil {
-		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	tags := parseTagsJSON(existing.TagsJson)
+	existingTags := parseTagsJSON(existing.TagsJson)
+	tags := existingTags
 	if fields.Tags != nil {
 		validatedTags, err := validateTags(fields.Tags)
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		tags = validatedTags
 	} else if tagsPatch != nil && (len(tagsPatch.add) > 0 || len(tagsPatch.remove) > 0) {
 		mergedTags, err := applyTagPatch(tags, tagsPatch, "expense")
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		tags = mergedTags
 	}
 
-	metadata := parseMetadataJSON(existing.MetadataJson)
+	existingMeta := parseMetadataJSON(existing.MetadataJson)
+	metadata := existingMeta
 	if fields.Metadata != nil {
 		validatedMeta, err := validateMetadata(fields.Metadata)
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		metadata = validatedMeta
 	} else if metaPatch != nil && (len(metaPatch.set) > 0 || len(metaPatch.remove) > 0) {
 		mergedMeta, err := applyMetadataPatch(metadata, metaPatch)
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 		metadata = mergedMeta
 	}
 
 	currency, err := validateCurrencyPtr(fields.Currency, existing.Currency)
 	if err != nil {
-		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 	patchAmountMinor := fields.AmountMinor
 	patchExactMinor := fields.ExactMinor
@@ -128,13 +158,13 @@ func (s *server) applyExpenseUpdateTx(
 				effMode = strings.TrimSpace(*fields.SplitMode)
 			}
 			if effMode == string(ledger.SplitItemized) {
-				return expenseUpdateResult{}, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + fxUpdate.canonicalCurrency)
+				return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity("foreign-currency itemized expenses are not supported; enter line items in " + fxUpdate.canonicalCurrency)
 			}
 			canon := fxUpdate.canonicalAmountMinor
 			patchAmountMinor = &canon
 			convertedExact, convErr := resolveExactSplitsForFX(patchExactMinor, *fxUpdate)
 			if convErr != nil {
-				return expenseUpdateResult{}, huma.Error422UnprocessableEntity(convErr.Error())
+				return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(convErr.Error())
 			}
 			patchExactMinor = convertedExact
 		}
@@ -144,14 +174,14 @@ func (s *server) applyExpenseUpdateTx(
 	if fields.PaidByUserID != nil {
 		p := strings.TrimSpace(*fields.PaidByUserID)
 		if _, ok := members.Set[p]; !ok {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
 		paidBy = p
 	}
 
 	existingAttRows, err := q.ListExpenseAttachments(ctx, existing.ID)
 	if err != nil {
-		return expenseUpdateResult{}, err
+		return validatedExpenseUpdate{}, err
 	}
 	existingAttURIs := make([]string, 0, len(existingAttRows))
 	for _, r := range existingAttRows {
@@ -167,11 +197,11 @@ func (s *server) applyExpenseUpdateTx(
 	if fields.ReceiptURIs != nil {
 		resolved, err := resolveExpenseReceiptURIs("", fields.ReceiptURIs, true)
 		if err != nil {
-			return expenseUpdateResult{}, err
+			return validatedExpenseUpdate{}, err
 		}
 		for _, u := range resolved {
 			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, u, existing.ID); err != nil {
-				return expenseUpdateResult{}, err
+				return validatedExpenseUpdate{}, err
 			}
 		}
 		nextAttURIs = resolved
@@ -188,7 +218,7 @@ func (s *server) applyExpenseUpdateTx(
 			nextAttURIs = nil
 		} else {
 			if err := verifyReceiptURIForGroupTx(ctx, q, group.ID, rawURI, existing.ID); err != nil {
-				return expenseUpdateResult{}, err
+				return validatedExpenseUpdate{}, err
 			}
 			receiptURI = sql.NullString{String: rawURI, Valid: true}
 			nextAttURIs = []string{rawURI}
@@ -211,7 +241,7 @@ func (s *server) applyExpenseUpdateTx(
 		},
 	)
 	if err != nil {
-		return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+		return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 
 	if itemsReplaced && len(dtoItems) > 0 {
@@ -219,14 +249,12 @@ func (s *server) applyExpenseUpdateTx(
 		for _, it := range existingItems {
 			existingItemsByID[it.ID] = it
 		}
-		dtoItems, err = normalizeExpenseItemCategories(dtoItems, existingItemsByID, category, parseGroupCategoriesJSON(group.CategoriesJson))
+		dtoItems, err = normalizeExpenseItemCategories(dtoItems, existingItemsByID, category, groupCats)
 		if err != nil {
-			return expenseUpdateResult{}, huma.Error422UnprocessableEntity(err.Error())
+			return validatedExpenseUpdate{}, huma.Error422UnprocessableEntity(err.Error())
 		}
 	}
 
-	existingTags := parseTagsJSON(existing.TagsJson)
-	existingMeta := parseMetadataJSON(existing.MetadataJson)
 	nextFingerprint := nullableFingerprint(expDate, splitRes.TotalMinor, expenseMatchKey(payee, desc))
 	fxUnchanged := true
 	if fxUpdate != nil {
@@ -257,85 +285,76 @@ func (s *server) applyExpenseUpdateTx(
 		nullStringEqual(existing.ReceiptUri, receiptURI) &&
 		!attachmentsChanged &&
 		nullStringEqual(existing.ImportFingerprint, nextFingerprint)
-	if isNoOp {
-		detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, existing.ID, caller.ID)
-		if err != nil {
-			return expenseUpdateResult{}, err
-		}
-		return expenseUpdateResult{
-			Detail:  detail,
-			Updated: existing,
-			NoOp:    true,
-		}, nil
-	}
 
-	// Protect active refunds against lowering expense total below the refunded sum,
-	// and protect items-mode refunds against losing referenced items, lowering
-	// quantity below already-refunded amounts, or switching away from itemized mode.
-	switchingOffItemized := existing.SplitMode == string(ledger.SplitItemized) && mode != string(ledger.SplitItemized)
-	amountChanged := splitRes.TotalMinor != existing.AmountMinor
-	if switchingOffItemized || itemsReplaced || amountChanged {
-		expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
-			GroupID:   group.ID,
-			ExpenseID: existing.ID,
-		})
-		if err != nil {
-			return expenseUpdateResult{}, err
-		}
-		if amountChanged {
-			refundedBig := computeActiveRefundedBig(expRefunds, "")
-			if big.NewInt(splitRes.TotalMinor).Cmp(refundedBig) < 0 {
-				refundedLabel := refundedBig.String() + " minor units"
-				if refundedBig.IsInt64() {
-					refundedLabel = ledger.FormatMinorCurrency(refundedBig.Int64(), currency)
-				}
-				return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf(
-					"cannot reduce expense amount to %s: %s is already refunded",
-					ledger.FormatMinorCurrency(splitRes.TotalMinor, currency),
-					refundedLabel,
-				))
+	if !isNoOp {
+		// Protect active refunds against lowering expense total below the refunded sum,
+		// and protect items-mode refunds against losing referenced items, lowering
+		// quantity below already-refunded amounts, or switching away from itemized mode.
+		switchingOffItemized := existing.SplitMode == string(ledger.SplitItemized) && mode != string(ledger.SplitItemized)
+		amountChanged := splitRes.TotalMinor != existing.AmountMinor
+		if switchingOffItemized || itemsReplaced || amountChanged {
+			expRefunds, err := q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{
+				GroupID:   group.ID,
+				ExpenseID: existing.ID,
+			})
+			if err != nil {
+				return validatedExpenseUpdate{}, err
 			}
-		}
-		if switchingOffItemized || itemsReplaced {
-			hasActiveItemRefund := false
-			priorItemQty := make(map[string]int)
-			priorItemMinor := make(map[string]int64)
-			for _, r := range expRefunds {
-				if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
-					continue
-				}
-				hasActiveItemRefund = true
-				for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
-					priorItemQty[sel.ExpenseItemID] += sel.Quantity
-					priorItemMinor[sel.ExpenseItemID] += sel.AmountMinor
+			if amountChanged {
+				refundedBig := computeActiveRefundedBig(expRefunds, "")
+				if big.NewInt(splitRes.TotalMinor).Cmp(refundedBig) < 0 {
+					refundedLabel := refundedBig.String() + " minor units"
+					if refundedBig.IsInt64() {
+						refundedLabel = ledger.FormatMinorCurrency(refundedBig.Int64(), currency)
+					}
+					return validatedExpenseUpdate{}, huma.Error409Conflict(fmt.Sprintf(
+						"cannot reduce expense amount to %s: %s is already refunded",
+						ledger.FormatMinorCurrency(splitRes.TotalMinor, currency),
+						refundedLabel,
+					))
 				}
 			}
-			if hasActiveItemRefund {
-				if switchingOffItemized {
-					return expenseUpdateResult{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
-				}
-				newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
-				for _, it := range dtoItems {
-					newItemByID[it.ID] = it
-				}
-				for _, oldIt := range existingItems {
-					refundedQty := priorItemQty[oldIt.ID]
-					if refundedQty == 0 {
+			if switchingOffItemized || itemsReplaced {
+				hasActiveItemRefund := false
+				priorItemQty := make(map[string]int)
+				priorItemMinor := make(map[string]int64)
+				for _, r := range expRefunds {
+					if r.DeletedAt.Valid || r.Mode != string(ledger.RefundItems) {
 						continue
 					}
-					newIt, ok := newItemByID[oldIt.ID]
-					if !ok {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+					hasActiveItemRefund = true
+					for _, sel := range parseRefundItemsJSON(r.RefundedItemsJson) {
+						priorItemQty[sel.ExpenseItemID] += sel.Quantity
+						priorItemMinor[sel.ExpenseItemID] += sel.AmountMinor
 					}
-					if ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(newIt.AllocationMode))) == ledger.ItemAllocationProportional {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot change item %q to proportional while %d unit(s) are refunded", oldIt.Name, refundedQty))
+				}
+				if hasActiveItemRefund {
+					if switchingOffItemized {
+						return validatedExpenseUpdate{}, huma.Error409Conflict("cannot switch split_mode away from itemized while active item refunds exist")
 					}
-					if newIt.Quantity < refundedQty {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+					newItemByID := make(map[string]ExpenseItemDTO, len(dtoItems))
+					for _, it := range dtoItems {
+						newItemByID[it.ID] = it
 					}
-					refundedMinor := priorItemMinor[oldIt.ID]
-					if newIt.AmountMinor < refundedMinor && newIt.AmountMinor < oldIt.AmountMinor {
-						return expenseUpdateResult{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatMinorCurrency(newIt.AmountMinor, currency), ledger.FormatMinorCurrency(refundedMinor, currency)))
+					for _, oldIt := range existingItems {
+						refundedQty := priorItemQty[oldIt.ID]
+						if refundedQty == 0 {
+							continue
+						}
+						newIt, ok := newItemByID[oldIt.ID]
+						if !ok {
+							return validatedExpenseUpdate{}, huma.Error409Conflict(fmt.Sprintf("cannot delete item %q while %d unit(s) are refunded", oldIt.Name, refundedQty))
+						}
+						if ledger.NormalizeItemAllocationMode(ledger.ItemAllocationMode(strings.TrimSpace(newIt.AllocationMode))) == ledger.ItemAllocationProportional {
+							return validatedExpenseUpdate{}, huma.Error409Conflict(fmt.Sprintf("cannot change item %q to proportional while %d unit(s) are refunded", oldIt.Name, refundedQty))
+						}
+						if newIt.Quantity < refundedQty {
+							return validatedExpenseUpdate{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce quantity of %q to %d: %d unit(s) are already refunded", oldIt.Name, newIt.Quantity, refundedQty))
+						}
+						refundedMinor := priorItemMinor[oldIt.ID]
+						if newIt.AmountMinor < refundedMinor && newIt.AmountMinor < oldIt.AmountMinor {
+							return validatedExpenseUpdate{}, huma.Error409Conflict(fmt.Sprintf("cannot reduce amount of %q to %s: %s is already refunded", oldIt.Name, ledger.FormatMinorCurrency(newIt.AmountMinor, currency), ledger.FormatMinorCurrency(refundedMinor, currency)))
+						}
 					}
 				}
 			}
@@ -349,7 +368,6 @@ func (s *server) applyExpenseUpdateTx(
 	beforeOrigAmt, beforeOrigCurr, beforeFXRate, beforeFXDate, beforeFXSrc := fxFieldsFromSQL(
 		existing.OriginalAmountMinor, existing.OriginalCurrency, existing.FxRate, existing.FxRateDate, existing.FxSource,
 	)
-	beforeItems := expenseItemsSQLToAudit(existingItems)
 	beforeState := expenseAuditState{
 		Payee:               existing.Payee,
 		Description:         existing.Description,
@@ -367,12 +385,81 @@ func (s *server) applyExpenseUpdateTx(
 		Splits:              beforeOwed,
 		TaxMinor:            existing.TaxMinor,
 		TipMinor:            existing.TipMinor,
-		Items:               beforeItems,
+		Items:               expenseItemsSQLToAudit(existingItems),
 		Category:            existingCategory,
 		Tags:                existingTags,
 		Metadata:            existingMeta,
 		ReceiptURI:          existing.ReceiptUri.String,
 	}
+
+	return validatedExpenseUpdate{
+		members:            members,
+		existingSplits:     existingSplits,
+		existingItems:      existingItems,
+		existingCategory:   existingCategory,
+		existingTags:       existingTags,
+		existingMeta:       existingMeta,
+		payee:              payee,
+		desc:               desc,
+		expDate:            expDate,
+		icon:               icon,
+		category:           category,
+		tags:               tags,
+		metadata:           metadata,
+		currency:           currency,
+		paidBy:             paidBy,
+		receiptURI:         receiptURI,
+		nextAttURIs:        nextAttURIs,
+		attachmentsChanged: attachmentsChanged,
+		mode:               mode,
+		splitRes:           splitRes,
+		dtoItems:           dtoItems,
+		taxMinor:           taxMinor,
+		tipMinor:           tipMinor,
+		itemsReplaced:      itemsReplaced,
+		nextFingerprint:    nextFingerprint,
+		isNoOp:             isNoOp,
+		beforeState:        beforeState,
+	}, nil
+}
+
+func (s *server) applyExpenseUpdateTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	group sqlc.Group,
+	existing sqlc.Expense,
+	fields expenseEditFieldsBody,
+	summarySuffix string,
+	fxUpdate *resolvedFX,
+	skipActivityLog bool,
+	metaPatch *metadataPatch,
+	tagsPatch *tagPatch,
+) (expenseUpdateResult, error) {
+	v, err := s.validateExpenseUpdateTx(ctx, q, group, existing, fields, fxUpdate, metaPatch, tagsPatch)
+	if err != nil {
+		return expenseUpdateResult{}, err
+	}
+	if v.isNoOp {
+		detail, err := s.loadExpenseDetailTx(ctx, q, group.ID, existing.ID, caller.ID)
+		if err != nil {
+			return expenseUpdateResult{}, err
+		}
+		return expenseUpdateResult{
+			Detail:  detail,
+			Updated: existing,
+			NoOp:    true,
+		}, nil
+	}
+
+	members := v.members
+	payee, desc, expDate, icon, category := v.payee, v.desc, v.expDate, v.icon, v.category
+	tags, metadata, currency, paidBy := v.tags, v.metadata, v.currency, v.paidBy
+	receiptURI, nextAttURIs, attachmentsChanged := v.receiptURI, v.nextAttURIs, v.attachmentsChanged
+	mode, splitRes, dtoItems, taxMinor, tipMinor, itemsReplaced := v.mode, v.splitRes, v.dtoItems, v.taxMinor, v.tipMinor, v.itemsReplaced
+	nextFingerprint := v.nextFingerprint
+	beforeItems := v.beforeState.Items
+	beforeState := v.beforeState
 
 	now := db.NowRFC3339()
 	updated, err := q.UpdateExpense(ctx, sqlc.UpdateExpenseParams{

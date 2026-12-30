@@ -153,6 +153,57 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 		},
 		Annotations: mcpReadOnlyAnnotations("Get Venmo Settle Link"),
 	}, s.mcpGetVenmoSettleLink)
+
+	previewAnnotations := mcpReadOnlyAnnotations("Preview Mutations")
+	previewOpenWorld := true
+	previewAnnotations.OpenWorldHint = &previewOpenWorld
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "preview_mutations",
+		Title:       "Preview Mutations",
+		Description: "Read-only dry-run validator for 1 to 25 combined add_expenses, update_expenses, and/or add_refunds operations. Computes exact splits, category allocation, read-only FX conversion (without writing fx_rates cache rows), duplicate warnings (force is ignored so duplicates are always reported; out-of-window matches are redacted), update diffs, post-settlement adjustment flags, and refund credits/remaining caps (each add_refunds item validates independently against the current committed refundable balance) without mutating the ledger. Out-of-window update/refund targets return outside_mcp_window with zero field leakage.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"group_id": map[string]any{"type": "string", "description": "Group identifier."},
+				"add_expenses": map[string]any{
+					"type":     "array",
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type":                 "object",
+						"properties":           mcpAddExpenseItemProperties(),
+						"required":             []string{"payee", "paid_by"},
+						"additionalProperties": false,
+					},
+					"description": "Candidate expenses to validate and preview (combined total across all arrays: 1 to 25).",
+				},
+				"update_expenses": map[string]any{
+					"type":     "array",
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type":                 "object",
+						"properties":           mcpUpdateExpenseItemProperties(),
+						"required":             []string{"expense_id"},
+						"additionalProperties": false,
+					},
+					"description": "Candidate expense updates to validate and preview (unique expense_id values; combined total across all arrays: 1 to 25).",
+				},
+				"add_refunds": map[string]any{
+					"type":     "array",
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type":                 "object",
+						"properties":           mcpAddRefundItemProperties(),
+						"required":             []string{"expense_id", "mode"},
+						"additionalProperties": false,
+					},
+					"description": "Candidate refunds to validate and preview (combined total across all arrays: 1 to 25).",
+				},
+			},
+			"required":             []string{"group_id"},
+			"additionalProperties": false,
+		},
+		Annotations: previewAnnotations,
+	}, s.mcpPreviewMutations)
 }
 
 var errMCPValidation = errors.New("validation error")

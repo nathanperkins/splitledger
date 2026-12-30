@@ -56,6 +56,152 @@ type mcpAddExpenseOutcome struct {
 	webURL     string
 }
 
+type parsedMCPAddExpense struct {
+	payee         string
+	desc          string
+	expDate       string
+	metadata      map[string]string
+	inputCurr     string
+	paidByMember  sqlc.ListGroupMembersRow
+	splitMode     string
+	items         []ExpenseItemDTO
+	taxMinor      int64
+	tipMinor      int64
+	amountMinor   int64
+	parsedSplits  parsedMCPSplits
+	fxRatePtr     *string
+	fxRateDatePtr *string
+}
+
+func parseMCPAddExpenseFields(gctx mcpGroupCtx, in mcpAddExpenseItemInput, now time.Time) (parsedMCPAddExpense, string, error) {
+	payee, desc, err := validatePayeeAndDescription(in.Payee, in.Description)
+	if err != nil {
+		return parsedMCPAddExpense{}, "", err
+	}
+
+	expDate := strings.TrimSpace(in.Date)
+	if expDate == "" {
+		expDate = now.Format("2006-01-02")
+	} else {
+		expDate, err = validateISODate(expDate)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, err
+		}
+	}
+
+	metadata, err := validateMetadata(in.Metadata)
+	if err != nil {
+		return parsedMCPAddExpense{}, payee, err
+	}
+
+	inputCurr := gctx.groupCurrency
+	if strings.TrimSpace(in.Currency) != "" {
+		inputCurr, err = ledger.ValidateSupportedCurrency(in.Currency)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, err
+		}
+	}
+
+	paidByMember, err := resolveMCPGroupMember(gctx.members, in.PaidBy, gctx.callerID)
+	if err != nil {
+		return parsedMCPAddExpense{}, payee, err
+	}
+
+	splitMode := strings.TrimSpace(in.SplitMode)
+	hasTax := isRawJSONSet(in.Tax)
+	hasTip := isRawJSONSet(in.Tip)
+	hasItems := len(in.Items) > 0
+
+	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
+	if inputCurr != gctx.groupCurrency {
+		if splitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
+			return parsedMCPAddExpense{}, payee, fmt.Errorf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency)
+		}
+	}
+
+	var items []ExpenseItemDTO
+	if hasItems {
+		if splitMode == string(ledger.SplitPersonal) {
+			if err := validateMCPPersonalItems(in.Items); err != nil {
+				return parsedMCPAddExpense{}, payee, err
+			}
+		}
+		items, err = parseMCPItems(in.Items, gctx.members, inputCurr, nil, gctx.callerID)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, err
+		}
+	}
+
+	var taxMinor, tipMinor int64
+	if hasTax {
+		taxMinor, _, err = parseMCPAmountRaw(in.Tax, inputCurr, true)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, fmt.Errorf("tax: %w", err)
+		}
+	}
+	if hasTip {
+		tipMinor, _, err = parseMCPAmountRaw(in.Tip, inputCurr, true)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, fmt.Errorf("tip: %w", err)
+		}
+	}
+
+	var amountMinor int64
+	if isRawJSONSet(in.Amount) {
+		allowZero := splitMode == string(ledger.SplitItemized) && len(items) > 0
+		amountMinor, _, err = parseMCPAmountRaw(in.Amount, inputCurr, allowZero)
+		if err != nil {
+			return parsedMCPAddExpense{}, payee, err
+		}
+	} else if splitMode != string(ledger.SplitItemized) || len(items) == 0 {
+		return parsedMCPAddExpense{}, payee, errors.New("amount is required")
+	}
+
+	// Validate line-total sum with big.Int (AmountMinor is line total, NOT unit price)
+	// before FX resolution or duplicate detection.
+	if hasItems || hasTax || hasTip {
+		itemizedSum, sumErr := sumMCPItemizedTotal(items, taxMinor, tipMinor)
+		if sumErr != nil {
+			return parsedMCPAddExpense{}, payee, sumErr
+		}
+		if amountMinor == 0 && splitMode == string(ledger.SplitItemized) && len(items) > 0 {
+			if itemizedSum <= 0 {
+				return parsedMCPAddExpense{}, payee, errors.New("itemized total must be greater than zero")
+			}
+		}
+	}
+
+	parsedSplits, err := parseMCPSplits(splitMode, in.Splits, gctx.members, inputCurr, gctx.callerID)
+	if err != nil {
+		return parsedMCPAddExpense{}, payee, err
+	}
+
+	var fxRatePtr, fxRateDatePtr *string
+	if r := strings.TrimSpace(in.FXRate); r != "" {
+		fxRatePtr = &r
+	}
+	if d := strings.TrimSpace(in.FXRateDate); d != "" {
+		fxRateDatePtr = &d
+	}
+
+	return parsedMCPAddExpense{
+		payee:         payee,
+		desc:          desc,
+		expDate:       expDate,
+		metadata:      metadata,
+		inputCurr:     inputCurr,
+		paidByMember:  paidByMember,
+		splitMode:     splitMode,
+		items:         items,
+		taxMinor:      taxMinor,
+		tipMinor:      tipMinor,
+		amountMinor:   amountMinor,
+		parsedSplits:  parsedSplits,
+		fxRatePtr:     fxRatePtr,
+		fxRateDatePtr: fxRateDatePtr,
+	}, payee, nil
+}
+
 func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcpAddExpenseItemInput, force bool, now time.Time) mcpAddExpenseOutcome {
 	payeeLabel := ""
 	fail := func(code, msg string) mcpAddExpenseOutcome {
@@ -67,119 +213,15 @@ func (s *server) addMCPExpenseItem(ctx context.Context, gctx mcpGroupCtx, in mcp
 		}
 	}
 
-	payee, desc, err := validatePayeeAndDescription(in.Payee, in.Description)
+	parsed, pLabel, err := parseMCPAddExpenseFields(gctx, in, now)
+	payeeLabel = pLabel
 	if err != nil {
 		return fail("validation_error", err.Error())
 	}
-	payeeLabel = payee
-
-	expDate := strings.TrimSpace(in.Date)
-	if expDate == "" {
-		expDate = now.Format("2006-01-02")
-	} else {
-		expDate, err = validateISODate(expDate)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	metadata, err := validateMetadata(in.Metadata)
-	if err != nil {
-		return fail("validation_error", err.Error())
-	}
-
-	inputCurr := gctx.groupCurrency
-	if strings.TrimSpace(in.Currency) != "" {
-		inputCurr, err = ledger.ValidateSupportedCurrency(in.Currency)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	paidByMember, err := resolveMCPGroupMember(gctx.members, in.PaidBy, gctx.callerID)
-	if err != nil {
-		return fail("validation_error", err.Error())
-	}
-
-	splitMode := strings.TrimSpace(in.SplitMode)
-	hasTax := isRawJSONSet(in.Tax)
-	hasTip := isRawJSONSet(in.Tip)
-	hasItems := len(in.Items) > 0
-
-	// Reject foreign-currency itemized/tax/tip/items BEFORE any FX lookup.
-	if inputCurr != gctx.groupCurrency {
-		if splitMode == string(ledger.SplitItemized) || hasItems || hasTax || hasTip {
-			return fail(
-				"validation_error",
-				fmt.Sprintf("foreign-currency itemized expenses, items, tax, and tip are not supported; enter them in %s", gctx.groupCurrency),
-			)
-		}
-	}
-
-	var items []ExpenseItemDTO
-	if hasItems {
-		if splitMode == string(ledger.SplitPersonal) {
-			if err := validateMCPPersonalItems(in.Items); err != nil {
-				return fail("validation_error", err.Error())
-			}
-		}
-		items, err = parseMCPItems(in.Items, gctx.members, inputCurr, nil, gctx.callerID)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	}
-
-	var taxMinor, tipMinor int64
-	if hasTax {
-		taxMinor, _, err = parseMCPAmountRaw(in.Tax, inputCurr, true)
-		if err != nil {
-			return fail("validation_error", "tax: "+err.Error())
-		}
-	}
-	if hasTip {
-		tipMinor, _, err = parseMCPAmountRaw(in.Tip, inputCurr, true)
-		if err != nil {
-			return fail("validation_error", "tip: "+err.Error())
-		}
-	}
-
-	var amountMinor int64
-	if isRawJSONSet(in.Amount) {
-		allowZero := splitMode == string(ledger.SplitItemized) && len(items) > 0
-		amountMinor, _, err = parseMCPAmountRaw(in.Amount, inputCurr, allowZero)
-		if err != nil {
-			return fail("validation_error", err.Error())
-		}
-	} else if splitMode != string(ledger.SplitItemized) || len(items) == 0 {
-		return fail("validation_error", "amount is required")
-	}
-
-	// Validate line-total sum with big.Int (AmountMinor is line total, NOT unit price)
-	// before FX resolution or duplicate detection.
-	if hasItems || hasTax || hasTip {
-		itemizedSum, sumErr := sumMCPItemizedTotal(items, taxMinor, tipMinor)
-		if sumErr != nil {
-			return fail("validation_error", sumErr.Error())
-		}
-		if amountMinor == 0 && splitMode == string(ledger.SplitItemized) && len(items) > 0 {
-			if itemizedSum <= 0 {
-				return fail("validation_error", "itemized total must be greater than zero")
-			}
-		}
-	}
-
-	parsedSplits, err := parseMCPSplits(splitMode, in.Splits, gctx.members, inputCurr, gctx.callerID)
-	if err != nil {
-		return fail("validation_error", err.Error())
-	}
-
-	var fxRatePtr, fxRateDatePtr *string
-	if r := strings.TrimSpace(in.FXRate); r != "" {
-		fxRatePtr = &r
-	}
-	if d := strings.TrimSpace(in.FXRateDate); d != "" {
-		fxRateDatePtr = &d
-	}
+	payee, desc, expDate, metadata := parsed.payee, parsed.desc, parsed.expDate, parsed.metadata
+	inputCurr, paidByMember, splitMode := parsed.inputCurr, parsed.paidByMember, parsed.splitMode
+	items, taxMinor, tipMinor, amountMinor := parsed.items, parsed.taxMinor, parsed.tipMinor, parsed.amountMinor
+	parsedSplits, fxRatePtr, fxRateDatePtr := parsed.parsedSplits, parsed.fxRatePtr, parsed.fxRateDatePtr
 
 	// Resolve FX rate strictly ONCE outside the SQLite write lock.
 	fxRes, err := s.resolveFXInput(ctx, inputCurr, gctx.groupCurrency, expDate, amountMinor, fxRatePtr, fxRateDatePtr)
