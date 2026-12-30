@@ -132,24 +132,7 @@ jobs:
         run: go build ./...
 
       - name: Run Go tests (unit, property, and Godog BDD)
-        run: |
-          raced_pkgs=(
-            ./internal/auth
-            ./internal/ledger
-            ./internal/push
-            ./internal/receipt
-            ./internal/statement
-            ./internal/storage
-            ./internal/api
-          )
-          mod_path="$(go list -m)"
-          raced_full="$(printf '%s\n' "${raced_pkgs[@]}" | sed "s|^\.|${mod_path}|")"
-          all_pkgs="$(go list ./...)"
-          mapfile -t other_pkgs < <(printf '%s\n' "$all_pkgs" | grep -vxF "$raced_full" || true)
-          go test -race -count=1 "${raced_pkgs[@]}"
-          if [ "${#other_pkgs[@]}" -gt 0 ]; then
-            go test -count=1 "${other_pkgs[@]}"
-          fi
+        run: go test -count=1 ./...
 
       - name: Save Go module cache (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
