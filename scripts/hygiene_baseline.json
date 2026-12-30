@@ -58,7 +58,6 @@
     "web/src/components/activity/ActivityView.tsx": 2727,
     "web/src/components/expenses/AddExpenseDialog.tsx": 2068,
     "web/src/components/expenses/AddRefundDialog.tsx": 990,
-    "web/src/components/expenses/ItemDetailView.tsx": 2802,
     "web/src/components/expenses/SplitEditor.tsx": 1289,
     "web/src/components/groups/GroupDialogs.tsx": 1120,
     "web/src/components/groups/GroupSettingsView.tsx": 1413,
