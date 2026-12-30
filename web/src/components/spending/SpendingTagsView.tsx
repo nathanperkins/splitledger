@@ -102,8 +102,8 @@ export function SpendingTagsView({
         }
         setData(res);
         setLoading(false);
-        if (!normalizedTag && !activeUntagged && res.tags.length > 0) {
-          const top = res.tags[0];
+        const top = res.tags[0];
+        if (!normalizedTag && !activeUntagged && top) {
           onAutoSelectTag(top.untagged ? '' : top.tag, Boolean(top.untagged));
         }
       })

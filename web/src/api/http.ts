@@ -167,8 +167,9 @@ export async function readApiError(res: Response, fallback: string): Promise<Api
             details.push(`${loc}${e.message}`);
           }
         }
-        if (details.length > 0 && !(typeof parsed.detail === 'string' && parsed.detail.trim())) {
-          message = details[0];
+        const firstDetail = details[0];
+        if (firstDetail && !(typeof parsed.detail === 'string' && parsed.detail.trim())) {
+          message = firstDetail;
         }
       }
     } catch {

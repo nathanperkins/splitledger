@@ -275,7 +275,7 @@ export function parseDecimalToMinor(raw: string, currency = 'USD'): number | nul
         ? /^(?:[¥￥]\s*|JPY\s*)?(\d{1,3}(?:,\d{3})+|\d+)$/i
         : /^(\d{1,3}(?:,\d{3})+|\d+)$/;
     const match = prefixRe.exec(trimmed);
-    if (!match) {
+    if (!match?.[1]) {
       return null;
     }
     const total = Number.parseInt(match[1].replace(/,/g, ''), 10);
@@ -364,7 +364,11 @@ export function allocateByWeights(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   for (let i = 0; i < remainders.length && left > 0; i += 1) {
-    out[remainders[i].id] += 1;
+    const rem = remainders[i];
+    if (!rem) {
+      break;
+    }
+    out[rem.id] = (out[rem.id] ?? 0) + 1;
     left -= 1;
   }
   for (const [id] of Object.entries(weights)) {

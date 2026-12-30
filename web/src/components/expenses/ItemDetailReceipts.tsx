@@ -29,23 +29,23 @@ export function ItemDetailReceipts({
       ? att.preview_url
       : receiptPreviewUrl(att.receipt_uri);
   const imageAtts = rawAtts.filter((a) => !isPdfAtt(a));
-  const heading =
-    rawAtts.length > 1
-      ? `Receipts (${rawAtts.length})`
-      : isPdfAtt(rawAtts[0])
-        ? 'Receipt PDF'
-        : 'Receipt Photo';
-  const singleUrl = rawAtts.length === 1 ? attUrl(rawAtts[0]) : null;
+  const singleAtt = rawAtts.length === 1 ? rawAtts[0] : undefined;
+  const heading = singleAtt
+    ? isPdfAtt(singleAtt)
+      ? 'Receipt PDF'
+      : 'Receipt Photo'
+    : `Receipts (${rawAtts.length})`;
+  const singleUrl = singleAtt ? attUrl(singleAtt) : null;
   return (
     <section className="detail-receipt-section" aria-labelledby="detail-receipt-heading">
       <div className="flex-between">
         <h3 id="detail-receipt-heading" className="history-heading">
           {heading}
         </h3>
-        {rawAtts.length === 1 &&
+        {singleAtt &&
           singleUrl &&
-          !isPdfAtt(rawAtts[0]) &&
-          !failedAttachmentIds[rawAtts[0].attachment_id] &&
+          !isPdfAtt(singleAtt) &&
+          !failedAttachmentIds[singleAtt.attachment_id] &&
           !isDeleted && (
             <a href={singleUrl} target="_blank" rel="noopener noreferrer" className="hint">
               Open full image ↗
@@ -151,6 +151,9 @@ export function ItemDetailReceiptLightbox({
   }
   const safeIdx = Math.min(activeIdx, imageAtts.length - 1);
   const activeImg = imageAtts[safeIdx];
+  if (!activeImg) {
+    return null;
+  }
   const previewUrl = activeImg.preview_url.startsWith('/api/attachments/')
     ? activeImg.preview_url
     : receiptPreviewUrl(activeImg.receipt_uri);

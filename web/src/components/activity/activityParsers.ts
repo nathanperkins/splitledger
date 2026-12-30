@@ -157,11 +157,15 @@ export function parseSettlementSummaryFallback(summary: string): {
   if (!m) {
     return {};
   }
+  const [, from, to, amount, method] = m;
+  if (!from || !to || !amount || !method) {
+    return {};
+  }
   return {
-    from: m[1].trim(),
-    to: m[2].trim(),
-    amount: m[3].trim(),
-    method: formatMethodLabel(m[4].trim()),
+    from: from.trim(),
+    to: to.trim(),
+    amount: amount.trim(),
+    method: formatMethodLabel(method.trim()),
   };
 }
 

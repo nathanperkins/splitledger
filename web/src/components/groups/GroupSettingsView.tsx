@@ -941,9 +941,11 @@ function CategoriesSettingsCard({
     const trimmedIcon = newCategoryIcon.trim();
     // Insert custom categories right before "Other" when "Other" is last so "Other" stays at the end.
     const otherIdx = categories.findIndex((c) => c.toLowerCase() === 'other');
+    const lastOther =
+      otherIdx >= 0 && otherIdx === categories.length - 1 ? categories[otherIdx] : undefined;
     const nextList =
-      otherIdx === categories.length - 1
-        ? [...categories.slice(0, otherIdx), cleaned, categories[otherIdx]]
+      lastOther !== undefined
+        ? [...categories.slice(0, otherIdx), cleaned, lastOther]
         : [...categories, cleaned];
     const nextIcons: Record<string, string> = {
       ...categoryIcons,

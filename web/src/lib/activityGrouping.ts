@@ -500,26 +500,39 @@ function computeSharedHighlight(
     groupCurrency: options.groupCurrency,
   };
 
-  const firstLines = buildExpenseDiffLines(items[0].before_json, items[0].after_json, diffOptions);
-  if (firstLines.length !== 1) {
+  const firstItem = items[0];
+  if (!firstItem) {
+    return undefined;
+  }
+  const firstLines = buildExpenseDiffLines(
+    firstItem.before_json,
+    firstItem.after_json,
+    diffOptions,
+  );
+  const firstLine = firstLines[0];
+  if (firstLines.length !== 1 || !firstLine) {
     return undefined;
   }
 
-  const targetKey = firstLines[0].key;
-  const firstValue = firstLines[0].value;
-  const firstText = firstLines[0].text;
+  const targetKey = firstLine.key;
+  const firstValue = firstLine.value;
+  const firstText = firstLine.text;
 
   if (targetKey === 'category') {
-    const firstAfter = parseJsonObject(items[0].after_json);
+    const firstAfter = parseJsonObject(firstItem.after_json);
     const targetCategory =
       typeof firstAfter?.category === 'string' ? firstAfter.category.trim() : '';
 
     for (let i = 1; i < items.length; i += 1) {
-      const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, diffOptions);
-      if (lines.length !== 1 || lines[0].key !== 'category') {
+      const item = items[i];
+      if (!item) {
+        continue;
+      }
+      const lines = buildExpenseDiffLines(item.before_json, item.after_json, diffOptions);
+      if (lines.length !== 1 || lines[0]?.key !== 'category') {
         return undefined;
       }
-      const after = parseJsonObject(items[i].after_json);
+      const after = parseJsonObject(item.after_json);
       const itemCategory = typeof after?.category === 'string' ? after.category.trim() : '';
       if (itemCategory !== targetCategory) {
         return undefined;
@@ -530,8 +543,13 @@ function computeSharedHighlight(
   }
 
   for (let i = 1; i < items.length; i += 1) {
-    const lines = buildExpenseDiffLines(items[i].before_json, items[i].after_json, diffOptions);
-    if (lines.length !== 1 || lines[0].key !== targetKey || lines[0].value !== firstValue) {
+    const item = items[i];
+    if (!item) {
+      continue;
+    }
+    const lines = buildExpenseDiffLines(item.before_json, item.after_json, diffOptions);
+    const line = lines[0];
+    if (lines.length !== 1 || !line || line.key !== targetKey || line.value !== firstValue) {
       return undefined;
     }
   }
@@ -572,14 +590,16 @@ function flushBurst(
   out: ActivityFeedEntry[],
   options: GroupActivitiesOptions,
 ): void {
+  const newest = burst.items[0];
+  const oldest = burst.items[burst.items.length - 1];
+  if (!newest || !oldest) {
+    return;
+  }
   if (burst.items.length === 1) {
-    const only = burst.items[0];
-    out.push({ kind: 'single', key: only.id, item: only });
+    out.push({ kind: 'single', key: newest.id, item: newest });
     return;
   }
 
-  const newest = burst.items[0];
-  const oldest = burst.items[burst.items.length - 1];
   let resolvedBucket = burst.actionBucket;
   if (isRecurringSetupBucket(burst.actionBucket)) {
     let hasCreated = false;

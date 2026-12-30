@@ -226,8 +226,11 @@ export function AppTabBar({
       nextIdx = order.length - 1;
     }
     if (nextIdx >= 0) {
-      e.preventDefault();
       const next = order[nextIdx];
+      if (!next) {
+        return;
+      }
+      e.preventDefault();
       onSwitchTab(next);
       refs[next].current?.focus();
     }

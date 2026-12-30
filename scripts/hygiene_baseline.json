@@ -7,7 +7,7 @@
       "reason": "Split 2283-line internal/api/settlements.go into 6 cohesive files (settlements.go, settlements_ledger.go, settlements_create.go, settlements_settled_page.go, settlements_chronological.go, settlements_activity.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 49917,
+      "limit": 49916,
       "reason": "+50 lines for package headers and imports across 5 new files splitting internal/api/settlements.go (2283L -> 313L..560L)"
     },
     "internal_api_raw_sql_calls": 26,
@@ -48,12 +48,11 @@
     "internal/statement/pdf.go": 836,
     "internal/statement/splitwise_fx_test.go": 1625,
     "internal/statement/splitwise_json.go": 1883,
-    "web/src/components/expenses/AddRefundDialog.tsx": 990,
-    "web/src/components/expenses/SplitEditor.tsx": 1289,
-    "web/src/components/groups/GroupSettingsView.tsx": 1413,
-    "web/src/components/ledger/SettlementDetailView.tsx": 836,
-    "web/src/components/recurring/CreateRecurringDialog.tsx": 910,
-    "web/src/components/spending/SpendingTagsView.tsx": 890,
-    "web/src/lib/splitDraft.ts": 1005
+    "web/src/components/expenses/AddRefundDialog.tsx": 961,
+    "web/src/components/expenses/SplitEditor.tsx": 1242,
+    "web/src/components/groups/GroupSettingsView.tsx": 1398,
+    "web/src/components/ledger/SettlementDetailView.tsx": 833,
+    "web/src/components/recurring/CreateRecurringDialog.tsx": 880,
+    "web/src/lib/splitDraft.ts": 994
   }
 }

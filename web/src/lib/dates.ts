@@ -162,7 +162,7 @@ export function currentYearQuarter(ym = currentYearMonth()): string {
 
 export function currentYear(ym = currentYearMonth()): string {
   const match = /^(\d{4})/.exec(ym.trim());
-  if (match) {
+  if (match?.[1]) {
     return match[1];
   }
   return String(new Date().getFullYear()).padStart(4, '0');
@@ -589,10 +589,11 @@ export function getDateBadgeParts(rfc3339OrDate: string): {
     candidateISO = trimmed;
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(candidateISO);
-  if (match) {
-    const y = Number(match[1]);
-    const m = Number(match[2]);
-    const d = Number(match[3]);
+  if (match?.[1] && match[2] && match[3]) {
+    const [, yStr, mStr, dStr] = match;
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const d = Number(dStr);
     const probe = new Date(Date.UTC(y, m - 1, d));
     probe.setUTCFullYear(y);
     if (
@@ -605,9 +606,9 @@ export function getDateBadgeParts(rfc3339OrDate: string): {
       probe.getUTCDate() === d
     ) {
       return {
-        month: SHORT_MONTHS[m - 1] ?? match[2],
+        month: SHORT_MONTHS[m - 1] ?? mStr,
         day: String(d),
-        year: match[1],
+        year: yStr,
         isoDate: candidateISO,
       };
     }

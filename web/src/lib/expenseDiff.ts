@@ -82,7 +82,7 @@ function resolveMemberName(
     return members.get(id) ?? id;
   }
   const rec = members as Readonly<Record<string, string>>;
-  return Object.prototype.hasOwnProperty.call(rec, id) ? rec[id] : id;
+  return Object.prototype.hasOwnProperty.call(rec, id) ? (rec[id] ?? id) : id;
 }
 
 function formatModeLabel(mode: string): string {
@@ -293,10 +293,14 @@ function buildItemDiffParts(
     if (!candidates || candidates.length === 0) {
       return;
     }
-    const aIdx = candidates.shift()!;
+    const aIdx = candidates.shift();
+    const afterItem = aIdx !== undefined ? afterItems[aIdx] : undefined;
+    if (aIdx === undefined || !afterItem) {
+      return;
+    }
     matchedBefore.add(bIdx);
     matchedAfter.add(aIdx);
-    pairs.push({ b, a: afterItems[aIdx] });
+    pairs.push({ b, a: afterItem });
   });
 
   // Pass 2a: fallback match by identical signature (avoids false remove/add on regenerated IDs).
@@ -322,10 +326,14 @@ function buildItemDiffParts(
     if (!candidates || candidates.length === 0) {
       return;
     }
-    const aIdx = candidates.shift()!;
+    const aIdx = candidates.shift();
+    const afterItem = aIdx !== undefined ? afterItems[aIdx] : undefined;
+    if (aIdx === undefined || !afterItem) {
+      return;
+    }
     matchedBefore.add(bIdx);
     matchedAfter.add(aIdx);
-    pairs.push({ b, a: afterItems[aIdx] });
+    pairs.push({ b, a: afterItem });
   });
 
   // Pass 2b: fallback match remaining items by case-insensitive name.
@@ -351,10 +359,14 @@ function buildItemDiffParts(
     if (!candidates || candidates.length === 0) {
       return;
     }
-    const aIdx = candidates.shift()!;
+    const aIdx = candidates.shift();
+    const afterItem = aIdx !== undefined ? afterItems[aIdx] : undefined;
+    if (aIdx === undefined || !afterItem) {
+      return;
+    }
     matchedBefore.add(bIdx);
     matchedAfter.add(aIdx);
-    pairs.push({ b, a: afterItems[aIdx] });
+    pairs.push({ b, a: afterItem });
   });
 
   const addedParts: string[] = [];

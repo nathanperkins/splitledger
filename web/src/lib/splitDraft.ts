@@ -119,24 +119,22 @@ export function createInitialSplitDraft(
       : {};
 
   for (const id of memberIds) {
+    const pct = options.percents?.[id];
+    const sh = options.shares?.[id];
+    const exact = options.exacts?.[id];
+    const eq = eqAlloc[id];
     percents[id] = hasPercentsMap
-      ? id in options.percents!
-        ? formatNum(options.percents![id])
+      ? pct !== undefined
+        ? formatNum(pct)
         : '0'
       : formatNum(equalPct);
-
-    shares[id] = hasSharesMap
-      ? id in options.shares!
-        ? formatNum(options.shares![id])
-        : '0'
-      : '1';
-
+    shares[id] = hasSharesMap ? (sh !== undefined ? formatNum(sh) : '0') : '1';
     exacts[id] = hasExactsMap
-      ? id in options.exacts!
-        ? minorToInputValue(options.exacts![id], cur)
+      ? exact !== undefined
+        ? minorToInputValue(exact, cur)
         : zeroInput
-      : id in eqAlloc
-        ? minorToInputValue(eqAlloc[id], cur)
+      : eq !== undefined
+        ? minorToInputValue(eq, cur)
         : zeroInput;
   }
 

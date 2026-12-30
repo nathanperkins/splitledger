@@ -208,7 +208,7 @@ export function App() {
             groupsReadyForUser === user.id && groups.length > 0
               ? activeGroupId && groups.some((g) => g.id === activeGroupId)
                 ? activeGroupId
-                : groups[0].id
+                : (groups[0]?.id ?? null)
               : null;
           if (targetId) {
             if (activeGroupId !== targetId) {

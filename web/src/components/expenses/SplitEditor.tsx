@@ -639,16 +639,14 @@ export function SplitEditor({
   };
 
   const applyPreset = (p0: number, p1: number) => {
-    if (disabled || members.length !== 2) {
+    const [m0, m1] = members;
+    if (disabled || members.length !== 2 || !m0 || !m1) {
       return;
     }
     emitChange({
       ...draft,
       mode: 'percent',
-      percents: {
-        [members[0].id]: String(p0),
-        [members[1].id]: String(p1),
-      },
+      percents: { [m0.id]: String(p0), [m1.id]: String(p1) },
     });
   };
 
@@ -753,12 +751,14 @@ export function SplitEditor({
             ))}
             {members.length === 2 && (
               <div className="flex-wrap">
-                {[
-                  [50, 50],
-                  [60, 40],
-                  [70, 30],
-                  [100, 0],
-                ].map(([a, b]) => (
+                {(
+                  [
+                    [50, 50],
+                    [60, 40],
+                    [70, 30],
+                    [100, 0],
+                  ] as const
+                ).map(([a, b]) => (
                   <button
                     key={`${a}-${b}`}
                     type="button"

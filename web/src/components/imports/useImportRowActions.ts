@@ -561,8 +561,9 @@ export function useImportRowActions({
         setRowForms((prev) => {
           const next = { ...prev };
           for (const item of completed) {
-            if (next[item.rowId]) {
-              next[item.rowId] = { ...next[item.rowId], selected: item.selected };
+            const existing = next[item.rowId];
+            if (existing) {
+              next[item.rowId] = { ...existing, selected: item.selected };
             }
           }
           return next;
@@ -595,9 +596,13 @@ export function useImportRowActions({
         let firstErr: unknown = null;
         for (let j = 0; j < settled.length; j += 1) {
           const res = settled[j];
+          const item = chunk[j];
+          if (!res || !item) {
+            continue;
+          }
           if (res.status === 'fulfilled') {
             latestDraft = res.value;
-            completed.push(chunk[j]);
+            completed.push(item);
           } else if (firstErr === null) {
             firstErr = res.reason;
           }
