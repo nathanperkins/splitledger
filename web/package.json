@@ -7,6 +7,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "oxlint",
+    "lint:css": "stylelint 'src/styles/**/*.css'",
     "test": "node --test 'src/**/*.test.ts'",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -26,6 +27,8 @@
     "@vitejs/plugin-react": "^6.4.0",
     "openapi-typesafe": "1.0.0-rc.16",
     "oxlint": "^1.99.0",
+    "stylelint": "^18.3.0",
+    "stylelint-config-recommended": "^19.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }
