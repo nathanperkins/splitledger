@@ -27,6 +27,9 @@ describe('proportional line items (propNet parity with Go)', () => {
     assert.equal(res.propNetMinor, 101);
     assert.equal(res.grandTotalMinor, 3101);
     // 101 split 3 ways -> 34 (Alex), 34 (Jordan), 33 (Sam)
+    assert.ok(res.byUser.Alex);
+    assert.ok(res.byUser.Jordan);
+    assert.ok(res.byUser.Sam);
     assert.equal(res.byUser.Alex.totalMinor, 1034);
     assert.equal(res.byUser.Jordan.totalMinor, 1034);
     assert.equal(res.byUser.Sam.totalMinor, 1033);
@@ -45,6 +48,9 @@ describe('proportional line items (propNet parity with Go)', () => {
     );
     assert.equal(res.propNetMinor, 101);
     assert.equal(res.grandTotalMinor, 3101);
+    assert.ok(res.byUser.Alex);
+    assert.ok(res.byUser.Jordan);
+    assert.ok(res.byUser.Sam);
     assert.equal(res.byUser.Alex.taxMinor, 0);
     assert.equal(res.byUser.Alex.tipMinor, 0);
     assert.equal(res.byUser.Alex.propMinor, 34);
@@ -67,6 +73,9 @@ describe('proportional line items (propNet parity with Go)', () => {
       101,
       0,
     );
+    assert.ok(weighted.byUser.Alex);
+    assert.ok(weighted.byUser.Jordan);
+    assert.ok(weighted.byUser.Sam);
     assert.equal(weighted.byUser.Alex.taxMinor, 17);
     assert.equal(weighted.byUser.Alex.totalMinor, 1017);
     assert.equal(weighted.byUser.Jordan.taxMinor, 34);
@@ -171,7 +180,9 @@ describe('proportional line items (propNet parity with Go)', () => {
     } as unknown as ExpenseDetailDTO;
 
     // assigned subtotal = 5000, propNet = 200 + 100 + 500 + 200 = 1000 (20%) -> Shirt = 2400
-    assert.equal(computeSingleItemDefaultMinor(exp, exp.refundable_items[0], 1), 2400);
+    const [shirt] = exp.refundable_items;
+    assert.ok(shirt);
+    assert.equal(computeSingleItemDefaultMinor(exp, shirt, 1), 2400);
     const preview = computeItemsRefundPreview(exp, [{ expenseItemId: 'i1', quantity: 1 }], null);
     assert.equal(preview.error, undefined);
     assert.equal(preview.amountMinor, 2400);
@@ -205,6 +216,9 @@ describe('proportional line items (propNet parity with Go)', () => {
     );
     assert.equal(sym.propNetMinor, -100);
     assert.equal(sym.grandTotalMinor, 2900);
+    assert.ok(sym.byUser.a);
+    assert.ok(sym.byUser.b);
+    assert.ok(sym.byUser.c);
     assert.equal(sym.byUser.a.totalMinor, 966);
     assert.equal(sym.byUser.b.totalMinor, 967);
     assert.equal(sym.byUser.c.totalMinor, 967);
@@ -222,6 +236,9 @@ describe('proportional line items (propNet parity with Go)', () => {
     );
     assert.equal(cancel.propNetMinor, 0);
     assert.equal(cancel.grandTotalMinor, 3000);
+    assert.ok(cancel.byUser.a);
+    assert.ok(cancel.byUser.b);
+    assert.ok(cancel.byUser.c);
     assert.equal(cancel.byUser.a.totalMinor, 1000);
     assert.equal(cancel.byUser.b.totalMinor, 1000);
     assert.equal(cancel.byUser.c.totalMinor, 1000);
@@ -321,7 +338,9 @@ describe('proportional line items (propNet parity with Go)', () => {
       refunds: [],
     } as unknown as ExpenseDetailDTO;
 
-    assert.equal(computeSingleItemDefaultMinor(exp, exp.refundable_items[1], 1), 3600);
+    const [, boots] = exp.refundable_items;
+    assert.ok(boots);
+    assert.equal(computeSingleItemDefaultMinor(exp, boots, 1), 3600);
     const preview = computeItemsRefundPreview(exp, [{ expenseItemId: 'i2', quantity: 1 }], null);
     assert.equal(preview.error, undefined);
     assert.equal(preview.amountMinor, 3600);

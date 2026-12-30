@@ -49,12 +49,16 @@ describe('non-itemized stored line items (#320)', () => {
     assert.equal(personalRes.error, undefined);
     assert.equal(personalRes.payload?.tax_minor, 300);
     assert.equal(personalRes.payload?.tip_minor, 200);
-    assert.equal(personalRes.payload?.items?.length, 2);
-    assert.equal(personalRes.payload?.items?.[0].id, 'orig-1');
-    assert.deepEqual(personalRes.payload?.items?.[0].assigned_user_ids, []);
-    assert.equal(personalRes.payload?.items?.[1].id, 'orig-2');
-    assert.equal(personalRes.payload?.items?.[1].allocation_mode, 'proportional');
-    assert.deepEqual(personalRes.payload?.items?.[1].assigned_user_ids, []);
+    assert.ok(personalRes.payload?.items);
+    assert.equal(personalRes.payload.items.length, 2);
+    const [pItem0, pItem1] = personalRes.payload.items;
+    assert.ok(pItem0);
+    assert.ok(pItem1);
+    assert.equal(pItem0.id, 'orig-1');
+    assert.deepEqual(pItem0.assigned_user_ids, []);
+    assert.equal(pItem1.id, 'orig-2');
+    assert.equal(pItem1.allocation_mode, 'proportional');
+    assert.deepEqual(pItem1.assigned_user_ids, []);
 
     const equalRes = compileSplitDraft(
       { ...draft, mode: 'equal', participants: ['u1', 'u2'] },
@@ -64,8 +68,11 @@ describe('non-itemized stored line items (#320)', () => {
       'u1',
     );
     assert.equal(equalRes.error, undefined);
-    assert.equal(equalRes.payload?.items?.length, 2);
-    assert.deepEqual(equalRes.payload?.items?.[0].assigned_user_ids, []);
+    assert.ok(equalRes.payload?.items);
+    assert.equal(equalRes.payload.items.length, 2);
+    const [eqItem0] = equalRes.payload.items;
+    assert.ok(eqItem0);
+    assert.deepEqual(eqItem0.assigned_user_ids, []);
 
     const pctRes = compileSplitDraft(
       { ...draft, mode: 'percent', percents: { u1: '60', u2: '40' } },
@@ -75,8 +82,11 @@ describe('non-itemized stored line items (#320)', () => {
       'u1',
     );
     assert.equal(pctRes.error, undefined);
-    assert.equal(pctRes.payload?.items?.length, 2);
-    assert.deepEqual(pctRes.payload?.items?.[0].assigned_user_ids, []);
+    assert.ok(pctRes.payload?.items);
+    assert.equal(pctRes.payload.items.length, 2);
+    const [pctItem0] = pctRes.payload.items;
+    assert.ok(pctItem0);
+    assert.deepEqual(pctItem0.assigned_user_ids, []);
   });
 
   it('reports itemsMismatch and itemsTotalMinor when stored items differ from expense total', () => {
@@ -181,7 +191,9 @@ describe('non-itemized stored line items (#320)', () => {
       currency: 'USD',
     });
     assert.equal(toItemized.mode, 'itemized');
-    assert.deepEqual(toItemized.items[0].assignedUserIds, ['u1', 'u2']);
+    const [itemized0] = toItemized.items;
+    assert.ok(itemized0);
+    assert.deepEqual(itemized0.assignedUserIds, ['u1', 'u2']);
 
     // Blank itemized placeholder does not mark includeItems or dirty state when switching to equal.
     const blankItemized = createInitialSplitDraft(twoMembers, 'itemized', { currency: 'USD' });
@@ -233,16 +245,22 @@ describe('non-itemized stored line items (#320)', () => {
       amountMinor: 4305,
       currency: 'USD',
     });
-    assert.deepEqual(toItemized.items[0].assignedUserIds, ['u1', 'u2']);
+    const [toItemized0] = toItemized.items;
+    assert.ok(toItemized0);
+    assert.deepEqual(toItemized0.assignedUserIds, ['u1', 'u2']);
     const backToPersonal = switchSplitDraftMode(toItemized, 'personal', twoMembers, {
       amountMinor: 4305,
       currency: 'USD',
     });
-    assert.equal(backToPersonal.items[0].id, 'keep-1');
+    const [back0] = backToPersonal.items;
+    assert.ok(back0);
+    assert.equal(back0.id, 'keep-1');
     assert.equal(serializeSplitDraft(backToPersonal), serializeSplitDraft(original));
     const compiled = compileStoredItems(backToPersonal, 'USD');
     assert.equal(compiled.error, undefined);
-    assert.deepEqual(compiled.items?.[0].assigned_user_ids, []);
+    const [compiled0] = compiled.items ?? [];
+    assert.ok(compiled0);
+    assert.deepEqual(compiled0.assigned_user_ids, []);
   });
 
   it('validates compileStoredItems negative assigned, negative proportional category, and preserves proportional IDs', () => {
@@ -326,7 +344,9 @@ describe('non-itemized stored line items (#320)', () => {
       'USD',
     );
     assert.equal(validProp.error, undefined);
-    assert.equal(validProp.items?.[1].id, 'prop-id-1');
+    const [, prop1] = validProp.items ?? [];
+    assert.ok(prop1);
+    assert.equal(prop1.id, 'prop-id-1');
     assert.equal(validProp.itemsTotalMinor, 800);
   });
 
@@ -353,7 +373,9 @@ describe('non-itemized stored line items (#320)', () => {
       currency: 'USD',
     });
     assert.equal(resetEqItems.includeItems, true);
-    assert.equal(resetEqItems.items[0].id, 'e1');
+    const [resetItem0] = resetEqItems.items;
+    assert.ok(resetItem0);
+    assert.equal(resetItem0.id, 'e1');
 
     // Empty percents/shares map defaults missing members to 0, whereas undefined falls back to equal/1.
     const equalPctDraft = createInitialSplitDraft(twoMembers, 'percent', { currency: 'USD' });

@@ -2,12 +2,21 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  type ActivityFeedEntry,
+  type ActivityFeedGroupEntry,
   formatActivityAgentLabel,
   formatActivityGroupSummary,
   groupActivities,
   type GroupableActivity,
 } from './activityGrouping.ts';
 import { isoMinutesAgo, makeActivity } from './activityGroupingTestHelpers.ts';
+
+function assertGroup(
+  entry: ActivityFeedEntry | undefined,
+): asserts entry is ActivityFeedGroupEntry {
+  assert.ok(entry);
+  assert.equal(entry.kind, 'group');
+}
 
 describe('activityGrouping (recurring)', () => {
   it('groups pure recurring_created bursts and preserves MCP provenance', () => {
@@ -25,8 +34,8 @@ describe('activityGrouping (recurring)', () => {
 
     const feed = groupActivities(items);
     assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
+    const [entry] = feed;
+    assertGroup(entry);
     assert.equal(entry.action_bucket, 'recurring_created');
     assert.equal(entry.action_label, 'recurring created');
     assert.equal(entry.badge_class, 'badge-ok');
@@ -62,8 +71,8 @@ describe('activityGrouping (recurring)', () => {
 
     const feed = groupActivities(items);
     assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
+    const [entry] = feed;
+    assertGroup(entry);
     assert.equal(entry.action_bucket, 'recurring_linked');
     assert.equal(entry.action_label, 'recurring linked');
     assert.equal(entry.badge_class, 'badge-ok');
@@ -92,9 +101,10 @@ describe('activityGrouping (recurring)', () => {
       }),
     ]);
     assert.equal(unknownCountFeed.length, 1);
-    assert.equal(unknownCountFeed[0].kind, 'group');
+    const [unknownEntry] = unknownCountFeed;
+    assertGroup(unknownEntry);
     assert.equal(
-      formatActivityGroupSummary(unknownCountFeed[0]),
+      formatActivityGroupSummary(unknownEntry),
       'Nathan Perkins linked expenses to recurring bills',
     );
   });
@@ -126,8 +136,8 @@ describe('activityGrouping (recurring)', () => {
 
     const feed = groupActivities(items);
     assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
+    const [entry] = feed;
+    assertGroup(entry);
     assert.equal(entry.action_bucket, 'recurring_created_and_linked');
     assert.equal(entry.action_label, 'recurring');
     assert.equal(entry.badge_class, 'badge-ok');
@@ -159,10 +169,11 @@ describe('activityGrouping (recurring)', () => {
       }),
     ]);
     assert.equal(mixedFeed.length, 1);
-    assert.equal(mixedFeed[0].kind, 'group');
-    assert.equal(mixedFeed[0].action_bucket, 'recurring_created_and_linked');
+    const [mixedEntry] = mixedFeed;
+    assertGroup(mixedEntry);
+    assert.equal(mixedEntry.action_bucket, 'recurring_created_and_linked');
     assert.equal(
-      formatActivityGroupSummary(mixedFeed[0]),
+      formatActivityGroupSummary(mixedEntry),
       'Nathan Perkins created 1 recurring bill and linked 3 expenses',
     );
 
@@ -271,8 +282,8 @@ describe('activityGrouping (recurring)', () => {
     for (const tc of cases) {
       const feed = groupActivities(tc.items);
       assert.equal(feed.length, 1);
-      const entry = feed[0];
-      assert.equal(entry.kind, 'group');
+      const [entry] = feed;
+      assertGroup(entry);
       assert.equal(entry.action_bucket, tc.expectedBucket);
       assert.equal(entry.action_label, tc.expectedLabel);
       assert.equal(entry.badge_class, tc.expectedBadge);
@@ -331,14 +342,15 @@ describe('activityGrouping (recurring)', () => {
     ]);
 
     assert.equal(feed.length, 3);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].action_bucket, 'recurring_created_and_linked');
-    assert.equal(formatActivityAgentLabel(feed[0]), 'via Gemini');
-    assert.equal(feed[1].kind, 'group');
-    assert.equal(feed[1].action_bucket, 'recurring_created_and_linked');
-    assert.equal(formatActivityAgentLabel(feed[1]), null);
-    assert.equal(feed[2].kind, 'group');
-    assert.equal(feed[2].action_bucket, 'recurring_created');
-    assert.equal(formatActivityAgentLabel(feed[2]), 'via AI');
+    const [f0, f1, f2] = feed;
+    assertGroup(f0);
+    assert.equal(f0.action_bucket, 'recurring_created_and_linked');
+    assert.equal(formatActivityAgentLabel(f0), 'via Gemini');
+    assertGroup(f1);
+    assert.equal(f1.action_bucket, 'recurring_created_and_linked');
+    assert.equal(formatActivityAgentLabel(f1), null);
+    assertGroup(f2);
+    assert.equal(f2.action_bucket, 'recurring_created');
+    assert.equal(formatActivityAgentLabel(f2), 'via AI');
   });
 });

@@ -112,7 +112,9 @@ describe('offlineCache', () => {
     const loaded = loadOfflineSnapshot('u_alex');
     assert.ok(loaded);
     assert.equal(loaded.user.email, '');
-    assert.equal(loaded.group.members[0].email, '');
+    const [firstMember] = loaded.group.members;
+    assert.ok(firstMember);
+    assert.equal(firstMember.email, '');
     assert.equal(loaded.ledger.settled_items.length, 100);
     assert.equal(loaded.ledger.settled_has_more, true);
     assert.equal(loadOfflineSnapshot('u_other'), null);

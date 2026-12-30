@@ -143,7 +143,9 @@ describe('buildSavedSplitDraft & buildDuplicateExpenseDraft (#346)', () => {
       twoMembers,
       'USD',
     );
-    assert.equal(savedForEdit.items[0].id, 'srv-1');
+    const [saved0] = savedForEdit.items;
+    assert.ok(saved0);
+    assert.equal(saved0.id, 'srv-1');
 
     const prefill = buildDuplicateExpenseDraft(
       {
@@ -214,13 +216,18 @@ describe('buildSavedSplitDraft & buildDuplicateExpenseDraft (#346)', () => {
       assert.equal(item.id, undefined);
       assert.match(item.key, /^dup-item-/);
     }
-    assert.deepEqual(prefill.splitDraft.items[0].assignedUserIds, ['u1']);
-    assert.equal(prefill.splitDraft.items[0].category, '');
-    assert.equal(prefill.splitDraft.items[1].category, '');
-    assert.equal(prefill.splitDraft.items[2].dollars, '-5.00');
-    assert.equal(prefill.splitDraft.items[2].allocationMode, 'proportional');
-    assert.equal(prefill.splitDraft.items[3].category, 'Household');
-    assert.equal(prefill.splitDraft.items[3].allocationMode, 'proportional');
+    const [p0, p1, p2, p3] = prefill.splitDraft.items;
+    assert.ok(p0);
+    assert.ok(p1);
+    assert.ok(p2);
+    assert.ok(p3);
+    assert.deepEqual(p0.assignedUserIds, ['u1']);
+    assert.equal(p0.category, '');
+    assert.equal(p1.category, '');
+    assert.equal(p2.dollars, '-5.00');
+    assert.equal(p2.allocationMode, 'proportional');
+    assert.equal(p3.category, 'Household');
+    assert.equal(p3.allocationMode, 'proportional');
 
     const compiled = compileSplitDraft(prefill.splitDraft, twoMembers, null, 'USD', 'u2');
     assert.equal(compiled.error, undefined);
@@ -383,7 +390,9 @@ describe('buildSavedSplitDraft & buildDuplicateExpenseDraft (#346)', () => {
     );
     assert.equal(withStoredItems.mode, 'equal');
     assert.equal(withStoredItems.includeItems, true);
-    assert.equal(withStoredItems.items[0].id, 'stored-1');
+    const [stored0] = withStoredItems.items;
+    assert.ok(stored0);
+    assert.equal(stored0.id, 'stored-1');
     assert.equal(withStoredItems.taxDollars, '1.00');
     assert.equal(withStoredItems.tipDollars, '2.00');
   });
@@ -432,9 +441,12 @@ describe('buildSavedSplitDraft & buildDuplicateExpenseDraft (#346)', () => {
       '2026-12-28',
     );
 
-    assert.equal(prefill.splitDraft.items[0].category, '');
-    assert.equal(prefill.splitDraft.items[1].allocationMode, 'proportional');
-    assert.equal(prefill.splitDraft.items[1].category, 'Groceries');
+    const [p0, p1] = prefill.splitDraft.items;
+    assert.ok(p0);
+    assert.ok(p1);
+    assert.equal(p0.category, '');
+    assert.equal(p1.allocationMode, 'proportional');
+    assert.equal(p1.category, 'Groceries');
   });
 
   it('sets overrideSplit for personal and exact splits', () => {
@@ -597,6 +609,8 @@ describe('buildSavedSplitDraft & buildDuplicateExpenseDraft (#346)', () => {
     assert.equal(defaultWithStored.overrideSplit, false);
     assert.equal(defaultWithStored.openMoreOptions, true);
     assert.equal(defaultWithStored.splitDraft.includeItems, true);
-    assert.equal(defaultWithStored.splitDraft.items[0].id, undefined);
+    const [defaultItem0] = defaultWithStored.splitDraft.items;
+    assert.ok(defaultItem0);
+    assert.equal(defaultItem0.id, undefined);
   });
 });

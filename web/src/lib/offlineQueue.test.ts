@@ -81,18 +81,22 @@ describe('offlineQueue', () => {
 
     const loaded = loadOfflineQueue('u_alex');
     assert.equal(loaded.length, 1);
-    assert.equal(loaded[0].id, res.item.id);
-    assert.equal(loaded[0].summary.amountMinor, 4520);
-    assert.equal(loaded[0].summary.splitMode, 'equal');
+    const [loaded0] = loaded;
+    assert.ok(loaded0);
+    assert.equal(loaded0.id, res.item.id);
+    assert.equal(loaded0.summary.amountMinor, 4520);
+    assert.equal(loaded0.summary.splitMode, 'equal');
 
     const updated = updateQueuedExpense('u_alex', res.item.id, {
       payload: samplePayload({ amount_minor: 5000, description: 'Updated groceries' }),
       groupCurrency: 'USD',
       fxPending: true,
     });
-    assert.equal(updated[0].summary.amountMinor, 5000);
-    assert.equal(updated[0].summary.description, 'Updated groceries');
-    assert.equal(updated[0].fxPending, true);
+    const [updated0] = updated;
+    assert.ok(updated0);
+    assert.equal(updated0.summary.amountMinor, 5000);
+    assert.equal(updated0.summary.description, 'Updated groceries');
+    assert.equal(updated0.fxPending, true);
 
     const afterRemove = removeQueuedExpense('u_alex', res.item.id);
     assert.equal(afterRemove.length, 0);
@@ -124,7 +128,9 @@ describe('offlineQueue', () => {
     if (!res.ok) return;
     updateQueuedExpense('u_alex', res.item.id, { status: 'syncing' });
     const reloaded = loadOfflineQueue('u_alex');
-    assert.equal(reloaded[0].status, 'pending');
+    const [reloaded0] = reloaded;
+    assert.ok(reloaded0);
+    assert.equal(reloaded0.status, 'pending');
   });
 
   it('enforces max queue cap and recovers from corrupt storage JSON', () => {
@@ -250,9 +256,11 @@ describe('offlineQueue', () => {
 
     const remaining = loadOfflineQueue('u_alex');
     assert.equal(remaining.length, 1);
-    assert.equal(remaining[0].status, 'failed');
-    assert.equal(remaining[0].errorMessage, 'FX rate lookup failed');
-    assert.equal(remaining[0].attempts, 1);
+    const [rem0] = remaining;
+    assert.ok(rem0);
+    assert.equal(rem0.status, 'failed');
+    assert.equal(rem0.errorMessage, 'FX rate lookup failed');
+    assert.equal(rem0.attempts, 1);
   });
 
   it('pauses without dropping items on network errors and 401', async () => {
@@ -280,8 +288,11 @@ describe('offlineQueue', () => {
     });
     assert.equal(netRes.pausedReason, 'network');
     assert.equal(netCalls, 1);
-    assert.equal(loadOfflineQueue('u_alex').length, 2);
-    assert.equal(loadOfflineQueue('u_alex')[0].status, 'pending');
+    const netQueue = loadOfflineQueue('u_alex');
+    assert.equal(netQueue.length, 2);
+    const [net0] = netQueue;
+    assert.ok(net0);
+    assert.equal(net0.status, 'pending');
 
     let authCalls = 0;
     let unauthorizedCalled = false;
@@ -299,8 +310,11 @@ describe('offlineQueue', () => {
     assert.equal(authRes.pausedReason, 'unauthorized');
     assert.equal(authCalls, 1);
     assert.equal(unauthorizedCalled, true);
-    assert.equal(loadOfflineQueue('u_alex').length, 2);
-    assert.equal(loadOfflineQueue('u_alex')[0].status, 'pending');
+    const authQueue = loadOfflineQueue('u_alex');
+    assert.equal(authQueue.length, 2);
+    const [auth0] = authQueue;
+    assert.ok(auth0);
+    assert.equal(auth0.status, 'pending');
   });
 
   it('pauses without failing items on 5xx and 429 server errors', async () => {
@@ -331,8 +345,11 @@ describe('offlineQueue', () => {
       assert.equal(calls, 1);
       const q = loadOfflineQueue('u_alex');
       assert.equal(q.length, 2);
-      assert.equal(q[0].status, 'pending');
-      assert.equal(q[1].status, 'pending');
+      const [q0, q1] = q;
+      assert.ok(q0);
+      assert.ok(q1);
+      assert.equal(q0.status, 'pending');
+      assert.equal(q1.status, 'pending');
     }
   });
 
@@ -487,7 +504,9 @@ describe('offlineQueue', () => {
       const updated = updateQueuedExpense('u_alex', one.item.id, {
         payload: samplePayload({ description: 'Changed' }),
       });
-      assert.equal(updated[0].summary.description, 'Original');
+      const [updated0] = updated;
+      assert.ok(updated0);
+      assert.equal(updated0.summary.description, 'Original');
 
       const removed = removeQueuedExpense('u_alex', one.item.id);
       assert.equal(removed.length, 1);
