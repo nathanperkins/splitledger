@@ -26,12 +26,12 @@ Turn a pasted batch of emailed order confirmations, credit card alerts, or bank-
    - Call `list_suggestions` (`group_id`; optionally pass `payee` or `description` to receive a `suggested` `{ category, icon, tags }` object) for frequent `tags`, `metadata_keys`, and contextual category hints when helpful.
    - Optionally call `list_recurring_bills` (`group_id`) if any pasted alert looks like a scheduled subscription or fixed bill (so you can confirm a due bill via `confirm_recurring_bill` with `expected_run_date` from `next_run_date` instead of creating a duplicate expense).
 
-3. **Run batch duplicate checks and window-aware matching before asking for confirmation**
-   - Check `mcp_window.rolling_cutoff_date` before flagging older rows as missing: if an unmatched statement row has a `date` earlier than `mcp_window.rolling_cutoff_date` (and `check_duplicate_expenses` does not return a `{ "outside_mcp_window": true }` match), label it **out-of-window** instead of **missing**.
-   - For charges matching the target group's `primary_currency`, call `check_duplicate_expenses` with `candidates: [{ date, amount, currency, payee, description }]` (1–25 per call).
-   - Skip `check_duplicate_expenses` only for foreign-currency items (`currency != primary_currency`), noting that FX conversion happens when creating the expense.
-   - Call `search_expenses` (`group_id`, `query`, optional `date_from`/`date_to`) to check existing entries by merchant or `order_id` in `metadata` (for split shipments / combined retailer orders) and to locate matching parent expenses inside `mcp_window` before proposing `add_refunds` or `update_expenses`.
-   - Surface every match clearly — including `{ "outside_mcp_window": true }` redacted matches — and highlight any charge that looks like a due recurring bill.
+3. **Run batch reconciliation checks and window-aware matching before asking for confirmation**
+   - Call `check_duplicate_expenses` with `candidates: [{ kind?, date, amount, currency, payee, description, order_id?, external_id? }]` (1–25 per call):
+     - For **charges** (`kind: "debit"`, default), include foreign-currency charges too (matched against `original_amount_minor`/`original_currency` and `order_id`/`external_id`), and inspect `recurring_hints`, `amount_diff_formatted`, `refund_count`, and `candidate_before_rolling_cutoff`.
+     - For **refunds / credits** (`kind: "refund"`, group `primary_currency` only), inspect both `existing_refund_matches` and `refund_parent_candidates` (falling back to `search_expenses` only when needed).
+   - Check `mcp_window.rolling_cutoff_date` / `candidate_before_rolling_cutoff` before flagging older rows as missing: if an unmatched statement row has a `date` earlier than `mcp_window.rolling_cutoff_date` (and `check_duplicate_expenses` does not return a `{ "outside_mcp_window": true }` match), label it **out-of-window** instead of **missing**.
+   - Surface every match clearly — including `{ "outside_mcp_window": true }` redacted matches and any `candidate_before_rolling_cutoff: true` warnings — and highlight any charge that matches a due recurring bill.
 
 4. **Confirm the entire batch in one concise audit diff table**
    - Present a compact numbered 3-column audit diff review table (`Statement Row | Candidate SplitLedger Entry | Recommended Action`) covering proposed actions (`add_expenses`, `update_expenses`, `add_refunds`, `confirm_recurring_bill`, **out-of-window** for unmatched rows before `mcp_window.rolling_cutoff_date`, or **skip** for duplicates/pending holds).

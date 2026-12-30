@@ -244,6 +244,11 @@ body { padding: 8px; }
   color: var(--text);
   border-color: var(--border);
 }
+.sum-pill.parent {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
 .cand-list {
   list-style: none;
   margin: 0;
@@ -260,6 +265,7 @@ body { padding: 8px; }
 }
 .cand-card.is-exact { border-color: var(--terra); }
 .cand-card.is-possible { border-color: var(--warn-border); }
+.cand-card.is-parent { border-color: var(--emerald); }
 .cand-card.is-new { border-left: 3px solid var(--emerald); }
 .cand-card.is-outside { border-left: 3px solid var(--muted); }
 .cand-card.is-failed { border-color: var(--terra); }
@@ -302,7 +308,7 @@ body { padding: 8px; }
   color: var(--gold-text);
   border-color: var(--warn-border);
 }
-.match-badge.new {
+.match-badge.new, .match-badge.parent {
   background: var(--emerald-soft);
   color: var(--emerald);
   border-color: var(--emerald);
@@ -400,6 +406,75 @@ body { padding: 8px; }
   font-size: 12px;
   color: var(--emerald);
   font-weight: 600;
+}
+.head-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.kind-badge, .cutoff-badge, .reason-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.kind-badge.refund {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.cutoff-badge {
+  background: var(--subtle);
+  color: var(--text);
+  border-color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.reason-pill {
+  align-self: flex-start;
+}
+.reason-pill.exact {
+  background: var(--terra-soft);
+  color: var(--terra);
+  border-color: var(--terra);
+}
+.reason-pill.fx {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald);
+}
+.reason-pill.near {
+  background: var(--gold-soft);
+  color: var(--gold-text);
+  border-color: var(--warn-border);
+}
+.recurring-hint {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--emerald);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sub-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sub-section + .sub-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
 }
 .inline-link {
   font-size: 11px;
@@ -579,8 +654,50 @@ body { padding: 8px; }
     return null;
   }
 
+  function isExactReason(reason) {
+    return reason === 'exact_fingerprint' || reason === 'order_id_match';
+  }
+
+  function reasonBadgeInfo(reason) {
+    if (reason === 'order_id_match') return { cls: 'exact', label: 'Order ID' };
+    if (reason === 'fx_original_match') return { cls: 'fx', label: 'FX Original' };
+    if (reason === 'near_amount_same_merchant') return { cls: 'near', label: 'Near Amount' };
+    if (reason === 'exact_fingerprint') return { cls: 'exact', label: 'Exact' };
+    return null;
+  }
+
   function classifyCandidate(res) {
     if (res.status === 'failed' || res.error) return 'failed';
+    if (res.kind === 'refund') {
+      var existingRefunds = Array.isArray(res.existing_refund_matches) ? res.existing_refund_matches : [];
+      var parentCandidates = Array.isArray(res.refund_parent_candidates) ? res.refund_parent_candidates : [];
+      if (existingRefunds.length > 0) {
+        var allExistingOutside = true;
+        var hasExactRefund = false;
+        for (var r = 0; r < existingRefunds.length; r++) {
+          var er = existingRefunds[r] || {};
+          if (er.outside_mcp_window !== true) {
+            allExistingOutside = false;
+            if (isExactReason(er.reason)) hasExactRefund = true;
+          }
+        }
+        if (hasExactRefund) return 'exact';
+        if (allExistingOutside) {
+          for (var p = 0; p < parentCandidates.length; p++) {
+            if ((parentCandidates[p] || {}).outside_mcp_window !== true) return 'parent';
+          }
+          return 'outside';
+        }
+        return 'possible';
+      }
+      if (parentCandidates.length > 0) {
+        for (var k = 0; k < parentCandidates.length; k++) {
+          if ((parentCandidates[k] || {}).outside_mcp_window !== true) return 'parent';
+        }
+        return 'outside';
+      }
+      return 'new';
+    }
     var matches = Array.isArray(res.matches) ? res.matches : [];
     if (matches.length === 0) return 'new';
     var allOutside = true;
@@ -589,7 +706,7 @@ body { padding: 8px; }
       var m = matches[i] || {};
       if (m.outside_mcp_window !== true) {
         allOutside = false;
-        if (m.reason === 'exact_fingerprint') hasExact = true;
+        if (isExactReason(m.reason)) hasExact = true;
       }
     }
     if (hasExact) return 'exact';
@@ -600,9 +717,75 @@ body { padding: 8px; }
   function statusLabel(state) {
     if (state === 'exact') return 'Exact';
     if (state === 'possible') return 'Possible';
+    if (state === 'parent') return 'Parent matched';
     if (state === 'outside') return 'Outside window';
     if (state === 'failed') return 'Invalid';
     return 'New';
+  }
+
+  function renderRedactedMatch(kindText) {
+    var redacted = el('div', 'match-item is-outside');
+    redacted.appendChild(el('div', 'entry-title', 'Outside visibility window'));
+    redacted.appendChild(el('div', 'redacted-note', 'A matching ' + kindText + ' exists outside your MCP visibility window. Details are redacted for privacy \u2014 check SplitLedger directly before logging.'));
+    return redacted;
+  }
+
+  function renderExpenseMatchItem(m, linkLabel) {
+    if (m.outside_mcp_window === true) {
+      return renderRedactedMatch('expense');
+    }
+    var exact = isExactReason(m.reason);
+    var mBox = el('div', 'match-item ' + (exact ? 'is-exact' : 'is-possible'));
+    var badgeInfo = reasonBadgeInfo(m.reason);
+    if (badgeInfo) mBox.appendChild(el('span', 'reason-pill ' + badgeInfo.cls, badgeInfo.label));
+    var mTop = el('div', 'entry-top');
+    mTop.appendChild(el('span', 'entry-title', m.payee || m.description || 'Existing expense'));
+    if (m.amount_formatted) mTop.appendChild(el('span', 'entry-amt', m.amount_formatted));
+    mBox.appendChild(mTop);
+    var mMeta = [];
+    if (m.expense_date) mMeta.push(m.expense_date);
+    if (m.paid_by_name) mMeta.push('Paid by ' + m.paid_by_name);
+    if (m.original_amount_formatted) mMeta.push('Orig ' + m.original_amount_formatted);
+    if (m.amount_diff_formatted) mMeta.push('\u0394 ' + m.amount_diff_formatted);
+    if (m.amount_gap_formatted) mMeta.push('Gap ' + m.amount_gap_formatted);
+    if (mMeta.length > 0) mBox.appendChild(el('div', 'entry-meta', mMeta.join(' \u00b7 ')));
+    if (m.payee && m.description && m.description !== m.payee) {
+      mBox.appendChild(el('div', 'entry-meta', m.description));
+    }
+    if (m.reason_label) {
+      mBox.appendChild(el('div', 'reason-text', m.reason_label));
+    }
+    var mLink = makeLink(m.url, linkLabel || 'View existing \u2197', 'inline-link');
+    if (mLink) mBox.appendChild(mLink);
+    return mBox;
+  }
+
+  function renderExistingRefundItem(rf) {
+    if (rf.outside_mcp_window === true) {
+      return renderRedactedMatch('refund');
+    }
+    var exact = isExactReason(rf.reason);
+    var rBox = el('div', 'match-item ' + (exact ? 'is-exact' : 'is-possible'));
+    var badgeInfo = reasonBadgeInfo(rf.reason);
+    if (badgeInfo) rBox.appendChild(el('span', 'reason-pill ' + badgeInfo.cls, badgeInfo.label));
+    var rTop = el('div', 'entry-top');
+    rTop.appendChild(el('span', 'entry-title', rf.parent_payee || rf.description || 'Existing refund'));
+    if (rf.amount_formatted) rTop.appendChild(el('span', 'entry-amt', rf.amount_formatted));
+    rBox.appendChild(rTop);
+    var rMeta = [];
+    if (rf.refund_date) rMeta.push(rf.refund_date);
+    if (rf.status) rMeta.push(rf.status);
+    if (rf.received_by_name) rMeta.push('Received by ' + rf.received_by_name);
+    if (rMeta.length > 0) rBox.appendChild(el('div', 'entry-meta', rMeta.join(' \u00b7 ')));
+    if (rf.description && rf.description !== rf.parent_payee) {
+      rBox.appendChild(el('div', 'entry-meta', rf.description));
+    }
+    if (rf.reason_label) {
+      rBox.appendChild(el('div', 'reason-text', rf.reason_label));
+    }
+    var rLink = makeLink(rf.url, 'View parent \u2197', 'inline-link');
+    if (rLink) rBox.appendChild(rLink);
+    return rBox;
   }
 
   function renderError(msg) {
@@ -617,19 +800,31 @@ body { padding: 8px; }
 
   function renderCandidateCard(res, idx) {
     var state = classifyCandidate(res);
+    var isRefund = res.kind === 'refund';
     var matches = Array.isArray(res.matches) ? res.matches : [];
+    var existingRefunds = Array.isArray(res.existing_refund_matches) ? res.existing_refund_matches : [];
+    var parentCandidates = Array.isArray(res.refund_parent_candidates) ? res.refund_parent_candidates : [];
+    var recurringHints = Array.isArray(res.recurring_hints) ? res.recurring_hints : [];
+    var hasRightPane = isRefund ? (existingRefunds.length > 0 || parentCandidates.length > 0) : matches.length > 0;
+
     var li = el('li', 'cand-card is-' + state);
 
     var head = el('div', 'cand-head');
     var displayIdx = typeof res.index === 'number' ? res.index + 1 : idx + 1;
     head.appendChild(el('span', 'cand-index', 'Candidate #' + displayIdx));
-    head.appendChild(el('span', 'match-badge ' + state, statusLabel(state)));
+    var badges = el('div', 'head-badges');
+    if (isRefund) badges.appendChild(el('span', 'kind-badge refund', 'Refund'));
+    if (res.candidate_before_rolling_cutoff === true) {
+      badges.appendChild(el('span', 'cutoff-badge', 'Before rolling window'));
+    }
+    badges.appendChild(el('span', 'match-badge ' + state, statusLabel(state)));
+    head.appendChild(badges);
     li.appendChild(head);
 
-    var grid = el('div', 'compare-grid' + (matches.length > 0 ? ' has-matches' : ''));
+    var grid = el('div', 'compare-grid' + (hasRightPane ? ' has-matches' : ''));
 
     var left = el('div', 'pane pane-candidate');
-    left.appendChild(el('div', 'pane-label', 'Statement candidate'));
+    left.appendChild(el('div', 'pane-label', isRefund ? 'Refund candidate' : 'Statement candidate'));
     var cTop = el('div', 'entry-top');
     cTop.appendChild(el('span', 'entry-title', res.payee || res.description || 'Unnamed candidate'));
     var cAmt = res.amount_formatted || res.amount || '';
@@ -646,40 +841,48 @@ body { padding: 8px; }
     if (state === 'failed') {
       left.appendChild(el('div', 'err-text', res.message || res.error || 'Invalid candidate input.'));
     } else if (state === 'new') {
-      left.appendChild(el('div', 'new-note', 'No matching existing expenses found.'));
+      left.appendChild(el('div', 'new-note', isRefund ? 'No matching refunds or eligible parents found.' : 'No matching existing expenses found.'));
+    }
+    for (var h = 0; h < recurringHints.length; h++) {
+      var rh = recurringHints[h] || {};
+      var hBox = el('div', 'recurring-hint');
+      var hTitle = 'Recurring bill hint: ' + (rh.payee || rh.description || 'Scheduled bill');
+      if (rh.amount_formatted) hTitle += ' (' + rh.amount_formatted + ')';
+      hBox.appendChild(el('strong', '', hTitle));
+      var hMeta = [];
+      if (rh.frequency) hMeta.push(rh.frequency);
+      if (rh.next_run_date) hMeta.push('next due ' + rh.next_run_date);
+      if (rh.amount_diff_formatted) hMeta.push('\u0394 ' + rh.amount_diff_formatted);
+      if (hMeta.length > 0) hBox.appendChild(el('span', '', hMeta.join(' \u00b7 ')));
+      var hLink = makeLink(rh.url, 'View rule \u2197', 'inline-link');
+      if (hLink) hBox.appendChild(hLink);
+      left.appendChild(hBox);
     }
     grid.appendChild(left);
 
-    if (matches.length > 0) {
+    if (hasRightPane) {
       var right = el('div', 'pane');
-      right.appendChild(el('div', 'pane-label', 'Matched existing (' + matches.length + ')'));
-      for (var i = 0; i < matches.length; i++) {
-        var m = matches[i] || {};
-        if (m.outside_mcp_window === true) {
-          var redacted = el('div', 'match-item is-outside');
-          redacted.appendChild(el('div', 'entry-title', 'Outside visibility window'));
-          redacted.appendChild(el('div', 'redacted-note', 'A matching expense exists outside your MCP visibility window. Details are redacted for privacy \u2014 check SplitLedger directly before logging.'));
-          right.appendChild(redacted);
-        } else {
-          var isExact = m.reason === 'exact_fingerprint';
-          var mBox = el('div', 'match-item ' + (isExact ? 'is-exact' : 'is-possible'));
-          var mTop = el('div', 'entry-top');
-          mTop.appendChild(el('span', 'entry-title', m.payee || m.description || 'Existing expense'));
-          if (m.amount_formatted) mTop.appendChild(el('span', 'entry-amt', m.amount_formatted));
-          mBox.appendChild(mTop);
-          var mMeta = [];
-          if (m.expense_date) mMeta.push(m.expense_date);
-          if (m.paid_by_name) mMeta.push('Paid by ' + m.paid_by_name);
-          if (mMeta.length > 0) mBox.appendChild(el('div', 'entry-meta', mMeta.join(' \u00b7 ')));
-          if (m.payee && m.description && m.description !== m.payee) {
-            mBox.appendChild(el('div', 'entry-meta', m.description));
+      if (isRefund) {
+        if (existingRefunds.length > 0) {
+          var erSec = el('div', 'sub-section');
+          erSec.appendChild(el('div', 'pane-label', 'Existing refunds (' + existingRefunds.length + ')'));
+          for (var r = 0; r < existingRefunds.length; r++) {
+            erSec.appendChild(renderExistingRefundItem(existingRefunds[r] || {}));
           }
-          if (m.reason_label) {
-            mBox.appendChild(el('div', 'reason-text', m.reason_label));
+          right.appendChild(erSec);
+        }
+        if (parentCandidates.length > 0) {
+          var pcSec = el('div', 'sub-section');
+          pcSec.appendChild(el('div', 'pane-label', 'Parent expense candidates (' + parentCandidates.length + ')'));
+          for (var p = 0; p < parentCandidates.length; p++) {
+            pcSec.appendChild(renderExpenseMatchItem(parentCandidates[p] || {}, 'View parent \u2197'));
           }
-          var mLink = makeLink(m.url, 'View existing \u2197', 'inline-link');
-          if (mLink) mBox.appendChild(mLink);
-          right.appendChild(mBox);
+          right.appendChild(pcSec);
+        }
+      } else {
+        right.appendChild(el('div', 'pane-label', 'Matched existing (' + matches.length + ')'));
+        for (var i = 0; i < matches.length; i++) {
+          right.appendChild(renderExpenseMatchItem(matches[i] || {}, 'View existing \u2197'));
         }
       }
       grid.appendChild(right);
@@ -703,11 +906,11 @@ body { padding: 8px; }
     }
 
     var results = Array.isArray(data.results) ? data.results : [];
-    var counts = { exact: 0, possible: 0, outside: 0, new: 0, failed: 0 };
+    var counts = { exact: 0, possible: 0, parent: 0, outside: 0, new: 0, failed: 0 };
     for (var i = 0; i < results.length; i++) {
       counts[classifyCandidate(results[i] || {})]++;
     }
-    var hasReview = counts.exact > 0 || counts.possible > 0 || counts.outside > 0 || counts.failed > 0;
+    var hasReview = counts.exact > 0 || counts.possible > 0 || counts.parent > 0 || counts.outside > 0 || counts.failed > 0;
     appEl.classList.toggle('is-warning', hasReview);
 
     if (results.length === 0) {
@@ -733,6 +936,7 @@ body { padding: 8px; }
       var strip = el('div', 'summary-strip');
       if (counts.exact > 0) strip.appendChild(el('span', 'sum-pill exact', counts.exact + ' exact'));
       if (counts.possible > 0) strip.appendChild(el('span', 'sum-pill possible', counts.possible + ' possible'));
+      if (counts.parent > 0) strip.appendChild(el('span', 'sum-pill parent', counts.parent + ' parent matched'));
       if (counts.outside > 0) strip.appendChild(el('span', 'sum-pill outside', counts.outside + ' outside window'));
       if (counts.new > 0) strip.appendChild(el('span', 'sum-pill new', counts.new + ' new'));
       if (counts.failed > 0) strip.appendChild(el('span', 'sum-pill failed', counts.failed + ' invalid'));
