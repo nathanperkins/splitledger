@@ -1,0 +1,233 @@
+import {
+  type ExpenseDetailDTO,
+  type GroupMemberDTO,
+  type RecurringRuleDTO,
+} from '../../api/client';
+import { formatRefundTitle } from '../../lib/expenseLabel';
+import { formatMinor, type SupportedCurrency } from '../../lib/money';
+import { CreateRecurringDialog } from '../recurring/CreateRecurringDialog';
+import { ConfirmDialog, DiscardChangesDialog } from '../ui/ConfirmDialog';
+import { AddRefundDialog } from './AddRefundDialog';
+import { ConvertToRefundDialog } from './ConvertToRefundDialog';
+
+interface ItemDetailDialogsProps {
+  groupId: string;
+  groupCurrency: SupportedCurrency;
+  detail: ExpenseDetailDTO;
+  members: GroupMemberDTO[];
+  categoryList: string[];
+  groupCategoryIcons?: Record<string, string>;
+  suggestedTags: string[];
+  currentUserId: string;
+  isDeleted: boolean;
+  expenseTitle: string;
+  linkedRuleId: string;
+  linkedRuleTitle: string;
+  offline: boolean;
+  addRefundOpen: boolean;
+  onCloseAddRefund: () => void;
+  onRefundCreated: () => void;
+  convertToRefundOpen: boolean;
+  onCloseConvertToRefund: () => void;
+  onMutated: () => void;
+  onConvertedToRefund?: (parentExpenseId: string, refundId?: string) => void;
+  onRefreshDetail: () => void;
+  createRecurringOpen: boolean;
+  onCloseCreateRecurring: () => void;
+  onRecurringCreated: (result: {
+    rule: RecurringRuleDTO;
+    linkedExpense?: ExpenseDetailDTO | null;
+  }) => void;
+  confirmDeleteExpenseOpen: boolean;
+  mutatingDelete: boolean;
+  deleteExpenseError: string;
+  onConfirmDeleteExpense: () => void;
+  onCancelDeleteExpense: () => void;
+  pendingDeleteRefund: ExpenseDetailDTO['refunds'][number] | null;
+  mutatingRefundIds: Set<string>;
+  deleteRefundError: string;
+  onConfirmDeleteRefund: (refundId: string) => void;
+  onCancelDeleteRefund: () => void;
+  confirmUnlinkRuleOpen: boolean;
+  mutatingRecurringLink: boolean;
+  unlinkRuleError: string;
+  onConfirmUnlinkRule: () => void;
+  onCancelUnlinkRule: () => void;
+  pendingDiscardAction: 'cancel' | 'back' | null;
+  onKeepEditing: () => void;
+  onDiscardChanges: () => void;
+}
+
+export function ItemDetailDialogs({
+  groupId,
+  groupCurrency,
+  detail,
+  members,
+  categoryList,
+  groupCategoryIcons,
+  suggestedTags,
+  currentUserId,
+  isDeleted,
+  expenseTitle,
+  linkedRuleId,
+  linkedRuleTitle,
+  offline,
+  addRefundOpen,
+  onCloseAddRefund,
+  onRefundCreated,
+  convertToRefundOpen,
+  onCloseConvertToRefund,
+  onMutated,
+  onConvertedToRefund,
+  onRefreshDetail,
+  createRecurringOpen,
+  onCloseCreateRecurring,
+  onRecurringCreated,
+  confirmDeleteExpenseOpen,
+  mutatingDelete,
+  deleteExpenseError,
+  onConfirmDeleteExpense,
+  onCancelDeleteExpense,
+  pendingDeleteRefund,
+  mutatingRefundIds,
+  deleteRefundError,
+  onConfirmDeleteRefund,
+  onCancelDeleteRefund,
+  confirmUnlinkRuleOpen,
+  mutatingRecurringLink,
+  unlinkRuleError,
+  onConfirmUnlinkRule,
+  onCancelUnlinkRule,
+  pendingDiscardAction,
+  onKeepEditing,
+  onDiscardChanges,
+}: ItemDetailDialogsProps) {
+  return (
+    <>
+      <AddRefundDialog
+        open={addRefundOpen}
+        onClose={onCloseAddRefund}
+        groupId={groupId}
+        expense={detail}
+        members={members}
+        currentUserId={currentUserId}
+        onCreated={onRefundCreated}
+      />
+
+      <ConvertToRefundDialog
+        open={convertToRefundOpen && !isDeleted && detail.refunds.length === 0}
+        onClose={onCloseConvertToRefund}
+        groupId={groupId}
+        expense={detail}
+        members={members}
+        onConverted={(result) => {
+          onCloseConvertToRefund();
+          onMutated();
+          if (onConvertedToRefund) {
+            onConvertedToRefund(result.parent_expense_id, result.refund_id || undefined);
+          } else {
+            onRefreshDetail();
+          }
+        }}
+      />
+
+      <CreateRecurringDialog
+        open={createRecurringOpen}
+        onClose={onCloseCreateRecurring}
+        groupId={groupId}
+        groupCurrency={groupCurrency}
+        members={members}
+        groupCategories={categoryList}
+        groupCategoryIcons={groupCategoryIcons}
+        suggestedTags={suggestedTags}
+        currentUserId={currentUserId}
+        sourceExpense={detail}
+        onCreated={onRecurringCreated}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteExpenseOpen && !isDeleted}
+        title="Delete expense?"
+        description={
+          <>
+            Delete <strong>{expenseTitle}</strong> ({formatMinor(detail.amount_minor, groupCurrency)})?{' '}
+            {detail.latest_snapshot || detail.settlement_status === 'settled'
+              ? 'Because this expense is already settled, deleting it will create an adjustment/reversal in the open cycle.'
+              : detail.settlement_status === 'partially_settled'
+                ? 'Because this expense is partially settled, deleting it will create an adjustment/reversal in the open cycle.'
+                : 'This will remove the expense and update group balances.'}{' '}
+            You can restore it afterwards.
+          </>
+        }
+        confirmLabel="Delete Expense"
+        confirmVariant="danger"
+        busy={mutatingDelete}
+        busyLabel="Deleting…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
+        error={deleteExpenseError}
+        onConfirm={onConfirmDeleteExpense}
+        onCancel={onCancelDeleteExpense}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteRefund !== null}
+        title="Delete refund?"
+        description={
+          pendingDeleteRefund ? (
+            <>
+              Delete{' '}
+              <strong>
+                {formatRefundTitle(pendingDeleteRefund.description, expenseTitle)}
+              </strong>{' '}
+              ({formatMinor(pendingDeleteRefund.amount_minor, groupCurrency)})?{' '}
+              {pendingDeleteRefund.status === 'pending'
+                ? 'This will remove the pending refund from this expense.'
+                : 'This will remove the refund credit from the group balance.'}{' '}
+              You can restore it from the Activity Log undo if needed.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete Refund"
+        confirmVariant="danger"
+        busy={pendingDeleteRefund ? mutatingRefundIds.has(pendingDeleteRefund.id) : false}
+        busyLabel="Deleting…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
+        error={deleteRefundError}
+        onConfirm={() => {
+          if (pendingDeleteRefund) {
+            onConfirmDeleteRefund(pendingDeleteRefund.id);
+          }
+        }}
+        onCancel={onCancelDeleteRefund}
+      />
+
+      <ConfirmDialog
+        open={confirmUnlinkRuleOpen && Boolean(linkedRuleId) && !isDeleted}
+        title="Unlink recurring bill?"
+        description={
+          <>
+            Unlink <strong>{expenseTitle}</strong> from <strong>{linkedRuleTitle}</strong>? The
+            expense itself and group balances are untouched, and you can re-link it later.
+          </>
+        }
+        confirmLabel="Unlink"
+        confirmVariant="danger"
+        busy={mutatingRecurringLink}
+        busyLabel="Unlinking…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
+        error={unlinkRuleError}
+        onConfirm={onConfirmUnlinkRule}
+        onCancel={onCancelUnlinkRule}
+      />
+
+      <DiscardChangesDialog
+        open={pendingDiscardAction !== null}
+        onKeepEditing={onKeepEditing}
+        onDiscard={onDiscardChanges}
+      />
+    </>
+  );
+}
