@@ -4,17 +4,20 @@ FROM node:26-alpine AS web-builder
 WORKDIR /src/web
 RUN npm install -g pnpm@12
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+	pnpm install --frozen-lockfile --store-dir=/pnpm/store
 COPY web/ ./
 RUN pnpm run build
 
 FROM golang:1.27-alpine AS go-builder
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+	go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN --mount=type=cache,target=/root/.cache/go-build \
+RUN --mount=type=cache,target=/go/pkg/mod \
+	--mount=type=cache,target=/root/.cache/go-build \
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/splitledger ./cmd/server
 
 FROM litestream/litestream:0.5.21-scratch AS litestream
