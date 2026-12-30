@@ -24,19 +24,10 @@ func MountSPA(r *chi.Mux, distDir string) {
 			return
 		}
 		cleaned := path.Clean("/" + req.URL.Path)
-		if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") {
-			http.NotFound(w, req)
-			return
-		}
-		if cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/") {
-			http.NotFound(w, req)
-			return
-		}
-		if cleaned == "/oauth" || strings.HasPrefix(cleaned, "/oauth/") {
-			http.NotFound(w, req)
-			return
-		}
-		if strings.HasPrefix(cleaned, "/.well-known/oauth-") {
+		if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") ||
+			cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/") ||
+			cleaned == "/oauth" || strings.HasPrefix(cleaned, "/oauth/") ||
+			strings.HasPrefix(cleaned, "/.well-known/oauth-") {
 			http.NotFound(w, req)
 			return
 		}
@@ -47,6 +38,8 @@ func MountSPA(r *chi.Mux, distDir string) {
 				if rel == "sw.js" {
 					w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 					w.Header().Set("Cache-Control", "no-cache")
+				} else if strings.HasPrefix(rel, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
 				fileServer.ServeHTTP(w, req)
 				return

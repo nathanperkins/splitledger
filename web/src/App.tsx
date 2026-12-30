@@ -10,6 +10,7 @@ import { MaintenanceAdminBanner, MaintenanceControlDialog } from './components/u
 import { AppDialogs } from './components/shell/AppDialogs';
 import { AppMainContent } from './components/shell/AppMainContent';
 import { AppTopBar, LiveRefreshPill } from './components/shell/AppShellChrome';
+import { AppUpdatePill } from './components/shell/AppUpdatePill';
 import {
   AuthLoadingScreen,
   InviteAcceptScreen,
@@ -18,8 +19,10 @@ import {
 } from './components/shell/AuthScreens';
 import { patchGroupMemberFromUser } from './components/shell/shellHelpers';
 import { useAppShell } from './components/shell/useAppShell';
+import { useAppUpdate } from './components/shell/useAppUpdate';
 
 export function App() {
+  const appUpdate = useAppUpdate();
   const {
     auth,
     setAuth,
@@ -469,6 +472,14 @@ export function App() {
         signOutConfirmDialog={signOutConfirmDialog}
       />
 
+      <AppUpdatePill
+        visible={appUpdate.updateAvailable}
+        isRefreshing={appUpdate.isRefreshing}
+        aboveLiveRefresh={pendingLiveUpdate}
+        topOpenDialog={topOpenDialog}
+        onRefresh={appUpdate.applyUpdate}
+        onDismiss={appUpdate.dismissUpdate}
+      />
       <LiveRefreshPill
         visible={pendingLiveUpdate}
         topOpenDialog={topOpenDialog}
