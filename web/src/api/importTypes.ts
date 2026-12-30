@@ -55,48 +55,22 @@ export type CommitImportDraftResponse = Omit<
   committed_settlements: SettlementDTO[];
 };
 
-export interface SplitwiseMemberInfo {
-  splitwise_user_id: number;
-  name: string;
-  email?: string;
-}
+export type RawSplitwiseGroupSummary = components['schemas']['SplitwiseGroupSummary'];
+export type RawSplitwiseInspectResponse = components['schemas']['SplitwiseInspectResponse'];
+export type RawSplitwiseBalancePreview = components['schemas']['SplitwiseBalancePreview'];
+export type RawSplitwiseParseResponse = components['schemas']['SplitwiseParseResponse'];
 
-export interface SplitwiseFriendSummary {
-  splitwise_user_id: number;
-  name: string;
-  email?: string;
-  expense_count: number;
-  settlement_count: number;
-  min_date?: string;
-  max_date?: string;
-  latest_settlement_date?: string;
-}
+export type SplitwiseMemberInfo = components['schemas']['SplitwiseMemberInfo'];
+export type SplitwiseFriendSummary = components['schemas']['SplitwiseFriendSummary'];
 
-export interface SplitwiseGroupSummary {
-  splitwise_group_id: number;
-  name: string;
-  expense_count: number;
-  settlement_count: number;
-  skipped_deleted_count: number;
-  skipped_non_usd_count: number;
-  currency_counts?: Record<string, number>;
-  min_date?: string;
-  max_date?: string;
-  latest_settlement_date?: string;
+export type SplitwiseGroupSummary = Omit<RawSplitwiseGroupSummary, 'members' | 'friends'> & {
   members: SplitwiseMemberInfo[];
-  friends?: SplitwiseFriendSummary[];
-}
+  friends?: SplitwiseFriendSummary[] | null;
+};
 
-export interface SplitwiseInspectResponse {
-  current_user?: SplitwiseMemberInfo;
+export type SplitwiseInspectResponse = Omit<RawSplitwiseInspectResponse, 'groups'> & {
   groups: SplitwiseGroupSummary[];
-  suggested_member_map: Record<string, string>;
-  target_group_currency?: string;
-  target_group_has_history: boolean;
-  active_expense_count: number;
-  settlement_count: number;
-  checkpoint_count: number;
-}
+};
 
 export interface SplitwiseMemberMappingAction {
   action: 'map' | 'create_stub' | 'skip';
@@ -104,28 +78,15 @@ export interface SplitwiseMemberMappingAction {
   name?: string;
 }
 
-export interface SplitwiseSkipStats {
-  deleted: number;
-  non_usd: number;
-  non_positive: number;
-  excluded_member: number;
-  multi_payer: number;
-  before_date_from: number;
-  after_date_to: number;
-  settlements: number;
-}
-
-export interface SplitwiseBalancePreview {
-  currency?: string;
-  pre_cutoff_balances: Record<string, number>;
-  expected_post_import_balances: Record<string, number>;
-  opening_balance_row_count: number;
+export type SplitwiseSkipStats = components['schemas']['SplitwiseSkipStats'];
+export type SplitwiseBalancePreview = Omit<RawSplitwiseBalancePreview, 'skipped'> & {
   skipped: SplitwiseSkipStats;
-  created_stub_user_ids: string[];
-  member_names: Record<string, string>;
-}
+};
 
-export interface SplitwiseParseResponse {
+export type SplitwiseParseResponse = Omit<
+  RawSplitwiseParseResponse,
+  'draft' | 'balance_preview'
+> & {
   draft: ImportDraftDTO;
   balance_preview: SplitwiseBalancePreview;
-}
+};

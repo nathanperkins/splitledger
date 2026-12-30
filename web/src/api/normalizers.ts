@@ -6,6 +6,8 @@ import type {
   RawImportDraftDTO,
   RawImportDraftRowDTO,
   RawImportDraftSummaryDTO,
+  RawSplitwiseInspectResponse,
+  SplitwiseInspectResponse,
 } from './importTypes.ts';
 import type {
   DefaultSplitConfigDTO,
@@ -246,4 +248,14 @@ export const normImportDraft = (raw: RawImportDraftDTO): ImportDraftDTO => ({
   warnings: raw.warnings ?? [],
   pending_stubs: raw.pending_stubs ?? undefined,
   rows: (raw.rows ?? []).map(normImportDraftRow),
+});
+
+export const normSplitwiseInspect = (
+  raw: RawSplitwiseInspectResponse,
+): SplitwiseInspectResponse => ({
+  ...raw,
+  groups: (raw.groups ?? []).map((g) => ({
+    ...g,
+    members: g.members ?? [],
+  })),
 });

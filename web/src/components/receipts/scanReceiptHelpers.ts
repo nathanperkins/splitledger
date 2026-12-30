@@ -211,8 +211,7 @@ export function buildDraftFromScan(
         matchedItemCat && matchedCat && matchedItemCat.toLowerCase() === matchedCat.toLowerCase()
           ? ''
           : matchedItemCat;
-      const rawAllocMode = (it as { allocation_mode?: string }).allocation_mode;
-      const isProp = rawAllocMode === 'proportional';
+      const isProp = it.allocation_mode === 'proportional';
       return {
         key: makeItemKey(),
         name: it.name,

@@ -8,7 +8,8 @@ import type {
   RawImportDraftDTO,
   RawListImportBatchItemsResponse,
   RawListImportDraftsResponse,
-  SplitwiseBalancePreview,
+  RawSplitwiseInspectResponse,
+  RawSplitwiseParseResponse,
   SplitwiseInspectResponse,
   SplitwiseMemberMappingAction,
   SplitwiseParseResponse,
@@ -19,6 +20,7 @@ import {
   normImportDraft,
   normImportDraftSummary,
   normRefund,
+  normSplitwiseInspect,
 } from './normalizers.ts';
 import type { components } from './schema';
 
@@ -91,7 +93,7 @@ export const importsApi = {
     if (!res.ok) {
       throw await readApiError(res, `Splitwise JSON inspect failed (HTTP ${res.status})`);
     }
-    return (await res.json()) as SplitwiseInspectResponse;
+    return normSplitwiseInspect((await res.json()) as RawSplitwiseInspectResponse);
   },
 
   parseSplitwiseJSON: async (
@@ -136,13 +138,10 @@ export const importsApi = {
     if (!res.ok) {
       throw await readApiError(res, `Splitwise JSON import failed (HTTP ${res.status})`);
     }
-    const raw = (await res.json()) as {
-      draft: RawImportDraftDTO;
-      balance_preview: SplitwiseBalancePreview;
-    };
+    const raw = (await res.json()) as RawSplitwiseParseResponse;
     return {
+      ...raw,
       draft: normImportDraft(raw.draft),
-      balance_preview: raw.balance_preview,
     };
   },
 
