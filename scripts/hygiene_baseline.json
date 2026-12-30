@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 79,
-      "reason": "Split 2438-line internal/api/spending_aggregation.go into 6 cohesive files (spending_aggregation.go, spending_aggregation_rows.go, spending_breakdowns.go, spending_period.go, spending_tags.go, spending_trends.go)"
+      "limit": 84,
+      "reason": "Split 2283-line internal/api/settlements.go into 6 cohesive files (settlements.go, settlements_ledger.go, settlements_create.go, settlements_settled_page.go, settlements_chronological.go, settlements_activity.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 50002,
-      "reason": "+119 lines for package headers, imports, and spendingAggregator scaffolding across 5 new files splitting internal/api/spending_aggregation.go (2438L -> 313L..592L)"
+      "limit": 50052,
+      "reason": "+50 lines for package headers and imports across 5 new files splitting internal/api/settlements.go (2283L -> 313L..560L)"
     },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 33,
@@ -37,7 +37,6 @@
     "internal/api/recurring_export_test.go": 1125,
     "internal/api/recurring_management_test.go": 1218,
     "internal/api/refunds.go": 1942,
-    "internal/api/settlements.go": 2283,
     "internal/api/settlements_test.go": 1734,
     "internal/api/splitwise.go": 902,
     "internal/bdd/fx_steps_test.go": 1222,
