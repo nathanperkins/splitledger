@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -474,12 +473,7 @@ func (s *server) mcpGetRecurringBill(ctx context.Context, _ *mcp.CallToolRequest
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_recurring_bill failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load recurring bill")
+		return mapMCPTxError(err, "mcp get_recurring_bill failed", "failed to load recurring bill")
 	}
 
 	return mcpJSONResult(payload)
@@ -659,12 +653,7 @@ func (s *server) mcpListLinkableRecurringExpenses(ctx context.Context, _ *mcp.Ca
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp list_linkable_recurring_expenses failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list linkable recurring expenses")
+		return mapMCPTxError(err, "mcp list_linkable_recurring_expenses failed", "failed to list linkable recurring expenses")
 	}
 
 	return mcpJSONResult(payload)

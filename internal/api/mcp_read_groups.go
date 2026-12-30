@@ -443,12 +443,7 @@ func (s *server) mcpGetGroupSummary(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_group_summary failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group summary")
+		return mapMCPTxError(err, "mcp get_group_summary failed", "failed to load group summary")
 	}
 
 	return mcpJSONResult(payload)

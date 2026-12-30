@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -504,12 +503,7 @@ func (s *server) mcpListActivityEvents(ctx context.Context, _ *mcp.CallToolReque
 		if errors.Is(err, errMCPValidation) {
 			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
 		}
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp list_activity_events failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list activity events")
+		return mapMCPTxError(err, "mcp list_activity_events failed", "failed to list activity events")
 	}
 
 	return mcpJSONResult(payload)
@@ -677,12 +671,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp list_suggestions failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group suggestions")
+		return mapMCPTxError(err, "mcp list_suggestions failed", "failed to load group suggestions")
 	}
 
 	return mcpJSONResult(payload)
@@ -912,12 +901,7 @@ func (s *server) mcpListSettlements(ctx context.Context, _ *mcp.CallToolRequest,
 		if errors.Is(err, errMCPValidation) {
 			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
 		}
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp list_settlements failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list settlements")
+		return mapMCPTxError(err, "mcp list_settlements failed", "failed to list settlements")
 	}
 
 	return mcpJSONResult(payload)
@@ -1538,12 +1522,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_spending_summary failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load spending summary")
+		return mapMCPTxError(err, "mcp get_spending_summary failed", "failed to load spending summary")
 	}
 
 	return mcpJSONResult(payload)
@@ -1599,12 +1578,7 @@ func (s *server) mcpGetGroupBudgets(ctx context.Context, _ *mcp.CallToolRequest,
 		return err
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_group_budgets failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load group budgets")
+		return mapMCPTxError(err, "mcp get_group_budgets failed", "failed to load group budgets")
 	}
 
 	categories := make([]map[string]any, 0, len(status.Categories))

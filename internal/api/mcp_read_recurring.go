@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -154,12 +152,7 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp list_recurring_bills failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to list recurring bills")
+		return mapMCPTxError(err, "mcp list_recurring_bills failed", "failed to list recurring bills")
 	}
 
 	return mcpJSONResult(payload)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"math/big"
 	"slices"
@@ -628,12 +627,7 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update expense failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update expense")
+		return nil, mapTxError(err, "update expense failed", "failed to update expense")
 	}
 
 	if !res.NoOp {

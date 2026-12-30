@@ -571,12 +571,7 @@ func (s *server) createExpenseCore(ctx context.Context, in *createExpenseInput, 
 		if errors.Is(err, errMCPPossibleDuplicate) {
 			return nil, false, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, false, err
-		}
-		log.Printf("create expense failed: %v", err)
-		return nil, false, huma.Error500InternalServerError("failed to create expense")
+		return nil, false, mapTxError(err, "create expense failed", "failed to create expense")
 	}
 
 	if replayed {

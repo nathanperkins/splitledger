@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -281,12 +280,7 @@ func (s *server) bulkDetachExpensesFromRecurringWithGuard(ctx context.Context, i
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("bulk detach expenses from recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to unlink expenses from recurring bill")
+		return nil, mapTxError(err, "bulk detach expenses from recurring rule failed", "failed to unlink expenses from recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

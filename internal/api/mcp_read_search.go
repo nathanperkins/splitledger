@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -426,12 +425,7 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		if errors.Is(err, errMCPValidation) {
 			return mcpErrorResult("validation_error", strings.TrimPrefix(err.Error(), errMCPValidation.Error()+": "), nil)
 		}
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp search_expenses failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to search expenses")
+		return mapMCPTxError(err, "mcp search_expenses failed", "failed to search expenses")
 	}
 
 	return mcpJSONResult(payload)

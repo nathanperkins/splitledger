@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -100,12 +99,7 @@ func (s *server) createCommentWithGuard(ctx context.Context, in *createCommentIn
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("create comment failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to add comment")
+		return nil, mapTxError(err, "create comment failed", "failed to add comment")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

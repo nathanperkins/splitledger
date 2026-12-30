@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math/big"
 	"slices"
 	"strings"
@@ -1114,12 +1113,7 @@ func (s *server) mcpDeleteSettlement(ctx context.Context, _ *mcp.CallToolRequest
 			)
 			return mcpOutsideWindowLedgerResult(s.publicURL, groupID, msg, *outsideWin)
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp delete_settlement failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to delete settlement")
+		return mapMCPTxError(err, "mcp delete_settlement failed", "failed to delete settlement")
 	}
 
 	s.notifyGroupChanged(groupID)
@@ -1592,12 +1586,7 @@ func (s *server) mcpMergeTags(ctx context.Context, _ *mcp.CallToolRequest, in mc
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp merge_tags failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to merge tags")
+		return mapMCPTxError(err, "mcp merge_tags failed", "failed to merge tags")
 	}
 
 	status := "ok"
