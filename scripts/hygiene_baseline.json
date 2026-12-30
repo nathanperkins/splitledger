@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 57,
-      "reason": "Split 2818-line internal/api/expenses.go into 6 cohesive files (expenses.go, expenses_create.go, expenses_preview.go, expenses_update.go, expenses_delete.go, expenses_social.go)"
+      "limit": 63,
+      "reason": "Split 2733-line internal/api/mcp_read_tools.go into 7 cohesive files (mcp_read_tools.go, mcp_read_groups.go, mcp_read_search.go, mcp_read_search_tx.go, mcp_read_expenses.go, mcp_read_spending.go, mcp_read_recurring.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 49651,
-      "reason": "+81 lines for package headers and import blocks across 5 new files splitting internal/api/expenses.go (2818L -> 305L..651L)"
+      "limit": 49732,
+      "reason": "+81 lines for package headers and import blocks across 6 new files splitting internal/api/mcp_read_tools.go (2733L -> 155L..548L)"
     },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 33,
@@ -24,7 +24,6 @@
     "internal/api/ledger_tx.go": 1914,
     "internal/api/mcp_extra_read_tools.go": 1634,
     "internal/api/mcp_extra_write_tools.go": 1620,
-    "internal/api/mcp_read_tools.go": 2733,
     "internal/api/mcp_recurring_tools.go": 1445,
     "internal/api/mcp_recurring_tools_test.go": 1274,
     "internal/api/mcp_server_test.go": 1849,
