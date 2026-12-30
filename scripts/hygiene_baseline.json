@@ -55,7 +55,6 @@
     "internal/bdd/refund_steps_test.go": 1206,
     "internal/bdd/statement_import_steps_test.go": 1396,
     "internal/bdd/steps_test.go": 3006,
-    "internal/db/db_test.go": 4110,
     "internal/ledger/settlement.go": 1007,
     "internal/seed/seed.go": 1964,
     "internal/statement/pdf.go": 836,
