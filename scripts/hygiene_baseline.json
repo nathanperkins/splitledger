@@ -25,7 +25,6 @@
     "internal/api/imports_test.go": 2048,
     "internal/api/ledger_tx.go": 1914,
     "internal/api/mcp_extra_read_tools.go": 1634,
-    "internal/api/mcp_extra_tools_test.go": 3722,
     "internal/api/mcp_extra_write_tools.go": 1620,
     "internal/api/mcp_read_tools.go": 2733,
     "internal/api/mcp_recurring_tools.go": 1445,
