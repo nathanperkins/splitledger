@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -186,12 +185,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 		if errors.Is(err, sql.ErrNoRows) {
 			return mcpErrorResult("not_found", "expense not found", nil)
 		}
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_expense_detail failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load expense detail")
+		return mapMCPTxError(err, "mcp get_expense_detail failed", "failed to load expense detail")
 	}
 	if outsideWin != nil {
 		return mcpOutsideWindowResult(s.publicURL, groupID, expenseID, *outsideWin)
@@ -424,12 +418,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp check_duplicate_expenses failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to check duplicate expenses")
+		return mapMCPTxError(err, "mcp check_duplicate_expenses failed", "failed to check duplicate expenses")
 	}
 
 	return mcpJSONResult(payload)

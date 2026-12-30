@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -559,12 +558,7 @@ func (s *server) bulkAttachExpensesToRecurringWithGuard(ctx context.Context, in 
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("bulk attach expenses to recurring rule failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to link expenses to recurring bill")
+		return nil, mapTxError(err, "bulk attach expenses to recurring rule failed", "failed to link expenses to recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

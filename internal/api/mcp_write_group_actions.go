@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -488,12 +487,7 @@ func (s *server) mcpUpdateGroupCategories(ctx context.Context, _ *mcp.CallToolRe
 		return nil
 	})
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp update_group_categories failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to update group categories")
+		return mapMCPTxError(err, "mcp update_group_categories failed", "failed to update group categories")
 	}
 
 	if changed {

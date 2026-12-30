@@ -182,8 +182,7 @@ func (s *server) mcpRestoreExpenses(ctx context.Context, _ *mcp.CallToolRequest,
 				appendOutsideWindow(expenseID, *txOutsideWin)
 				continue
 			}
-			var statusErr huma.StatusError
-			if errors.As(err, &statusErr) && statusErr.GetStatus() == 409 {
+			if statusErr, ok := asHumaStatusError(err); ok && statusErr.GetStatus() == 409 {
 				origErr := err
 				// Treat already-active expense as a clean idempotent success, re-checking visibility atomically.
 				var (

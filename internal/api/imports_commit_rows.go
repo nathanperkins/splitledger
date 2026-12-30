@@ -418,8 +418,7 @@ func (s *server) replaceImportExpenseRowTx(
 	}
 	res, err := s.applyExpenseUpdateTx(ctx, q, caller, group, existing, fields, " (via statement import)", &rowFX, false, nil, nil)
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if statusErr, ok := asHumaStatusError(err); ok {
 			if statusErr.GetStatus() == http.StatusUnprocessableEntity {
 				return ExpenseDetailDTO{}, huma.Error422UnprocessableEntity(fmt.Sprintf("expense row %q: %s", rowTitle, statusErr.Error()))
 			}

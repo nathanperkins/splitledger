@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"math/big"
 	"net/http"
@@ -902,12 +901,7 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("create refund failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to create refund")
+		return nil, mapTxError(err, "create refund failed", "failed to create refund")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -1095,12 +1089,7 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("update refund failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to update refund")
+		return nil, mapTxError(err, "update refund failed", "failed to update refund")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -1241,12 +1230,7 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete refund failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to delete refund")
+		return nil, mapTxError(err, "delete refund failed", "failed to delete refund")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

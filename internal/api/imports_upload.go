@@ -26,8 +26,7 @@ import (
 )
 
 func writeImportStatusError(w http.ResponseWriter, err error, fallbackMsg string) {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := asHumaStatusError(err); ok {
 		writeProblemError(w, statusErr.GetStatus(), statusErr.Error())
 		return
 	}

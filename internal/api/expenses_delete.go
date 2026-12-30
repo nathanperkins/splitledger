@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -171,12 +170,7 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("delete expense failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to delete expense")
+		return nil, mapTxError(err, "delete expense failed", "failed to delete expense")
 	}
 
 	s.notifyGroupChanged(in.GroupID)
@@ -324,12 +318,7 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		log.Printf("restore expense failed: %v", err)
-		return nil, huma.Error500InternalServerError("failed to restore expense")
+		return nil, mapTxError(err, "restore expense failed", "failed to restore expense")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

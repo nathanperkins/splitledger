@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -640,8 +639,7 @@ func mcpInsufficientScopeResult(requiredScope string) (*mcp.CallToolResult, any,
 }
 
 func mcpHumaErrorCodeAndMessage(err error) (string, string) {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := asHumaStatusError(err); ok {
 		var code string
 		switch statusErr.GetStatus() {
 		case http.StatusUnauthorized:

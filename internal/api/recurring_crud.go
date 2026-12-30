@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -619,12 +618,7 @@ func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurri
 		if errors.Is(err, errMCPOutsideWindow) {
 			return nil, nil, 0, err
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, nil, 0, err
-		}
-		log.Printf("create recurring rule failed: %v", err)
-		return nil, nil, 0, huma.Error500InternalServerError("failed to create recurring bill")
+		return nil, nil, 0, mapTxError(err, "create recurring rule failed", "failed to create recurring bill")
 	}
 
 	s.notifyGroupChanged(in.GroupID)

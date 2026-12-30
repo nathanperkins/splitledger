@@ -268,8 +268,7 @@ func writeProblemError(w http.ResponseWriter, status int, detail string) {
 }
 
 func writeExportStatusError(w http.ResponseWriter, err error, fallbackMsg string) {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := asHumaStatusError(err); ok {
 		writeProblemError(w, statusErr.GetStatus(), statusErr.Error())
 		return
 	}

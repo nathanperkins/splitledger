@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -282,12 +281,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		return nil
 	})
 	if err != nil {
-		var statusErr interface{ GetStatus() int }
-		if errors.As(err, &statusErr) {
-			return mcpFromHumaError(err)
-		}
-		log.Printf("mcp get_monthly_spending range failed: %v", err)
-		return nil, nil, mcpTerminalJSONRPCError("internal_error", "failed to load spending summary")
+		return mapMCPTxError(err, "mcp get_monthly_spending range failed", "failed to load spending summary")
 	}
 
 	return mcpJSONResult(payload)

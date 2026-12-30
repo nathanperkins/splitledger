@@ -93,3 +93,57 @@ func TestMapTxError(t *testing.T) {
 		}
 	})
 }
+
+func TestAsHumaStatusError(t *testing.T) {
+	if se, ok := asHumaStatusError(nil); ok || se != nil {
+		t.Fatalf("asHumaStatusError(nil) = (%v, %v), want (nil, false)", se, ok)
+	}
+	if se, ok := asHumaStatusError(errors.New("plain")); ok || se != nil {
+		t.Fatalf("asHumaStatusError(plain) = (%v, %v), want (nil, false)", se, ok)
+	}
+	inner := huma.Error409Conflict("conflict")
+	se, ok := asHumaStatusError(fmt.Errorf("wrap: %w", inner))
+	if !ok || se.GetStatus() != http.StatusConflict {
+		t.Fatalf("asHumaStatusError(wrapped 409) = (%v, %v), want (409, true)", se, ok)
+	}
+}
+
+func TestMapMCPTxError(t *testing.T) {
+	t.Run("huma.StatusError delegates to mcpFromHumaError", func(t *testing.T) {
+		orig := huma.Error404NotFound("expense not found")
+		res, out, err := mapMCPTxError(fmt.Errorf("wrap: %w", orig), "mcp op failed", "fallback")
+		if err != nil {
+			t.Fatalf("expected nil transport err for 404, got %v", err)
+		}
+		if out != nil || res == nil || !res.IsError {
+			t.Fatalf("expected error CallToolResult with nil out, got res=%v out=%v", res, out)
+		}
+	})
+
+	t.Run("unexpected error logs context and returns sanitized terminal internal_error", func(t *testing.T) {
+		var buf bytes.Buffer
+		prevOut := log.Writer()
+		prevFlags := log.Flags()
+		log.SetOutput(&buf)
+		log.SetFlags(0)
+		defer func() {
+			log.SetOutput(prevOut)
+			log.SetFlags(prevFlags)
+		}()
+
+		res, out, err := mapMCPTxError(errors.New("sqlite busy: secret"), "mcp load failed", "failed to load")
+		if res != nil || out != nil {
+			t.Fatalf("expected nil res/out, got res=%v out=%v", res, out)
+		}
+		if err == nil {
+			t.Fatal("expected terminal JSON-RPC error, got nil")
+		}
+		if strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "failed to load") {
+			t.Fatalf("unexpected error text: %q", err.Error())
+		}
+		wantLog := "mcp load failed: sqlite busy: secret"
+		if !strings.Contains(buf.String(), wantLog) {
+			t.Fatalf("log output = %q, want substring %q", buf.String(), wantLog)
+		}
+	})
+}
