@@ -22,7 +22,8 @@ export type ActivityGroupActionBucket =
   | 'recurring_updated'
   | 'recurring_stopped'
   | 'recurring_unlinked'
-  | 'recurring_skipped';
+  | 'recurring_skipped'
+  | 'group_categories_updated';
 
 /**
  * Activity item shape accepted by the grouper. Optional `source` and
@@ -175,6 +176,12 @@ const ACTION_BUCKET_META: Readonly<Record<ActivityGroupActionBucket, ActionBucke
     verb: 'skipped',
     nounPlural: 'recurring bills',
   },
+  group_categories_updated: {
+    label: 'group updated',
+    badgeClass: 'badge-warn',
+    verb: 'updated categories',
+    nounPlural: 'changes',
+  },
 };
 
 export function actionBadgeClass(action: string): string {
@@ -212,7 +219,10 @@ export function actionBadgeClass(action: string): string {
 }
 
 export function getGroupableActionBucket(
-  activity: Pick<ActivityLogDTO, 'entity_type' | 'action'>,
+  activity: Pick<ActivityLogDTO, 'entity_type' | 'action'> & {
+    before_json?: string;
+    after_json?: string;
+  },
 ): ActivityGroupActionBucket | null {
   const entityType = activity.entity_type.trim().toLowerCase();
   const action = activity.action.trim().toLowerCase();
@@ -287,6 +297,10 @@ export function getGroupableActionBucket(
       default:
         return null;
     }
+  }
+
+  if (entityType === 'group' && action === 'group_updated') {
+    return isCategoriesOnlyGroupUpdate(activity) ? 'group_categories_updated' : null;
   }
 
   return null;
@@ -422,6 +436,9 @@ export function formatActivityGroupSummary(
     }
     return `${actor} unlinked expenses from recurring bills`;
   }
+  if (entry.action_bucket === 'group_categories_updated') {
+    return `${actor} updated group categories (${entry.count} changes)`;
+  }
   const meta = ACTION_BUCKET_META[entry.action_bucket];
   return `${actor} ${meta.verb} ${entry.count} ${meta.nounPlural}`;
 }
@@ -482,6 +499,67 @@ function parseJsonObject(raw: string | undefined): Record<string, unknown> | nul
   } catch {
     return null;
   }
+}
+
+function parseStringArray(raw: unknown): string[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string')) return null;
+  return raw as string[];
+}
+
+function parseStringEntries(raw: unknown): Array<[string, string]> | null {
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw);
+  if (entries.some(([, value]) => typeof value !== 'string')) return null;
+  return entries as Array<[string, string]>;
+}
+
+const GROUP_AUDIT_KEY_RE = /^(?:name|icon|simplify_debts|currency|categories|category_icons)$/;
+
+function isCategoriesOnlyGroupUpdate(
+  activity: Pick<ActivityLogDTO, 'before_json' | 'after_json'>,
+): boolean {
+  const before = parseJsonObject(activity.before_json);
+  const after = parseJsonObject(activity.after_json);
+  if (!before || !after) return false;
+  const curA = before.currency;
+  const curB = after.currency;
+  if (
+    typeof before.name !== 'string' ||
+    before.name !== after.name ||
+    typeof before.icon !== 'string' ||
+    before.icon !== after.icon ||
+    typeof before.simplify_debts !== 'boolean' ||
+    before.simplify_debts !== after.simplify_debts ||
+    !(curA === undefined || curA === null || typeof curA === 'string') ||
+    !(curB === undefined || curB === null || typeof curB === 'string') ||
+    (curA ?? '') !== (curB ?? '')
+  ) {
+    return false;
+  }
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (GROUP_AUDIT_KEY_RE.test(key)) continue;
+    if (
+      Object.hasOwn(before, key) !== Object.hasOwn(after, key) ||
+      JSON.stringify(before[key]) !== JSON.stringify(after[key])
+    ) {
+      return false;
+    }
+  }
+  const beforeCats = parseStringArray(before.categories);
+  const afterCats = parseStringArray(after.categories);
+  const beforeIcons = parseStringEntries(before.category_icons);
+  const afterIcons = parseStringEntries(after.category_icons);
+  if (!beforeCats || !afterCats || !beforeIcons || !afterIcons) return false;
+  const catsSame =
+    beforeCats.length === afterCats.length &&
+    beforeCats.every((val, idx) => val === afterCats[idx]);
+  const afterIconMap = new Map(afterIcons);
+  const iconsSame =
+    beforeIcons.length === afterIconMap.size &&
+    beforeIcons.every(([key, val]) => afterIconMap.get(key) === val);
+  return !catsSame || !iconsSame;
 }
 
 function computeSharedHighlight(
