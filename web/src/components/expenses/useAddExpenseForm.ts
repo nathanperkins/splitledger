@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   api,
   type ExpenseDetailDTO,
@@ -112,9 +112,15 @@ export function useAddExpenseForm({
   const [tagsText, setTagsText] = useState(() =>
     queuedPayload?.tags?.length ? queuedPayload.tags.join(', ') : prefill?.tagsText ?? '',
   );
-  const [tagsTouched, setTagsTouched] = useState(() =>
+  const [tagsTouched, setTagsTouchedState] = useState(() =>
     Boolean(queuedPayload?.tags?.length || prefill?.tagsText.trim()),
   );
+  const tagsTouchedRef = useRef(tagsTouched);
+  tagsTouchedRef.current = tagsTouched;
+  const setTagsTouched = useCallback((next: boolean) => {
+    tagsTouchedRef.current = next;
+    setTagsTouchedState(next);
+  }, []);
   const [expenseDate, setExpenseDate] = useState(
     () => queuedPayload?.expense_date ?? prefill?.expenseDate ?? todayPlainDate(),
   );
@@ -527,7 +533,7 @@ export function useAddExpenseForm({
           }
           const nextSuggestedCategory = res.category ?? '';
           setSuggestedCategory(nextSuggestedCategory);
-          if (!tagsTouched) {
+          if (!tagsTouchedRef.current) {
             const effectiveCat = (category || nextSuggestedCategory).trim().replace(/^#+/, '').toLowerCase();
             const effectiveSlug = effectiveCat.split(/\s+/).filter(Boolean).join('-');
             const filteredTags = res.tags.filter((t) => {
