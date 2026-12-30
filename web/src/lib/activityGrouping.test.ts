@@ -3,6 +3,9 @@ import { describe, it } from 'node:test';
 
 import {
   actionBadgeClass,
+  type ActivityFeedEntry,
+  type ActivityFeedGroupEntry,
+  type ActivityFeedSingleEntry,
   formatActivityAgentLabel,
   formatActivityGroupSummary,
   getGroupableActionBucket,
@@ -10,6 +13,20 @@ import {
   parseActivityTimestampMs,
 } from './activityGrouping.ts';
 import { isoMinutesAgo, makeActivity } from './activityGroupingTestHelpers.ts';
+
+function assertGroup(
+  entry: ActivityFeedEntry | undefined,
+): asserts entry is ActivityFeedGroupEntry {
+  assert.ok(entry);
+  assert.equal(entry.kind, 'group');
+}
+
+function assertSingle(
+  entry: ActivityFeedEntry | undefined,
+): asserts entry is ActivityFeedSingleEntry {
+  assert.ok(entry);
+  assert.equal(entry.kind, 'single');
+}
 
 describe('activityGrouping', () => {
   it('collapses 5 consecutive category edits within 5 minutes with shared highlight even when prior categories differ', () => {
@@ -35,15 +52,18 @@ describe('activityGrouping', () => {
 
     const feed = groupActivities(items, { groupCurrency: 'USD' });
     assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
+    const [entry] = feed;
+    assertGroup(entry);
     assert.equal(entry.count, 5);
     assert.equal(entry.action_bucket, 'expense_edited');
     assert.equal(entry.action_label, 'edited');
     assert.equal(entry.badge_class, 'badge-warn');
     assert.equal(entry.actor_name, 'Nathan Perkins');
-    assert.equal(entry.newest_created_at, items[0].created_at);
-    assert.equal(entry.oldest_created_at, items[4].created_at);
+    const [item0, , , , item4] = items;
+    assert.ok(item0);
+    assert.ok(item4);
+    assert.equal(entry.newest_created_at, item0.created_at);
+    assert.equal(entry.oldest_created_at, item4.created_at);
     assert.equal(entry.shared_highlight, 'Category → Subscriptions');
     assert.equal(formatActivityGroupSummary(entry), 'Nathan Perkins edited 5 expenses');
     assert.equal(entry.items.length, 5);
@@ -60,8 +80,9 @@ describe('activityGrouping', () => {
     );
     const tagFeed = groupActivities(tagEdits);
     assert.equal(tagFeed.length, 1);
-    assert.equal(tagFeed[0].kind, 'group');
-    assert.equal(tagFeed[0].shared_highlight, 'Added #vacation');
+    const [tagEntry] = tagFeed;
+    assertGroup(tagEntry);
+    assert.equal(tagEntry.shared_highlight, 'Added #vacation');
 
     const mixedEdits = [
       makeActivity({
@@ -79,9 +100,10 @@ describe('activityGrouping', () => {
     ];
     const mixedFeed = groupActivities(mixedEdits);
     assert.equal(mixedFeed.length, 1);
-    assert.equal(mixedFeed[0].kind, 'group');
-    assert.equal(mixedFeed[0].shared_highlight, undefined);
-    assert.equal('shared_highlight' in mixedFeed[0], false);
+    const [mixedEntry] = mixedFeed;
+    assertGroup(mixedEntry);
+    assert.equal(mixedEntry.shared_highlight, undefined);
+    assert.equal('shared_highlight' in mixedEntry, false);
   });
 
   it('groups a sliding-gap chain inside the 10-minute total cap (0m, 4m, 8m -> 1 group of 3)', () => {
@@ -93,8 +115,9 @@ describe('activityGrouping', () => {
     );
     const feed = groupActivities(items);
     assert.equal(feed.length, 1);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].count, 3);
+    const [entry] = feed;
+    assertGroup(entry);
+    assert.equal(entry.count, 3);
   });
 
   it('splits a longer sliding chain at the 10-minute total cap (0m, 4m, 8m, 12m -> group of 3 + single)', () => {
@@ -106,14 +129,15 @@ describe('activityGrouping', () => {
     );
     const feed = groupActivities(items);
     assert.equal(feed.length, 2);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].count, 3);
+    const [e0, e1] = feed;
+    assertGroup(e0);
+    assert.equal(e0.count, 3);
     assert.deepEqual(
-      feed[0].items.map((i) => i.id),
+      e0.items.map((i) => i.id),
       ['cap-0', 'cap-1', 'cap-2'],
     );
-    assert.equal(feed[1].kind, 'single');
-    assert.equal(feed[1].item.id, 'cap-3');
+    assertSingle(e1);
+    assert.equal(e1.item.id, 'cap-3');
   });
 
   it('breaks a group when adjacent gap exceeds 5 minutes (0m, 6m -> 2 singletons)', () => {
@@ -125,8 +149,8 @@ describe('activityGrouping', () => {
     );
     const feed = groupActivities(items);
     assert.equal(feed.length, 2);
-    assert.equal(feed[0].kind, 'single');
-    assert.equal(feed[1].kind, 'single');
+    assertSingle(feed[0]);
+    assertSingle(feed[1]);
   });
 
   it('breaks groups on different actor, different group_id, different action bucket, or month boundary', () => {
@@ -171,8 +195,8 @@ describe('activityGrouping', () => {
       { getYearMonth: (ts) => ts.slice(0, 7) },
     );
     assert.equal(monthBoundary.length, 2);
-    assert.equal(monthBoundary[0].kind, 'single');
-    assert.equal(monthBoundary[1].kind, 'single');
+    assertSingle(monthBoundary[0]);
+    assertSingle(monthBoundary[1]);
   });
 
   it('omits shared_highlight when one edit changes both amount (even if shown in headline) and category', () => {
@@ -212,10 +236,11 @@ describe('activityGrouping', () => {
       { groupCurrency: 'USD' },
     );
     assert.equal(feed.length, 1);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].count, 2);
-    assert.equal(feed[0].shared_highlight, undefined);
-    assert.equal('shared_highlight' in feed[0], false);
+    const [entry] = feed;
+    assertGroup(entry);
+    assert.equal(entry.count, 2);
+    assert.equal(entry.shared_highlight, undefined);
+    assert.equal('shared_highlight' in entry, false);
   });
 
   it('groups equal timestamps, splits out-of-order (gapMs < 0), and handles malformed JSON in shared highlight', () => {
@@ -224,8 +249,9 @@ describe('activityGrouping', () => {
       makeActivity({ id: 'eq-2', created_at: isoMinutesAgo(0) }),
     ]);
     assert.equal(equalTs.length, 1);
-    assert.equal(equalTs[0].kind, 'group');
-    assert.equal(equalTs[0].count, 2);
+    const [eq0] = equalTs;
+    assertGroup(eq0);
+    assert.equal(eq0.count, 2);
 
     // Out-of-order timestamps (older followed by newer) must break the burst.
     const outOfOrder = groupActivities([
@@ -233,8 +259,8 @@ describe('activityGrouping', () => {
       makeActivity({ id: 'oo-2', created_at: isoMinutesAgo(0) }),
     ]);
     assert.equal(outOfOrder.length, 2);
-    assert.equal(outOfOrder[0].kind, 'single');
-    assert.equal(outOfOrder[1].kind, 'single');
+    assertSingle(outOfOrder[0]);
+    assertSingle(outOfOrder[1]);
 
     // Malformed before_json/after_json safely omits shared_highlight without crashing.
     const badJson = groupActivities([
@@ -252,8 +278,9 @@ describe('activityGrouping', () => {
       }),
     ]);
     assert.equal(badJson.length, 1);
-    assert.equal(badJson[0].kind, 'group');
-    assert.equal(badJson[0].shared_highlight, undefined);
+    const [bad0] = badJson;
+    assertGroup(bad0);
+    assert.equal(bad0.shared_highlight, undefined);
   });
 
   it('keeps high-signal one-offs and unknown actions ungrouped', () => {
@@ -281,16 +308,17 @@ describe('activityGrouping', () => {
         makeActivity({ id: `${testCase.action}-2`, ...testCase, created_at: isoMinutesAgo(1) }),
       ]);
       assert.equal(feed.length, 2, `expected pair of ${testCase.action} to stay ungrouped`);
-      assert.equal(feed[0].kind, 'single');
-      assert.equal(feed[1].kind, 'single');
+      assertSingle(feed[0]);
+      assertSingle(feed[1]);
     }
   });
 
   it('returns singleton for a single item', () => {
     const feed = groupActivities([makeActivity({ id: 'only-1' })]);
     assert.equal(feed.length, 1);
-    assert.equal(feed[0].kind, 'single');
-    assert.equal(feed[0].item.id, 'only-1');
+    const [only] = feed;
+    assertSingle(only);
+    assert.equal(only.item.id, 'only-1');
   });
 
   it('never crashes on malformed timestamps and leaves them ungrouped', () => {
@@ -340,19 +368,20 @@ describe('activityGrouping', () => {
       }),
     ]);
     assert.equal(feed.length, 4);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].count, 2);
-    assert.equal(feed[0].source, 'web');
-    assert.equal(formatActivityAgentLabel(feed[0]), null);
-    assert.equal(feed[1].kind, 'group');
-    assert.equal(feed[1].count, 2);
-    assert.equal(feed[1].source, 'mcp');
-    assert.equal(feed[1].oauth_client_name, 'Gemini');
-    assert.equal(formatActivityAgentLabel(feed[1]), 'via Gemini');
-    assert.equal(feed[2].kind, 'single');
-    assert.equal(formatActivityAgentLabel(feed[2].item), 'via Claude');
-    assert.equal(feed[3].kind, 'single');
-    assert.equal(formatActivityAgentLabel(feed[3].item), 'via AI');
+    const [f0, f1, f2, f3] = feed;
+    assertGroup(f0);
+    assert.equal(f0.count, 2);
+    assert.equal(f0.source, 'web');
+    assert.equal(formatActivityAgentLabel(f0), null);
+    assertGroup(f1);
+    assert.equal(f1.count, 2);
+    assert.equal(f1.source, 'mcp');
+    assert.equal(f1.oauth_client_name, 'Gemini');
+    assert.equal(formatActivityAgentLabel(f1), 'via Gemini');
+    assertSingle(f2);
+    assert.equal(formatActivityAgentLabel(f2.item), 'via Claude');
+    assertSingle(f3);
+    assert.equal(formatActivityAgentLabel(f3.item), 'via AI');
     assert.equal(formatActivityAgentLabel({ source: 'web', oauth_client_name: 'Gemini' }), null);
     assert.equal(formatActivityAgentLabel({}), null);
   });
@@ -421,8 +450,9 @@ describe('activityGrouping', () => {
         makeActivity({ id: `${testCase.action}-2`, ...testCase, created_at: isoMinutesAgo(1) }),
       ]);
       assert.equal(feed.length, 1);
-      assert.equal(feed[0].kind, 'group');
-      assert.equal(formatActivityGroupSummary(feed[0]), testCase.expectedSummary);
+      const [entry] = feed;
+      assertGroup(entry);
+      assert.equal(formatActivityGroupSummary(entry), testCase.expectedSummary);
     }
   });
 
@@ -451,11 +481,12 @@ describe('activityGrouping', () => {
     ]);
 
     assert.equal(groupedRefund.length, 2);
-    assert.equal(groupedRefund[0].kind, 'group');
-    assert.equal(groupedRefund[0].action_bucket, 'refund_converted');
-    assert.equal(groupedRefund[0].action_label, 'refund converted');
-    assert.equal(groupedRefund[0].badge_class, 'badge-accent');
-    assert.equal(groupedRefund[1].kind, 'single');
-    assert.equal(groupedRefund[1].item.action, 'refund_created');
+    const [g0, g1] = groupedRefund;
+    assertGroup(g0);
+    assert.equal(g0.action_bucket, 'refund_converted');
+    assert.equal(g0.action_label, 'refund converted');
+    assert.equal(g0.badge_class, 'badge-accent');
+    assertSingle(g1);
+    assert.equal(g1.item.action, 'refund_created');
   });
 });

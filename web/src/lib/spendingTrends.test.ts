@@ -61,9 +61,13 @@ describe('spendingTrends helpers', () => {
     ]);
     assert.equal(scale.hasAnyValue, true);
     assert.equal(scale.hasNegative, false);
-    assert.equal(scale.bars[0].posPct, 50);
-    assert.equal(scale.bars[1].isZero, true);
-    assert.equal(scale.bars[2].posPct, 100);
+    const [b0, b1, b2] = scale.bars;
+    assert.ok(b0);
+    assert.ok(b1);
+    assert.ok(b2);
+    assert.equal(b0.posPct, 50);
+    assert.equal(b1.isZero, true);
+    assert.equal(b2.posPct, 100);
   });
 
   it('scales mixed positive and negative bars around a zero baseline', () => {
@@ -76,10 +80,14 @@ describe('spendingTrends helpers', () => {
     assert.equal(scale.hasNegative, true);
     assert.equal(scale.posZonePct, 80);
     assert.equal(scale.negZonePct, 20);
-    assert.equal(scale.bars[0].posPct, 100);
-    assert.equal(scale.bars[1].negPct, 100);
-    assert.equal(scale.bars[1].isNegative, true);
-    assert.equal(scale.bars[2].isZero, true);
+    const [b0, b1, b2] = scale.bars;
+    assert.ok(b0);
+    assert.ok(b1);
+    assert.ok(b2);
+    assert.equal(b0.posPct, 100);
+    assert.equal(b1.negPct, 100);
+    assert.equal(b1.isNegative, true);
+    assert.equal(b2.isZero, true);
   });
 
   it('handles all-negative net spend (refund-only window) cleanly', () => {
@@ -88,8 +96,11 @@ describe('spendingTrends helpers', () => {
     assert.equal(scale.hasNegative, true);
     assert.equal(scale.posZonePct, 0);
     assert.equal(scale.negZonePct, 100);
-    assert.equal(scale.bars[0].negPct, 50);
-    assert.equal(scale.bars[1].negPct, 100);
+    const [b0, b1] = scale.bars;
+    assert.ok(b0);
+    assert.ok(b1);
+    assert.equal(b0.negPct, 50);
+    assert.equal(b1.negPct, 100);
   });
 
   it('formats delta vs prior month with symbol and optional percentage', () => {

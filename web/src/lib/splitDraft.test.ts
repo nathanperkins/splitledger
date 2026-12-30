@@ -92,7 +92,9 @@ describe('group default split helpers (#321)', () => {
     assert.equal(reset.mode, 'shares');
     assert.deepEqual(reset.shares, { u1: '2', u2: '1' });
     assert.equal(reset.items.length, 1);
-    assert.equal(reset.items[0].id, 'item-1');
+    const [firstItem] = reset.items;
+    assert.ok(firstItem);
+    assert.equal(firstItem.id, 'item-1');
     assert.equal(reset.taxDollars, '0.45');
     assert.equal(reset.tipDollars, '1.00');
     assert.equal(isDraftMatchingGroupDefault(reset, twoMembers, sharesDefault), true);

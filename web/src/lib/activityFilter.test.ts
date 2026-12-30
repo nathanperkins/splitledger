@@ -68,7 +68,10 @@ describe('activityFilter source filtering', () => {
       found.map((a) => a.id),
       ['mcp-1'],
     );
-    assert.equal(matchesActivitySearch(items[2], 'gemini'), true);
-    assert.equal(matchesActivitySearch(items[0], 'gemini'), false);
+    const [web1, , mcp1] = items;
+    assert.ok(mcp1);
+    assert.ok(web1);
+    assert.equal(matchesActivitySearch(mcp1, 'gemini'), true);
+    assert.equal(matchesActivitySearch(web1, 'gemini'), false);
   });
 });

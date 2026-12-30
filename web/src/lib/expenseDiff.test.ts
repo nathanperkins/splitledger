@@ -125,10 +125,12 @@ describe('expenseDiff line items, tax, and tip', () => {
       },
     );
     assert.equal(lines.length, 1);
-    assert.equal(lines[0].key, 'items');
-    assert.equal(lines[0].financial, true);
+    const [line] = lines;
+    assert.ok(line);
+    assert.equal(line.key, 'items');
+    assert.equal(line.financial, true);
     assert.equal(
-      lines[0].value,
+      line.value,
       'Pasta: $18.00 → $20.00, ×1 → ×2, category Dining → Groceries, assigned +Pat, Bread → Garlic Bread',
     );
   });
@@ -167,7 +169,9 @@ describe('expenseDiff line items, tax, and tip', () => {
       },
     );
     assert.equal(replaced.length, 1);
-    assert.equal(replaced[0].value, 'Tea: assigned Alex → Sam');
+    const [replacedLine] = replaced;
+    assert.ok(replacedLine);
+    assert.equal(replacedLine.value, 'Tea: assigned Alex → Sam');
   });
 
   it('falls back to signature matching (duplicate names) and name matching when IDs are absent or regenerated', () => {
@@ -212,8 +216,10 @@ describe('expenseDiff line items, tax, and tip', () => {
       },
     );
     assert.equal(lines.length, 1);
-    assert.equal(lines[0].label, 'Line items');
-    assert.equal(lines[0].value, 'Coffee: $4.00 → $4.50, Eggs: $5.00 → $6.50');
+    const [line] = lines;
+    assert.ok(line);
+    assert.equal(line.label, 'Line items');
+    assert.equal(line.value, 'Coffee: $4.00 → $4.50, Eggs: $5.00 → $6.50');
   });
 
   it('emits only Tax/Tip lines when items are unchanged', () => {
@@ -287,10 +293,12 @@ describe('expenseDiff line items, tax, and tip', () => {
       { amount_minor: 1100, currency: 'USD', items: afterItems },
     );
     assert.equal(lines.length, 1);
-    assert.ok(lines[0].value.endsWith(', +3 more'), `unexpected value: ${lines[0].value}`);
-    assert.ok(lines[0].value.includes('+Item 0 ($1.00)'));
-    assert.ok(lines[0].value.includes('+Item 7 ($1.00)'));
-    assert.ok(!lines[0].value.includes('+Item 8 ($1.00)'));
+    const [line] = lines;
+    assert.ok(line);
+    assert.ok(line.value.endsWith(', +3 more'), `unexpected value: ${line.value}`);
+    assert.ok(line.value.includes('+Item 0 ($1.00)'));
+    assert.ok(line.value.includes('+Item 7 ($1.00)'));
+    assert.ok(!line.value.includes('+Item 8 ($1.00)'));
   });
 
   it('keeps tax, tip, and line items visible in strict priority order alongside non-financial edits', () => {

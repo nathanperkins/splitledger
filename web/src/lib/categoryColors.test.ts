@@ -38,6 +38,7 @@ describe('buildCategoryColorMap', () => {
 
     assert.equal(res.slices.length, 7);
     const other = res.slices[6];
+    assert.ok(other);
     assert.equal(other.isOther, true);
     assert.equal(other.label, 'Other');
     assert.equal(other.amountMinor, 3000);
@@ -55,9 +56,11 @@ describe('buildCategoryColorMap', () => {
       { category: 'G', net_spend_minor: 100 },
     ]);
     assert.equal(res.slices.length, 7);
-    assert.equal(res.slices[6].isOther, false);
-    assert.equal(res.slices[6].label, 'G');
-    assert.equal(res.slices[6].colorToken, 'cat-other');
+    const slice6 = res.slices[6];
+    assert.ok(slice6);
+    assert.equal(slice6.isOther, false);
+    assert.equal(slice6.label, 'G');
+    assert.equal(slice6.colorToken, 'cat-other');
   });
 
   it('breaks ties with whitespace/case normalization including across the 6th/7th cutoff', () => {
@@ -86,9 +89,12 @@ describe('buildCategoryColorMap', () => {
       { category: 'Pets', net_spend_minor: 200 },
       { category: 'Books', net_spend_minor: 100 },
     ]);
-    assert.equal(res.slices[0].label, 'Other');
-    assert.equal(res.slices[0].isOther, false);
+    const [slice0] = res.slices;
+    assert.ok(slice0);
+    assert.equal(slice0.label, 'Other');
+    assert.equal(slice0.isOther, false);
     const overflow = res.slices[6];
+    assert.ok(overflow);
     assert.equal(overflow.isOther, true);
     assert.equal(overflow.label, 'Other categories');
     assert.deepEqual(overflow.bundledCategories, ['Pets', 'Books']);
@@ -102,7 +108,9 @@ describe('buildCategoryColorMap', () => {
     assert.equal(res.hasNegative, true);
     assert.equal(res.colorByKey.get('shopping'), 'cat-other');
     assert.equal(res.slices.length, 1);
-    assert.equal(res.slices[0].label, 'Groceries');
+    const [slice0] = res.slices;
+    assert.ok(slice0);
+    assert.equal(slice0.label, 'Groceries');
     assert.equal(computeCategorySharePct(10000, 8000, true), null);
     assert.equal(computeCategorySharePct(-100, 8000, false), null);
     assert.equal(computeCategorySharePct(5000, 0, false), null);
@@ -146,6 +154,7 @@ describe('buildStackedTrendData', () => {
     );
 
     const octSegs = stacked.segmentsByBucketKey['2026-10'];
+    assert.ok(octSegs);
     assert.deepEqual(
       octSegs.map((s) => [s.label, s.amountMinor, s.colorToken]),
       [
@@ -159,9 +168,12 @@ describe('buildStackedTrendData', () => {
     );
     const octPctSum = octSegs.reduce((sum, s) => sum + s.heightPctWithinBar, 0);
     assert.ok(Math.abs(octPctSum - 100) < 0.001);
-    assert.ok(Math.abs(octSegs[0].heightPctWithinBar - 40) < 0.001);
+    const [oct0] = octSegs;
+    assert.ok(oct0);
+    assert.ok(Math.abs(oct0.heightPctWithinBar - 40) < 0.001);
 
     const novSegs = stacked.segmentsByBucketKey['2026-11'];
+    assert.ok(novSegs);
     assert.deepEqual(
       novSegs.map((s) => [s.label, s.amountMinor, s.colorToken, s.heightPctWithinBar]),
       [
@@ -181,10 +193,14 @@ describe('buildStackedTrendData', () => {
       },
     ]);
     assert.equal(six.legend.length, 6);
-    assert.equal(six.legend[5].label, 'F');
-    assert.equal(six.legend[5].isOther, false);
-    assert.equal(six.legend[5].colorToken, 'cat-other');
-    assert.equal(six.segmentsByBucketKey['2026-10'][5].label, 'F');
+    const legend5 = six.legend[5];
+    assert.ok(legend5);
+    assert.equal(legend5.label, 'F');
+    assert.equal(legend5.isOther, false);
+    assert.equal(legend5.colorToken, 'cat-other');
+    const seg5 = six.segmentsByBucketKey['2026-10']?.[5];
+    assert.ok(seg5);
+    assert.equal(seg5.label, 'F');
 
     const merged = buildStackedTrendData([
       {
@@ -194,9 +210,15 @@ describe('buildStackedTrendData', () => {
       },
     ]);
     assert.equal(merged.legend.length, 1);
-    assert.equal(merged.legend[0].totalMinor, 300);
-    assert.equal(merged.segmentsByBucketKey['2026-10'].length, 1);
-    assert.equal(merged.segmentsByBucketKey['2026-10'][0].amountMinor, 300);
+    const [mergedLegend0] = merged.legend;
+    assert.ok(mergedLegend0);
+    assert.equal(mergedLegend0.totalMinor, 300);
+    const mergedSegs = merged.segmentsByBucketKey['2026-10'];
+    assert.ok(mergedSegs);
+    assert.equal(mergedSegs.length, 1);
+    const [mergedSeg0] = mergedSegs;
+    assert.ok(mergedSeg0);
+    assert.equal(mergedSeg0.amountMinor, 300);
   });
 
   it('detects negative net buckets or negative category slices and returns empty fallback fields', () => {

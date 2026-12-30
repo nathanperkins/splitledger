@@ -305,8 +305,11 @@ describe('spending helpers', () => {
     ];
     const dining = filterSpendingItemsByCategory(items, 'dining');
     assert.equal(dining.length, 2);
-    assert.equal(dining[0].filtered_category_minor, 4000);
-    assert.equal(dining[1].filtered_category_minor, undefined);
+    const [first, second] = dining;
+    assert.ok(first);
+    assert.ok(second);
+    assert.equal(first.filtered_category_minor, 4000);
+    assert.equal(second.filtered_category_minor, undefined);
     assert.equal(computeSpendingItemsTotals(dining).netMinor, 6500);
     assert.equal(filterSpendingItemsByCategory(items, '').length, 2);
   });
