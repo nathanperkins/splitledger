@@ -20,7 +20,7 @@ const (
 	OAuthStateCookieName = "splitledger_oauth_state"
 
 	defaultGoogleAuthURL     = "https://accounts.google.com/o/oauth2/v2/auth"
-	defaultGoogleTokenURL    = "https://oauth2.googleapis.com/token"
+	defaultGoogleTokenURL    = "https://oauth2.googleapis.com/token" //nolint:gosec // G101: public OAuth endpoint URL, not a credential
 	defaultGoogleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
 	oauthCallbackPath        = "/api/auth/google/callback"
 	oauthStateMaxAgeSeconds  = 600

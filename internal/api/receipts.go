@@ -615,7 +615,10 @@ func parseWebPDimensions(data []byte) (width, height int, ok bool) {
 	}
 }
 
+var logNewlineReplacer = strings.NewReplacer("\r", `\r`, "\n", `\n`)
+
 func truncateForLog(s string) string {
+	s = logNewlineReplacer.Replace(s)
 	if len(s) <= maxLoggedErrorLen {
 		return s
 	}

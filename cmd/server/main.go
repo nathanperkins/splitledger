@@ -477,7 +477,7 @@ func resolveSessionSecret(raw string, isProd bool) ([]byte, error) {
 
 func writeOpenAPI(targetPath string, spec any) error {
 	if dir := filepath.Dir(targetPath); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("create output directory: %w", err)
 		}
 	}
@@ -488,7 +488,7 @@ func writeOpenAPI(targetPath string, spec any) error {
 	}
 	data = append(data, '\n')
 
-	if err := os.WriteFile(targetPath, data, 0o644); err != nil {
+	if err := os.WriteFile(targetPath, data, 0o600); err != nil {
 		return fmt.Errorf("write openapi file: %w", err)
 	}
 	return nil

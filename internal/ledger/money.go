@@ -76,7 +76,7 @@ func CurrencyMinorUnitExponent(currency string) int {
 
 func minorMagnitude(minor int64) (neg bool, mag uint64) {
 	if minor < 0 {
-		return true, uint64(-(minor + 1)) + 1
+		return true, uint64(-(minor + 1)) + 1 //nolint:gosec // G115: minor < 0 so -(minor+1) is in [0, math.MaxInt64]
 	}
 	return false, uint64(minor)
 }

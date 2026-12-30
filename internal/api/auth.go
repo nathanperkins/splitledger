@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -233,7 +234,7 @@ func (s *server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		if pendingCookie, err := r.Cookie(auth.OAuthPendingCookieName); err == nil {
 			auth.ClearPendingAuthCookie(w, s.isProd)
 			if pendingID, verr := s.deps.Sessions.VerifyPendingAuth(pendingCookie.Value); verr == nil {
-				http.Redirect(w, r, "/oauth/authorize?pending="+pendingID, http.StatusFound)
+				http.Redirect(w, r, "/oauth/authorize?pending="+url.QueryEscape(pendingID), http.StatusFound)
 				return
 			}
 		}

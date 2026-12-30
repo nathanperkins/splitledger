@@ -14,6 +14,7 @@ import (
 	"image/png"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -148,38 +149,32 @@ func stripWebPMetadata(data []byte) ([]byte, error) {
 		return nil, errors.New("invalid webp header")
 	}
 	var body bytes.Buffer
-	pos := 12
-	for pos+8 <= len(data) {
-		fourCC := string(data[pos : pos+4])
-		size := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+	riffLen := uint32(4)
+	for pos := 12; pos+8 <= len(data); {
+		fourCC, sizeBytes := string(data[pos:pos+4]), data[pos+4:pos+8]
+		size := binary.LittleEndian.Uint32(sizeBytes)
 		payloadStart := pos + 8
-		payloadEnd := payloadStart + size
-		if payloadEnd > len(data) || size < 0 {
+		if uint64(payloadStart)+uint64(size) > uint64(len(data)) {
 			return nil, errors.New("truncated webp chunk")
 		}
-		pad := size & 1
-		nextPos := payloadEnd + pad
-		if nextPos > len(data) {
-			nextPos = len(data)
-		}
-		pos = nextPos
-
+		payloadEnd, pad := payloadStart+int(size), size&1
+		pos = min(payloadEnd+int(pad), len(data))
 		if fourCC == "EXIF" || fourCC == "XMP " {
 			continue
 		}
 		payload := data[payloadStart:payloadEnd]
 		if fourCC == "VP8X" && len(payload) >= 1 {
-			copied := make([]byte, len(payload))
-			copy(copied, payload)
-			copied[0] &^= 0x0c // clear XMP (bit 2) and EXIF (bit 3) flags
-			payload = copied
+			payload = append([]byte(nil), payload...)
+			payload[0] &^= 0x0c // clear XMP (bit 2) and EXIF (bit 3) flags
 		}
+		if uint64(riffLen)+8+uint64(size)+uint64(pad) > math.MaxUint32 {
+			return nil, errors.New("webp payload exceeds uint32 RIFF size limit")
+		}
+		riffLen += 8 + size + pad
 		body.WriteString(fourCC)
-		var szBuf [4]byte
-		binary.LittleEndian.PutUint32(szBuf[:], uint32(len(payload)))
-		body.Write(szBuf[:])
+		body.Write(sizeBytes)
 		body.Write(payload)
-		if len(payload)&1 == 1 {
+		if pad == 1 {
 			body.WriteByte(0)
 		}
 	}
@@ -190,7 +185,7 @@ func stripWebPMetadata(data []byte) ([]byte, error) {
 	out.Grow(12 + body.Len())
 	out.WriteString("RIFF")
 	var riffSize [4]byte
-	binary.LittleEndian.PutUint32(riffSize[:], uint32(4+body.Len()))
+	binary.LittleEndian.PutUint32(riffSize[:], riffLen)
 	out.Write(riffSize[:])
 	out.WriteString("WEBP")
 	out.Write(body.Bytes())
