@@ -58,7 +58,7 @@
 - **Enforcement:** When enabled, middleware blocks non-admin `/api/*` (and `/mcp`) requests with `503 Service Unavailable` + `Retry-After` + maintenance payload while allowing admins and health/auth/maintenance bypass paths.
 
 ### 4.3 Daily In-Process Data Reconciliation Worker & Admin Alerts
-- Runs in-process (`internal/api/reconciliation.go`, migration `028_reconciliation.sql`) with `5m` initial delay, `24h` interval, `2m` tick timeout, `ReconciliationGuard` overlap protection, and graceful shutdown drain.
+- Runs in-process (`internal/reconcile/`, thin HTTP adapter in `internal/api/reconciliation.go`, migration `028_reconciliation.sql`) with `5m` initial delay, `24h` interval, `2m` tick timeout, `reconcile.Guard` overlap protection, and graceful shutdown drain.
 - Executes **7 read-only integrity checks**: `expense_splits_sum`, `expense_items_sum` (including proportional/negative item invariants), `refunds_integrity`, `category_icons_coverage`, `balances_and_checkpoints` (`OpenCycleNet == LifetimeNet`, `sum(LifetimeNet) == 0`, orphan snapshots/adjustments), `sqlite_foreign_keys` (`PRAGMA foreign_key_check`), and `sqlite_quick_check` (`PRAGMA quick_check(10)`).
 - Persists summary state and bounded findings in `reconciliation_state` and `reconciliation_findings` (cap `50` findings/check, `20` logged findings, strictly zero PII in summaries/logs).
 - Dispatches deduplicated Web Push alerts to `ADMIN_EMAILS` users strictly on new findings, severity escalation (`warning` → `error`), or resolved-then-recurring findings (outside SQLite write locks).
