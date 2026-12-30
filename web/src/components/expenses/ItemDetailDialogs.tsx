@@ -5,10 +5,22 @@ import {
 } from '../../api/client';
 import { formatRefundTitle } from '../../lib/expenseLabel';
 import { formatMinor, type SupportedCurrency } from '../../lib/money';
-import { CreateRecurringDialog } from '../recurring/CreateRecurringDialog';
+import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ConfirmDialog, DiscardChangesDialog } from '../ui/ConfirmDialog';
-import { AddRefundDialog } from './AddRefundDialog';
-import { ConvertToRefundDialog } from './ConvertToRefundDialog';
+
+const addRefundDialogLazy = createLazyModule(() =>
+  import('./AddRefundDialog').then((m) => ({ default: m.AddRefundDialog })),
+);
+const convertToRefundDialogLazy = createLazyModule(() =>
+  import('./ConvertToRefundDialog').then((m) => ({ default: m.ConvertToRefundDialog })),
+);
+const createRecurringDialogLazy = createLazyModule(() =>
+  import('../recurring/CreateRecurringDialog').then((m) => ({ default: m.CreateRecurringDialog })),
+);
+
+const AddRefundDialog = addRefundDialogLazy.Component;
+const ConvertToRefundDialog = convertToRefundDialogLazy.Component;
+const CreateRecurringDialog = createRecurringDialogLazy.Component;
 
 interface ItemDetailDialogsProps {
   groupId: string;
@@ -104,46 +116,76 @@ export function ItemDetailDialogs({
 }: ItemDetailDialogsProps) {
   return (
     <>
-      <AddRefundDialog
-        open={addRefundOpen}
-        onClose={onCloseAddRefund}
-        groupId={groupId}
-        expense={detail}
-        members={members}
-        currentUserId={currentUserId}
-        onCreated={onRefundCreated}
-      />
+      {addRefundOpen && (
+        <LazyBoundary
+          dialogTitle="Add Refund"
+          loadingLabel="Loading refund form…"
+          errorLabel="the refund dialog"
+          onReset={addRefundDialogLazy.reset}
+          onCloseDialog={onCloseAddRefund}
+        >
+          <AddRefundDialog
+            open={addRefundOpen}
+            onClose={onCloseAddRefund}
+            groupId={groupId}
+            expense={detail}
+            members={members}
+            currentUserId={currentUserId}
+            onCreated={onRefundCreated}
+          />
+        </LazyBoundary>
+      )}
 
-      <ConvertToRefundDialog
-        open={convertToRefundOpen && !isDeleted && detail.refunds.length === 0}
-        onClose={onCloseConvertToRefund}
-        groupId={groupId}
-        expense={detail}
-        members={members}
-        onConverted={(result) => {
-          onCloseConvertToRefund();
-          onMutated();
-          if (onConvertedToRefund) {
-            onConvertedToRefund(result.parent_expense_id, result.refund_id || undefined);
-          } else {
-            onRefreshDetail();
-          }
-        }}
-      />
+      {convertToRefundOpen && !isDeleted && detail.refunds.length === 0 && (
+        <LazyBoundary
+          dialogTitle="Convert to Refund"
+          loadingLabel="Loading refund conversion…"
+          errorLabel="the refund conversion dialog"
+          onReset={convertToRefundDialogLazy.reset}
+          onCloseDialog={onCloseConvertToRefund}
+        >
+          <ConvertToRefundDialog
+            open={convertToRefundOpen && !isDeleted && detail.refunds.length === 0}
+            onClose={onCloseConvertToRefund}
+            groupId={groupId}
+            expense={detail}
+            members={members}
+            onConverted={(result) => {
+              onCloseConvertToRefund();
+              onMutated();
+              if (onConvertedToRefund) {
+                onConvertedToRefund(result.parent_expense_id, result.refund_id || undefined);
+              } else {
+                onRefreshDetail();
+              }
+            }}
+          />
+        </LazyBoundary>
+      )}
 
-      <CreateRecurringDialog
-        open={createRecurringOpen}
-        onClose={onCloseCreateRecurring}
-        groupId={groupId}
-        groupCurrency={groupCurrency}
-        members={members}
-        groupCategories={categoryList}
-        groupCategoryIcons={groupCategoryIcons}
-        suggestedTags={suggestedTags}
-        currentUserId={currentUserId}
-        sourceExpense={detail}
-        onCreated={onRecurringCreated}
-      />
+      {createRecurringOpen && (
+        <LazyBoundary
+          dialogTitle="Make Recurring"
+          loadingLabel="Loading recurring bill form…"
+          errorLabel="the recurring bill dialog"
+          onReset={createRecurringDialogLazy.reset}
+          onCloseDialog={onCloseCreateRecurring}
+        >
+          <CreateRecurringDialog
+            open={createRecurringOpen}
+            onClose={onCloseCreateRecurring}
+            groupId={groupId}
+            groupCurrency={groupCurrency}
+            members={members}
+            groupCategories={categoryList}
+            groupCategoryIcons={groupCategoryIcons}
+            suggestedTags={suggestedTags}
+            currentUserId={currentUserId}
+            sourceExpense={detail}
+            onCreated={onRecurringCreated}
+          />
+        </LazyBoundary>
+      )}
 
       <ConfirmDialog
         open={confirmDeleteExpenseOpen && !isDeleted}

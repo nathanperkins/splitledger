@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type {
   ExpenseDetailDTO,
   GroupDetailDTO,
@@ -6,17 +7,10 @@ import type {
   RecurringRuleDTO,
   UserDTO,
 } from '../../api/client';
-import { ActivityView } from '../activity/ActivityView';
-import { ItemDetailView } from '../expenses/ItemDetailView';
-import { GroupSettingsView } from '../groups/GroupSettingsView';
-import { ImportView } from '../imports/ImportView';
 import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
 import { PendingSyncSection } from '../ledger/PendingSyncSection';
-import { SettlementDetailView } from '../ledger/SettlementDetailView';
-import { RecurringDetailView } from '../recurring/RecurringDetailView';
-import { RecurringView } from '../recurring/RecurringView';
-import { SpendingView } from '../spending/SpendingView';
+import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { AppTabBar } from './AppShellChrome';
 import type { ActiveTab } from './shellHelpers';
 import type { useAppNavigation } from './useAppNavigation';
@@ -25,6 +19,45 @@ import type { useGroupSecondaryData } from './useGroupSecondaryData';
 import type { useLedgerData } from './useLedgerData';
 import type { useOfflineSync } from './useOfflineSync';
 import type { useSpendingNavigation } from './useSpendingNavigation';
+
+const itemDetailViewLazy = createLazyModule(() =>
+  import('../expenses/ItemDetailView').then((m) => ({ default: m.ItemDetailView })),
+);
+const settlementDetailViewLazy = createLazyModule(() =>
+  import('../ledger/SettlementDetailView').then((m) => ({ default: m.SettlementDetailView })),
+);
+const recurringDetailViewLazy = createLazyModule(() =>
+  import('../recurring/RecurringDetailView').then((m) => ({ default: m.RecurringDetailView })),
+);
+const spendingViewLazy = createLazyModule(() =>
+  import('../spending/SpendingView').then((m) => ({ default: m.SpendingView })),
+);
+const activityViewLazy = createLazyModule(() =>
+  import('../activity/ActivityView').then((m) => ({ default: m.ActivityView })),
+);
+const importViewLazy = createLazyModule(() =>
+  import('../imports/ImportView').then((m) => ({ default: m.ImportView })),
+);
+const recurringViewLazy = createLazyModule(() =>
+  import('../recurring/RecurringView').then((m) => ({ default: m.RecurringView })),
+);
+const groupSettingsViewLazy = createLazyModule(() =>
+  import('../groups/GroupSettingsView').then((m) => ({ default: m.GroupSettingsView })),
+);
+
+const ItemDetailView = itemDetailViewLazy.Component;
+const SettlementDetailView = settlementDetailViewLazy.Component;
+const RecurringDetailView = recurringDetailViewLazy.Component;
+const SpendingView = spendingViewLazy.Component;
+const ActivityView = activityViewLazy.Component;
+const ImportView = importViewLazy.Component;
+const RecurringView = recurringViewLazy.Component;
+const GroupSettingsView = groupSettingsViewLazy.Component;
+
+function SuspenseMountedTrigger({ onMount }: { onMount: () => (() => void) | void }) {
+  useEffect(() => onMount(), [onMount]);
+  return null;
+}
 
 interface AppMainContentProps {
   activeGroupId: string | null;
@@ -154,97 +187,124 @@ export function AppMainContent({
           </section>
         )
       ) : nav.selectedExpenseId && syncedGroup ? (
-        <ItemDetailView
-          key={`${syncedGroup.id}:${expenseDetailRefreshTick}`}
-          groupId={syncedGroup.id}
-          expenseId={nav.selectedExpenseId}
-          focusRefundId={nav.selectedRefundId ?? undefined}
-          groupCurrency={activeGroupCurrency}
-          members={syncedGroup.members}
-          groupCategories={syncedGroup.categories}
-          groupCategoryIcons={syncedGroup.category_icons}
-          groupDefaultSplitMode={syncedGroup.default_split_mode}
-          groupDefaultSplitConfig={syncedGroup.default_split_config}
-          groupDefaultSplitLabel={defaultSplitRatioLabel(syncedGroup)}
-          suggestedTags={
-            groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
-          }
-          suggestedMetadataKeys={
-            groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
-          }
-          recurringRules={syncedRecurringRules}
-          currentUserId={user.id}
-          currentUserName={user.name}
-          backLabel={nav.expenseBackLabel}
+        <LazyBoundary
+          key={`expense:${nav.selectedExpenseId}`}
+          loadingLabel="Loading expense details…"
+          errorLabel="expense details"
+          onReset={itemDetailViewLazy.reset}
           onBack={nav.handleBackFromExpense}
-          onDuplicate={onDuplicateExpense}
-          onOpenRecurring={(rid) =>
-            nav.handleOpenRecurring(rid, {
-              origin: 'expense',
-              backExpenseId: nav.selectedExpenseId ?? undefined,
-            })
-          }
-          onConvertedToRefund={onConvertedToRefund}
-          onMutated={onBumpMutationRefresh}
-          refreshTick={refreshTick}
-          onEditingChange={onInlineEditChange}
-          offline={isOffline}
-        />
+          backLabel={nav.expenseBackLabel}
+        >
+          <ItemDetailView
+            key={`${syncedGroup.id}:${expenseDetailRefreshTick}`}
+            groupId={syncedGroup.id}
+            expenseId={nav.selectedExpenseId}
+            focusRefundId={nav.selectedRefundId ?? undefined}
+            groupCurrency={activeGroupCurrency}
+            members={syncedGroup.members}
+            groupCategories={syncedGroup.categories}
+            groupCategoryIcons={syncedGroup.category_icons}
+            groupDefaultSplitMode={syncedGroup.default_split_mode}
+            groupDefaultSplitConfig={syncedGroup.default_split_config}
+            groupDefaultSplitLabel={defaultSplitRatioLabel(syncedGroup)}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            suggestedMetadataKeys={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
+            }
+            recurringRules={syncedRecurringRules}
+            currentUserId={user.id}
+            currentUserName={user.name}
+            backLabel={nav.expenseBackLabel}
+            onBack={nav.handleBackFromExpense}
+            onDuplicate={onDuplicateExpense}
+            onOpenRecurring={(rid) =>
+              nav.handleOpenRecurring(rid, {
+                origin: 'expense',
+                backExpenseId: nav.selectedExpenseId ?? undefined,
+              })
+            }
+            onConvertedToRefund={onConvertedToRefund}
+            onMutated={onBumpMutationRefresh}
+            refreshTick={refreshTick}
+            onEditingChange={onInlineEditChange}
+            offline={isOffline}
+          />
+        </LazyBoundary>
       ) : nav.selectedCheckpointId && syncedGroup ? (
-        <SettlementDetailView
-          key={`${syncedGroup.id}:${nav.selectedCheckpointId}`}
-          groupId={syncedGroup.id}
-          checkpointId={nav.selectedCheckpointId}
-          groupCurrency={activeGroupCurrency}
-          groupCategoryIcons={syncedGroup.category_icons}
-          currentUserId={user.id}
-          backLabel={nav.settlementBackLabel}
+        <LazyBoundary
+          key={`settlement:${nav.selectedCheckpointId}`}
+          loadingLabel="Loading settlement details…"
+          errorLabel="settlement details"
+          onReset={settlementDetailViewLazy.reset}
           onBack={nav.handleBackFromSettlement}
-          onBackToLedger={nav.handleBackToLedgerFromSettlement}
-          onNavigateCheckpoint={nav.handleNavigateSettlementCheckpoint}
-          onOpenExpense={(expenseId) =>
-            nav.handleOpenExpense(expenseId, 'settlement', nav.selectedCheckpointId ?? undefined)
-          }
-          onLoadedLabel={nav.setSettlementLabel}
-        />
+          backLabel={nav.settlementBackLabel}
+        >
+          <SettlementDetailView
+            key={`${syncedGroup.id}:${nav.selectedCheckpointId}`}
+            groupId={syncedGroup.id}
+            checkpointId={nav.selectedCheckpointId}
+            groupCurrency={activeGroupCurrency}
+            groupCategoryIcons={syncedGroup.category_icons}
+            currentUserId={user.id}
+            backLabel={nav.settlementBackLabel}
+            onBack={nav.handleBackFromSettlement}
+            onBackToLedger={nav.handleBackToLedgerFromSettlement}
+            onNavigateCheckpoint={nav.handleNavigateSettlementCheckpoint}
+            onOpenExpense={(expenseId) =>
+              nav.handleOpenExpense(expenseId, 'settlement', nav.selectedCheckpointId ?? undefined)
+            }
+            onLoadedLabel={nav.setSettlementLabel}
+          />
+        </LazyBoundary>
       ) : nav.selectedRecurringRuleId && syncedGroup ? (
-        <RecurringDetailView
-          key={`${syncedGroup.id}:${nav.selectedRecurringRuleId}`}
-          groupId={syncedGroup.id}
-          ruleId={nav.selectedRecurringRuleId}
-          groupCurrency={activeGroupCurrency}
-          members={syncedGroup.members}
-          groupCategories={syncedGroup.categories}
-          groupCategoryIcons={syncedGroup.category_icons}
-          suggestedTags={
-            groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
-          }
-          currentUserId={user.id}
-          backLabel={nav.recurringBackLabel}
-          initialEdit={nav.recurringInitialEdit}
-          onInitialEditConsumed={() => nav.setRecurringInitialEdit(false)}
+        <LazyBoundary
+          key={`recurring:${nav.selectedRecurringRuleId}`}
+          loadingLabel="Loading recurring bill…"
+          errorLabel="recurring bill details"
+          onReset={recurringDetailViewLazy.reset}
           onBack={nav.handleBackFromRecurring}
-          onOpenExpense={(expenseId) =>
-            nav.handleOpenExpense(
-              expenseId,
-              'recurring',
-              undefined,
-              nav.selectedRecurringRuleId ?? undefined,
-            )
-          }
-          onConfirmRecurring={actions.handleConfirmRecurring}
-          onSkipRecurring={actions.handleSkipRecurring}
-          onStopRecurring={(rule) => actions.setStopConfirmTarget({ rule, source: 'recurring' })}
-          busyRecurringIds={actions.busyRecurringIds}
-          externalError={recurringError}
-          externalStatus={recurringStatus}
-          onClearExternalStatus={onClearRecurringStatus}
-          onMutated={onBumpMutationRefresh}
-          onLoadedTitle={nav.setRecurringRuleTitle}
-          refreshTick={refreshTick}
-          onEditingChange={onInlineEditChange}
-          offline={isOffline}
-        />
+          backLabel={nav.recurringBackLabel}
+        >
+          <RecurringDetailView
+            key={`${syncedGroup.id}:${nav.selectedRecurringRuleId}`}
+            groupId={syncedGroup.id}
+            ruleId={nav.selectedRecurringRuleId}
+            groupCurrency={activeGroupCurrency}
+            members={syncedGroup.members}
+            groupCategories={syncedGroup.categories}
+            groupCategoryIcons={syncedGroup.category_icons}
+            suggestedTags={
+              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+            }
+            currentUserId={user.id}
+            backLabel={nav.recurringBackLabel}
+            initialEdit={nav.recurringInitialEdit}
+            onInitialEditConsumed={() => nav.setRecurringInitialEdit(false)}
+            onBack={nav.handleBackFromRecurring}
+            onOpenExpense={(expenseId) =>
+              nav.handleOpenExpense(
+                expenseId,
+                'recurring',
+                undefined,
+                nav.selectedRecurringRuleId ?? undefined,
+              )
+            }
+            onConfirmRecurring={actions.handleConfirmRecurring}
+            onSkipRecurring={actions.handleSkipRecurring}
+            onStopRecurring={(rule) => actions.setStopConfirmTarget({ rule, source: 'recurring' })}
+            busyRecurringIds={actions.busyRecurringIds}
+            externalError={recurringError}
+            externalStatus={recurringStatus}
+            onClearExternalStatus={onClearRecurringStatus}
+            onMutated={onBumpMutationRefresh}
+            onLoadedTitle={nav.setRecurringRuleTitle}
+            refreshTick={refreshTick}
+            onEditingChange={onInlineEditChange}
+            offline={isOffline}
+          />
+        </LazyBoundary>
       ) : (
         <>
           {syncedGroup && syncedLedger && (
@@ -347,106 +407,129 @@ export function AppMainContent({
             </div>
           ) : tab === 'spending' ? (
             <div id="panel-spending" role="tabpanel" aria-labelledby="tab-spending">
-              <SpendingView
-                groupId={syncedGroup?.id ?? null}
-                groupCurrency={activeGroupCurrency}
-                groupCategoryIcons={syncedGroup?.category_icons}
-                currentUserId={user.id}
-                viewMode={spendingNav.spendingView}
-                onChangeViewMode={spendingNav.handleChangeSpendingView}
-                period={spendingNav.spendingPeriod}
-                onChangePeriod={spendingNav.handleChangeSpendingPeriod}
-                month={spendingNav.spendingMonth}
-                onChangeMonth={spendingNav.handleChangeSpendingMonth}
-                quarter={spendingNav.spendingQuarter}
-                onChangeQuarter={spendingNav.handleChangeSpendingQuarter}
-                year={spendingNav.spendingYear}
-                onChangeYear={spendingNav.handleChangeSpendingYear}
-                scope={spendingNav.spendingScope}
-                onChangeScope={spendingNav.handleChangeSpendingScope}
-                onDrillDownMonth={spendingNav.handleDrillDownSpendingMonth}
-                onDrillDownYear={spendingNav.handleDrillDownSpendingYear}
-                involvedOnly={spendingNav.spendingInvolvedOnly}
-                onChangeInvolvedOnly={spendingNav.handleChangeSpendingInvolvedOnly}
-                activeCategory={spendingNav.spendingCategory}
-                activeTag={spendingNav.spendingTag}
-                activeUntagged={spendingNav.spendingUntagged}
-                onSelectCategory={spendingNav.handleSelectSpendingCategory}
-                onSelectTag={spendingNav.handleSelectSpendingTag}
-                onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
-                onAutoSelectTag={spendingNav.handleAutoSelectSpendingTag}
-                onClearFilters={spendingNav.handleClearSpendingFilters}
-                onOpenExpense={(id) => nav.handleOpenExpense(id, 'spending')}
-                onOpenSettings={nav.handleOpenSettingsBackups}
-                summary={
-                  spending &&
-                  spending.group_id === activeGroupId &&
-                  (spending.period || 'month') === spendingNav.spendingPeriod &&
-                  (spending.scope || 'group') === spendingNav.spendingScope &&
-                  (spendingNav.spendingPeriod === 'all_time' ||
-                    spending.month ===
-                      (spendingNav.spendingPeriod === 'month'
-                        ? spendingNav.spendingMonth
-                        : spendingNav.spendingPeriod === 'quarter'
-                          ? spendingNav.spendingQuarter
-                          : spendingNav.spendingYear)) &&
-                  Boolean(spending.involved_only) ===
-                    (spendingNav.spendingScope === 'group'
-                      ? spendingNav.spendingInvolvedOnly
-                      : false)
-                    ? spending
-                    : null
-                }
-                loading={spendingLoading}
-                error={spendingError}
-                trendMonths={spendingNav.spendingTrendMonths}
-                onChangeTrendMonths={spendingNav.setSpendingTrendMonths}
-                refreshTick={refreshTick}
-                offline={isOffline}
-              />
+              <LazyBoundary
+                key="tab:spending"
+                loadingLabel="Loading spending analytics…"
+                errorLabel="spending analytics"
+                onReset={spendingViewLazy.reset}
+              >
+                <SpendingView
+                  groupId={syncedGroup?.id ?? null}
+                  groupCurrency={activeGroupCurrency}
+                  groupCategoryIcons={syncedGroup?.category_icons}
+                  currentUserId={user.id}
+                  viewMode={spendingNav.spendingView}
+                  onChangeViewMode={spendingNav.handleChangeSpendingView}
+                  period={spendingNav.spendingPeriod}
+                  onChangePeriod={spendingNav.handleChangeSpendingPeriod}
+                  month={spendingNav.spendingMonth}
+                  onChangeMonth={spendingNav.handleChangeSpendingMonth}
+                  quarter={spendingNav.spendingQuarter}
+                  onChangeQuarter={spendingNav.handleChangeSpendingQuarter}
+                  year={spendingNav.spendingYear}
+                  onChangeYear={spendingNav.handleChangeSpendingYear}
+                  scope={spendingNav.spendingScope}
+                  onChangeScope={spendingNav.handleChangeSpendingScope}
+                  onDrillDownMonth={spendingNav.handleDrillDownSpendingMonth}
+                  onDrillDownYear={spendingNav.handleDrillDownSpendingYear}
+                  involvedOnly={spendingNav.spendingInvolvedOnly}
+                  onChangeInvolvedOnly={spendingNav.handleChangeSpendingInvolvedOnly}
+                  activeCategory={spendingNav.spendingCategory}
+                  activeTag={spendingNav.spendingTag}
+                  activeUntagged={spendingNav.spendingUntagged}
+                  onSelectCategory={spendingNav.handleSelectSpendingCategory}
+                  onSelectTag={spendingNav.handleSelectSpendingTag}
+                  onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
+                  onAutoSelectTag={spendingNav.handleAutoSelectSpendingTag}
+                  onClearFilters={spendingNav.handleClearSpendingFilters}
+                  onOpenExpense={(id) => nav.handleOpenExpense(id, 'spending')}
+                  onOpenSettings={nav.handleOpenSettingsBackups}
+                  summary={
+                    spending &&
+                    spending.group_id === activeGroupId &&
+                    (spending.period || 'month') === spendingNav.spendingPeriod &&
+                    (spending.scope || 'group') === spendingNav.spendingScope &&
+                    (spendingNav.spendingPeriod === 'all_time' ||
+                      spending.month ===
+                        (spendingNav.spendingPeriod === 'month'
+                          ? spendingNav.spendingMonth
+                          : spendingNav.spendingPeriod === 'quarter'
+                            ? spendingNav.spendingQuarter
+                            : spendingNav.spendingYear)) &&
+                    Boolean(spending.involved_only) ===
+                      (spendingNav.spendingScope === 'group'
+                        ? spendingNav.spendingInvolvedOnly
+                        : false)
+                      ? spending
+                      : null
+                  }
+                  loading={spendingLoading}
+                  error={spendingError}
+                  trendMonths={spendingNav.spendingTrendMonths}
+                  onChangeTrendMonths={spendingNav.setSpendingTrendMonths}
+                  refreshTick={refreshTick}
+                  offline={isOffline}
+                />
+              </LazyBoundary>
             </div>
           ) : tab === 'activity' ? (
             <div id="panel-activity" role="tabpanel" aria-labelledby="tab-activity">
-              <ActivityView
-                key={`${activeGroupId ?? ''}:${user.id}`}
-                groupId={activeGroupId ?? ''}
-                refreshTick={refreshTick}
-                groupCurrency={activeGroupCurrency}
-                members={syncedGroup?.members ?? []}
-                openSettlements={syncedLedger?.open_settlements ?? []}
-                checkpoints={syncedLedger?.checkpoints ?? []}
-                onRestore={actions.handleRestoreActivity}
-                onOpenExpense={(id) => nav.handleOpenExpense(id, 'activity')}
-                onOpenSettlement={(cpId) => nav.handleOpenSettlement(cpId, 'activity')}
-                onViewLedger={() => nav.switchTab('ledger')}
-                onViewRecurring={nav.handleViewRecurring}
-                onOpenRecurring={(rid) => nav.handleOpenRecurring(rid, { origin: 'activity' })}
-                offline={isOffline}
-              />
+              <LazyBoundary
+                key="tab:activity"
+                loadingLabel="Loading activity log…"
+                errorLabel="the activity log"
+                onReset={activityViewLazy.reset}
+              >
+                <ActivityView
+                  key={`${activeGroupId ?? ''}:${user.id}`}
+                  groupId={activeGroupId ?? ''}
+                  refreshTick={refreshTick}
+                  groupCurrency={activeGroupCurrency}
+                  members={syncedGroup?.members ?? []}
+                  openSettlements={syncedLedger?.open_settlements ?? []}
+                  checkpoints={syncedLedger?.checkpoints ?? []}
+                  onRestore={actions.handleRestoreActivity}
+                  onOpenExpense={(id) => nav.handleOpenExpense(id, 'activity')}
+                  onOpenSettlement={(cpId) => nav.handleOpenSettlement(cpId, 'activity')}
+                  onViewLedger={() => nav.switchTab('ledger')}
+                  onViewRecurring={nav.handleViewRecurring}
+                  onOpenRecurring={(rid) => nav.handleOpenRecurring(rid, { origin: 'activity' })}
+                  offline={isOffline}
+                />
+              </LazyBoundary>
             </div>
           ) : tab === 'import' ? (
             <div id="panel-import" role="tabpanel" aria-labelledby="tab-import">
               {syncedGroup ? (
-                <ImportView
-                  key={`${syncedGroup.id}:${user.id}`}
-                  group={syncedGroup}
-                  currentUserId={user.id}
-                  drafts={syncedImportDrafts}
-                  draftsLoading={importDraftsLoading}
-                  draftsError={importDraftsError}
-                  suggestedTags={
-                    groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
-                  }
-                  suggestedMetadataKeys={
-                    groupSuggestions?.groupId === syncedGroup.id
-                      ? groupSuggestions.metadataKeys
-                      : []
-                  }
-                  onDraftsChanged={onBumpImportDrafts}
-                  onCommitted={onBumpMutationRefresh}
-                  onViewLedger={() => nav.switchTab('ledger')}
-                  offline={isOffline}
-                />
+                <LazyBoundary
+                  key="tab:import"
+                  loadingLabel="Loading statement import…"
+                  errorLabel="statement import"
+                  onReset={importViewLazy.reset}
+                >
+                  <ImportView
+                    key={`${syncedGroup.id}:${user.id}`}
+                    group={syncedGroup}
+                    currentUserId={user.id}
+                    drafts={syncedImportDrafts}
+                    draftsLoading={importDraftsLoading}
+                    draftsError={importDraftsError}
+                    suggestedTags={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.tags
+                        : knownTags
+                    }
+                    suggestedMetadataKeys={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.metadataKeys
+                        : []
+                    }
+                    onDraftsChanged={onBumpImportDrafts}
+                    onCommitted={onBumpMutationRefresh}
+                    onViewLedger={() => nav.switchTab('ledger')}
+                    offline={isOffline}
+                  />
+                </LazyBoundary>
               ) : (
                 <div className="card">
                   <p className="muted" style={{ margin: 0 }}>
@@ -458,25 +541,35 @@ export function AppMainContent({
           ) : tab === 'recurring' ? (
             <div id="panel-recurring" role="tabpanel" aria-labelledby="tab-recurring">
               {syncedGroup ? (
-                <RecurringView
-                  group={syncedGroup}
-                  currentUserId={user.id}
-                  suggestedTags={
-                    groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
-                  }
-                  recurringRules={syncedRecurringRules}
-                  recurringLoading={recurringLoading}
-                  recurringError={recurringError}
-                  onOpenRecurring={(rid, opts) =>
-                    nav.handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
-                  }
-                  onStopRecurring={(rule) =>
-                    actions.setStopConfirmTarget({ rule, source: 'recurring' })
-                  }
-                  onRecurringCreated={onBumpMutationRefresh}
-                  busyRecurringIds={actions.busyRecurringIds}
-                  offline={isOffline}
-                />
+                <LazyBoundary
+                  key="tab:recurring"
+                  loadingLabel="Loading recurring bills…"
+                  errorLabel="recurring bills"
+                  onReset={recurringViewLazy.reset}
+                >
+                  <RecurringView
+                    group={syncedGroup}
+                    currentUserId={user.id}
+                    suggestedTags={
+                      groupSuggestions?.groupId === syncedGroup.id
+                        ? groupSuggestions.tags
+                        : knownTags
+                    }
+                    recurringRules={syncedRecurringRules}
+                    recurringLoading={recurringLoading}
+                    recurringError={recurringError}
+                    onOpenRecurring={(rid, opts) =>
+                      nav.handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
+                    }
+                    onStopRecurring={(rule) =>
+                      actions.setStopConfirmTarget({ rule, source: 'recurring' })
+                    }
+                    onRecurringCreated={onBumpMutationRefresh}
+                    busyRecurringIds={actions.busyRecurringIds}
+                    offline={isOffline}
+                  />
+                  <SuspenseMountedTrigger onMount={nav.flushPendingRecurringScroll} />
+                </LazyBoundary>
               ) : (
                 <div className="card">
                   <p className="muted" style={{ margin: 0 }}>
@@ -488,16 +581,24 @@ export function AppMainContent({
           ) : (
             <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
               {syncedGroup ? (
-                <GroupSettingsView
-                  group={syncedGroup}
-                  hasFinancialHistory={hasFinancialHistory}
-                  recurringRules={syncedRecurringRules}
-                  currentUserId={user.id}
-                  onGroupUpdated={onGroupUpdated}
-                  onOpenInvite={onOpenInvitePartner}
-                  onOpenAddMember={onOpenAddMember}
-                  offline={isOffline}
-                />
+                <LazyBoundary
+                  key="tab:settings"
+                  loadingLabel="Loading group settings…"
+                  errorLabel="group settings"
+                  onReset={groupSettingsViewLazy.reset}
+                >
+                  <GroupSettingsView
+                    group={syncedGroup}
+                    hasFinancialHistory={hasFinancialHistory}
+                    recurringRules={syncedRecurringRules}
+                    currentUserId={user.id}
+                    onGroupUpdated={onGroupUpdated}
+                    onOpenInvite={onOpenInvitePartner}
+                    onOpenAddMember={onOpenAddMember}
+                    offline={isOffline}
+                  />
+                  <SuspenseMountedTrigger onMount={nav.flushPendingBackupsScroll} />
+                </LazyBoundary>
               ) : (
                 <div className="card">
                   <p className="muted" style={{ margin: 0 }}>

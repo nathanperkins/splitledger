@@ -40,6 +40,19 @@ function notifyDialogStateChange() {
   }
 }
 
+export function registerOpenDialog(dialog: HTMLDialogElement): void {
+  pushOpenDialog(dialog);
+  notifyDialogStateChange();
+}
+
+export function unregisterOpenDialog(dialog: HTMLDialogElement): void {
+  const wasTracked = openDialogStack.includes(dialog);
+  removeOpenDialog(dialog);
+  if (wasTracked) {
+    notifyDialogStateChange();
+  }
+}
+
 interface ModalDialogProps {
   open: boolean;
   onClose: () => void;
