@@ -67,6 +67,7 @@ export function useItemDetailEdit({
   onBack,
   onEditingChange,
 }: UseItemDetailEditParams) {
+  const editEpochRef = useRef(0);
   const isEditingRef = useRef(false);
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
@@ -111,6 +112,7 @@ export function useItemDetailEdit({
 
   const closeEditMode = () => {
     setIsEditing(false);
+    setEditMissingName(false);
     setEditInitialSnapshot('');
     setPendingDiscardAction(null);
     setRevertNotice('');
@@ -119,10 +121,15 @@ export function useItemDetailEdit({
   };
 
   const resetEditState = () => {
+    editEpochRef.current += 1;
     setIsEditing(false);
+    setEditMissingName(false);
     setEditInitialSnapshot('');
     setPendingDiscardAction(null);
     setRevertNotice('');
+    setPreview(null);
+    setPreviewNote('');
+    setSaving(false);
   };
 
   const startEdit = () => {
@@ -278,6 +285,9 @@ export function useItemDetailEdit({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = editEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && editEpochRef.current === epochAtStart;
     setEditMissingName(false);
     const compiled = buildEditPayload(
       editPayee,
@@ -310,20 +320,20 @@ export function useItemDetailEdit({
     setActionError('');
     try {
       const updated = await api.updateExpense(groupId, expenseId, compiled.body);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setDetail(updated);
       closeEditMode();
       onMutated();
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setActionError(
           err instanceof Error ? err.message : 'Failed to save changes.',
         );
       }
     } finally {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setSaving(false);
       }
     }

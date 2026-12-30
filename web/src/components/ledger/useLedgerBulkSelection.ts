@@ -126,17 +126,28 @@ export function useLedgerBulkSelection({
   };
 
   const toggleSelectExpense = (expenseId: string) => {
-    setCapWarning('');
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(expenseId)) {
+    if (selectedIds.has(expenseId)) {
+      setCapWarning('');
+      setSelectedIds((prev) => {
+        if (!prev.has(expenseId)) {
+          return prev;
+        }
+        const next = new Set(prev);
         next.delete(expenseId);
         return next;
-      }
-      if (next.size >= MAX_BULK_SELECT) {
-        setCapWarning(`You can select at most ${MAX_BULK_SELECT} expenses per bulk edit.`);
+      });
+      return;
+    }
+    if (selectedIds.size >= MAX_BULK_SELECT) {
+      setCapWarning(`You can select at most ${MAX_BULK_SELECT} expenses per bulk edit.`);
+      return;
+    }
+    setCapWarning('');
+    setSelectedIds((prev) => {
+      if (prev.has(expenseId) || prev.size >= MAX_BULK_SELECT) {
         return prev;
       }
+      const next = new Set(prev);
       next.add(expenseId);
       return next;
     });

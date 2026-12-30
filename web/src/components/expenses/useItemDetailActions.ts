@@ -43,6 +43,7 @@ export function useItemDetailActions({
   closeEditMode,
   onMutated,
 }: UseItemDetailActionsParams) {
+  const actionEpochRef = useRef(0);
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [mutatingDelete, setMutatingDelete] = useState(false);
@@ -64,6 +65,7 @@ export function useItemDetailActions({
   const [unlinkRuleError, setUnlinkRuleError] = useState('');
 
   const resetActionState = () => {
+    actionEpochRef.current += 1;
     mutatingRefundIdsRef.current.clear();
     setMutatingRefundIds(new Set());
     mutatingDeleteRef.current = false;
@@ -78,6 +80,8 @@ export function useItemDetailActions({
     setUnlinkRuleError('');
     setRecurringPickerOpen(false);
     setLastLinkedRule(null);
+    setSelectedRuleId('');
+    setPostingComment(false);
     setCommentText('');
   };
 
@@ -87,6 +91,9 @@ export function useItemDetailActions({
     }
     const isRestoring = Boolean(detail.deleted_at);
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     mutatingDeleteRef.current = true;
     setMutatingDelete(true);
     setActionError('');
@@ -97,7 +104,7 @@ export function useItemDetailActions({
       const updated = isRestoring
         ? await api.restoreExpense(groupId, expenseId)
         : await api.deleteExpense(groupId, expenseId);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setDetail(updated);
@@ -105,7 +112,7 @@ export function useItemDetailActions({
       setConfirmDeleteExpenseOpen(false);
       onMutated();
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         const msg = err instanceof Error ? err.message : 'Action failed.';
         if (isRestoring) {
           setActionError(msg);
@@ -114,7 +121,7 @@ export function useItemDetailActions({
         }
       }
     } finally {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         mutatingDeleteRef.current = false;
         setMutatingDelete(false);
       }
@@ -132,11 +139,14 @@ export function useItemDetailActions({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     setPostingComment(true);
     setActionError('');
     try {
       await api.createComment(groupId, expenseId, body);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       // Clear input strictly once POST succeeded so refresh errors cannot cause duplicate posts.
@@ -144,22 +154,22 @@ export function useItemDetailActions({
       onMutated();
       try {
         const refreshed = await api.getExpense(groupId, expenseId);
-        if (activeKeyRef.current === keyAtStart) {
+        if (isCurrent()) {
           setDetail(refreshed);
         }
       } catch {
-        if (activeKeyRef.current === keyAtStart) {
+        if (isCurrent()) {
           setActionError('Comment posted, but failed to refresh timeline. Reload to view latest.');
         }
       }
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setActionError(
           err instanceof Error ? err.message : 'Failed to post comment.',
         );
       }
     } finally {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setPostingComment(false);
       }
     }
@@ -172,11 +182,14 @@ export function useItemDetailActions({
     currentlyReacted: boolean,
   ) => {
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     try {
       const res = currentlyReacted
         ? await api.removeReaction(groupId, entityType, entityId, emoji)
         : await api.addReaction(groupId, entityType, entityId, emoji);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setDetail((prev) => {
@@ -195,7 +208,7 @@ export function useItemDetailActions({
       });
       onMutated();
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setActionError(
           err instanceof Error ? err.message : 'Failed to update reaction.',
         );
@@ -225,25 +238,28 @@ export function useItemDetailActions({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     mutatingRefundIdsRef.current.add(refundId);
     setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
     setActionError('');
     try {
       await api.updateRefund(groupId, refundId, { status: 'confirmed' });
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       onMutated();
       await refreshDetail();
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setActionError(
           err instanceof Error ? err.message : 'Failed to confirm refund.',
         );
       }
     } finally {
-      mutatingRefundIdsRef.current.delete(refundId);
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
+        mutatingRefundIdsRef.current.delete(refundId);
         setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
       }
     }
@@ -254,27 +270,30 @@ export function useItemDetailActions({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     mutatingRefundIdsRef.current.add(refundId);
     setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
     setActionError('');
     setDeleteRefundError('');
     try {
       await api.deleteRefund(groupId, refundId);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setPendingDeleteRefund(null);
       onMutated();
       await refreshDetail();
     } catch (err) {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         setDeleteRefundError(
           err instanceof Error ? err.message : 'Failed to delete refund.',
         );
       }
     } finally {
-      mutatingRefundIdsRef.current.delete(refundId);
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
+        mutatingRefundIdsRef.current.delete(refundId);
         setMutatingRefundIds(new Set(mutatingRefundIdsRef.current));
       }
     }
@@ -289,12 +308,15 @@ export function useItemDetailActions({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     mutatingRecurringLinkRef.current = true;
     setActionError('');
     setMutatingRecurringLink(true);
     try {
       const res = await api.attachExpenseToRecurring(groupId, targetId, detail.id);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setLastLinkedRule(res.rule);
@@ -302,14 +324,14 @@ export function useItemDetailActions({
       setRecurringPickerOpen(false);
       onMutated();
     } catch (err) {
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setActionError(
         err instanceof Error ? err.message : 'Failed to link expense to recurring bill.',
       );
     } finally {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         mutatingRecurringLinkRef.current = false;
         setMutatingRecurringLink(false);
       }
@@ -321,13 +343,16 @@ export function useItemDetailActions({
       return;
     }
     const keyAtStart = contextKey;
+    const epochAtStart = actionEpochRef.current;
+    const isCurrent = () =>
+      activeKeyRef.current === keyAtStart && actionEpochRef.current === epochAtStart;
     mutatingRecurringLinkRef.current = true;
     setActionError('');
     setUnlinkRuleError('');
     setMutatingRecurringLink(true);
     try {
       const res = await api.detachExpenseFromRecurring(groupId, linkedRuleId, detail.id);
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setLastLinkedRule(null);
@@ -336,14 +361,14 @@ export function useItemDetailActions({
       setConfirmUnlinkRuleOpen(false);
       onMutated();
     } catch (err) {
-      if (activeKeyRef.current !== keyAtStart) {
+      if (!isCurrent()) {
         return;
       }
       setUnlinkRuleError(
         err instanceof Error ? err.message : 'Failed to unlink expense from recurring bill.',
       );
     } finally {
-      if (activeKeyRef.current === keyAtStart) {
+      if (isCurrent()) {
         mutatingRecurringLinkRef.current = false;
         setMutatingRecurringLink(false);
       }
