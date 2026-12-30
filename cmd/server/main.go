@@ -26,6 +26,7 @@ import (
 	"github.com/nathanperkins/splitledger/internal/fx"
 	"github.com/nathanperkins/splitledger/internal/push"
 	"github.com/nathanperkins/splitledger/internal/receipt"
+	"github.com/nathanperkins/splitledger/internal/reconcile"
 	"github.com/nathanperkins/splitledger/internal/seed"
 	"github.com/nathanperkins/splitledger/internal/statement"
 	"github.com/nathanperkins/splitledger/internal/storage"
@@ -169,7 +170,7 @@ func run() error {
 	groupEvents := api.NewGroupEventHub()
 	defer groupEvents.Close()
 
-	reconcileGuard := &api.ReconciliationGuard{}
+	reconcileGuard := &reconcile.Guard{}
 	r, _ := api.NewRouter(api.Deps{
 		DB:                  dbConn,
 		Queries:             queries,
@@ -253,9 +254,9 @@ func run() error {
 	}()
 
 	reconcileCtx, stopReconcileWorker := context.WithCancel(context.Background())
-	waitReconcileWorker := api.StartReconciliationWorker(reconcileCtx, dbConn, pushSvc, adminEmails, api.ReconciliationConfig{
-		Interval:     api.DefaultReconciliationInterval,
-		InitialDelay: api.DefaultReconciliationInitialDelay,
+	waitReconcileWorker := reconcile.StartWorker(reconcileCtx, dbConn, pushSvc, adminEmails, reconcile.Config{
+		Interval:     reconcile.DefaultInterval,
+		InitialDelay: reconcile.DefaultInitialDelay,
 		Guard:        reconcileGuard,
 	})
 	defer func() {

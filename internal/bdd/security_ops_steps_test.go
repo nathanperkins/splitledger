@@ -11,6 +11,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/reconcile"
 )
 
 func registerSecurityOpsSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
@@ -135,7 +136,7 @@ func (sc *scenarioContext) givenServerWithEnvAndDevAuth(env string) error {
 
 func (sc *scenarioContext) givenGroupWithAdmin(groupName, u1, u2, adminEmail string) error {
 	sc.adminEmails = []string{adminEmail}
-	sc.reconciliationGuard = &api.ReconciliationGuard{}
+	sc.reconciliationGuard = &reconcile.Guard{}
 	if err := sc.startServer("development", true, auth.OAuthConfig{}); err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/api"
+	"github.com/nathanperkins/splitledger/internal/reconcile"
 )
 
 func TestProportionalItemsAPILifecycle(t *testing.T) {
@@ -369,9 +370,9 @@ func TestProportionalItemsAPILifecycle(t *testing.T) {
 	}
 
 	// 9. Reconciliation is clean for expense_items_sum & refunds_integrity BEFORE corruption.
-	cleanStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	cleanStatus, err := reconcile.Run(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
 	if err != nil {
-		t.Fatalf("RunReconciliation clean: %v", err)
+		t.Fatalf("reconcile.Run clean: %v", err)
 	}
 	for _, f := range cleanStatus.Findings {
 		if f.Check == "expense_items_sum" || f.Check == "refunds_integrity" {
@@ -396,23 +397,23 @@ func TestProportionalItemsAPILifecycle(t *testing.T) {
 		t.Fatalf("corrupt active refund on prop item: %v", err)
 	}
 
-	dirtyStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	dirtyStatus, err := reconcile.Run(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
 	if err != nil {
-		t.Fatalf("RunReconciliation dirty: %v", err)
+		t.Fatalf("reconcile.Run dirty: %v", err)
 	}
 	var gotPropAssigned, gotZeroAssigned, gotRefundProp bool
 	for _, f := range dirtyStatus.Findings {
 		switch {
 		case strings.HasPrefix(f.Fingerprint, "expense_items_sum:prop_assigned:"+patched.Items[1].ID) &&
-			f.Severity == api.ReconciliationSeverityError &&
+			f.Severity == reconcile.SeverityError &&
 			f.EntityID != nil && *f.EntityID == patched.ID:
 			gotPropAssigned = true
 		case f.Fingerprint == "expense_items_sum:prop_zero_assigned:"+patched.ID &&
-			f.Severity == api.ReconciliationSeverityError &&
+			f.Severity == reconcile.SeverityError &&
 			f.EntityID != nil && *f.EntityID == patched.ID:
 			gotZeroAssigned = true
 		case f.Fingerprint == "refunds_integrity:proportional_item:"+refDTO.ID+":"+shirtID &&
-			f.Severity == api.ReconciliationSeverityError &&
+			f.Severity == reconcile.SeverityError &&
 			f.EntityID != nil && *f.EntityID == refDTO.ID:
 			gotRefundProp = true
 		}
@@ -495,9 +496,9 @@ func TestProportionalNegativeDiscountsAPIAndReconciliation(t *testing.T) {
 	}
 
 	// 4. Reconciliation is clean for the valid negative proportional coupon.
-	cleanStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	cleanStatus, err := reconcile.Run(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
 	if err != nil {
-		t.Fatalf("RunReconciliation clean: %v", err)
+		t.Fatalf("reconcile.Run clean: %v", err)
 	}
 	for _, f := range cleanStatus.Findings {
 		if f.Check == "expense_items_sum" {
@@ -510,13 +511,13 @@ func TestProportionalNegativeDiscountsAPIAndReconciliation(t *testing.T) {
 	if _, err := env.sqlDB.ExecContext(context.Background(), `UPDATE expense_items SET category = 'Shopping' WHERE id = ?`, couponID); err != nil {
 		t.Fatalf("corrupt negative proportional category: %v", err)
 	}
-	dirtyStatus, err := api.RunReconciliation(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
+	dirtyStatus, err := reconcile.Run(context.Background(), env.sqlDB, nil, nil, time.Now().UTC(), nil)
 	if err != nil {
-		t.Fatalf("RunReconciliation dirty: %v", err)
+		t.Fatalf("reconcile.Run dirty: %v", err)
 	}
 	foundNegCat := false
 	for _, f := range dirtyStatus.Findings {
-		if f.Fingerprint == "expense_items_sum:neg_prop_category:"+couponID && f.Severity == api.ReconciliationSeverityError {
+		if f.Fingerprint == "expense_items_sum:neg_prop_category:"+couponID && f.Severity == reconcile.SeverityError {
 			foundNegCat = true
 		}
 	}
