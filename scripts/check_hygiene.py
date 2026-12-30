@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -16,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE_PATH = pathlib.Path(__file__).resolve().parent / "hygiene_baseline.json"
 
 SCHEMA_VERSION = 1
+HARD_FREEZE_LINES = 1000
 
 DEFAULT_CAPS: dict[str, int] = {
     "go_prod": 800,
@@ -217,6 +219,109 @@ def load_baseline(baseline_path: pathlib.Path) -> dict[str, Any]:
     return data
 
 
+def _is_missing_git_path_error(stderr: str) -> bool:
+    return "does not exist in" in stderr or "exists on disk, but not in" in stderr
+
+
+def load_baseline_from_git(
+    root: pathlib.Path, baseline_path: pathlib.Path, base_ref: str
+) -> dict[str, Any] | None:
+    """Load baseline JSON from a git ref.
+
+    Returns None only when the baseline file did not exist on base_ref.
+    Raises ValueError or RuntimeError on invalid refs, git errors, or malformed JSON.
+    """
+    if not base_ref or base_ref.startswith("-"):
+        raise ValueError(f"Invalid git base ref: {base_ref!r}")
+    if not baseline_path.is_relative_to(root):
+        raise ValueError(
+            f"Baseline path {baseline_path} must be inside repository root {root} when using --base-ref."
+        )
+
+    rel_baseline = baseline_path.relative_to(root).as_posix()
+
+    rev_proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{base_ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if rev_proc.returncode != 0:
+        detail = rev_proc.stderr.strip() or f"exit code {rev_proc.returncode}"
+        raise RuntimeError(f"Failed to resolve git base ref {base_ref!r}: {detail}")
+
+    show_proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{base_ref}:{rel_baseline}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if show_proc.returncode != 0:
+        stderr = show_proc.stderr.strip()
+        if _is_missing_git_path_error(stderr):
+            return None
+        detail = stderr or f"exit code {show_proc.returncode}"
+        raise RuntimeError(f"Failed to read {rel_baseline} from git ref {base_ref!r}: {detail}")
+
+    try:
+        data = json.loads(show_proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in {base_ref}:{rel_baseline}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{base_ref}:{rel_baseline} must contain a JSON object")
+    return data
+
+
+def check_frozen_ceilings(
+    current_ceilings: dict[str, int],
+    base_baseline: dict[str, Any],
+    base_ref: str,
+) -> list[str]:
+    """Ensure >= HARD_FREEZE_LINES file ceilings are never raised or newly added vs base_ref."""
+    raw_base_ceilings = base_baseline.get("file_line_ceilings")
+    if not isinstance(raw_base_ceilings, dict):
+        return [
+            f"Malformed baseline on git ref {base_ref!r}: expected 'file_line_ceilings' object."
+        ]
+
+    errors: list[str] = []
+    parsed_base_ceilings: dict[str, int] = {}
+    for rel_path, raw_entry in sorted(raw_base_ceilings.items()):
+        try:
+            limit, _ = _extract_limit(raw_entry, f"{base_ref}:file_line_ceilings.{rel_path}")
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        parsed_base_ceilings[rel_path] = limit
+
+    for rel_path, new_limit in sorted(current_ceilings.items()):
+        if rel_path not in parsed_base_ceilings:
+            if new_limit >= HARD_FREEZE_LINES:
+                errors.append(
+                    f"{rel_path}: cannot add new scripts/hygiene_baseline.json ceiling of {new_limit} lines "
+                    f"(>= {HARD_FREEZE_LINES:,}) relative to {base_ref}. "
+                    f"Files at or above {HARD_FREEZE_LINES:,} lines are hard-frozen and must be split first."
+                )
+            continue
+
+        old_limit = parsed_base_ceilings[rel_path]
+        if old_limit >= HARD_FREEZE_LINES and new_limit > old_limit:
+            errors.append(
+                f"{rel_path}: cannot raise scripts/hygiene_baseline.json ceiling from {old_limit} to {new_limit} "
+                f"(+{new_limit - old_limit} lines) relative to {base_ref}. "
+                f"Files at or above {HARD_FREEZE_LINES:,} lines are hard-frozen (even with a \"reason\" entry) — "
+                "split this file into smaller cohesive modules instead."
+            )
+        elif old_limit < HARD_FREEZE_LINES and new_limit >= HARD_FREEZE_LINES:
+            errors.append(
+                f"{rel_path}: cannot raise scripts/hygiene_baseline.json ceiling from {old_limit} to {new_limit} "
+                f"across the {HARD_FREEZE_LINES:,}-line hard freeze threshold relative to {base_ref}. "
+                "Split this file into smaller cohesive modules instead."
+            )
+
+    return errors
+
+
 def write_baseline(
     baseline_path: pathlib.Path,
     metrics: dict[str, int | dict[str, Any]],
@@ -307,7 +412,11 @@ def ratchet_down_baseline(root: pathlib.Path, baseline_path: pathlib.Path) -> tu
     return scan, improvements
 
 
-def check_hygiene(root: pathlib.Path, baseline_path: pathlib.Path) -> tuple[ScanResult, list[str], int]:
+def check_hygiene(
+    root: pathlib.Path,
+    baseline_path: pathlib.Path,
+    base_ref: str | None = None,
+) -> tuple[ScanResult, list[str], int]:
     """Check repository against default caps and baseline ceilings.
 
     Returns (scan_result, errors, ratchetable_improvements).
@@ -353,27 +462,54 @@ def check_hygiene(root: pathlib.Path, baseline_path: pathlib.Path) -> tuple[Scan
         if info is None or info.lines <= info.default_cap or info.lines < limit:
             improvements += 1
 
+    if base_ref is not None:
+        try:
+            base_baseline = load_baseline_from_git(root, baseline_path, base_ref)
+        except (OSError, ValueError, RuntimeError) as exc:
+            errors.append(str(exc))
+        else:
+            if base_baseline is not None:
+                errors.extend(check_frozen_ceilings(parsed_ceilings, base_baseline, base_ref))
+
     for rel_path, info in sorted(scan.files.items()):
         if rel_path in parsed_ceilings:
             ceiling = parsed_ceilings[rel_path]
             if info.lines > ceiling:
                 over = info.lines - ceiling
-                errors.append(
-                    f"{rel_path}: {info.lines} lines exceeds baselined ceiling of {ceiling} "
-                    f"(+{over} lines; default {CATEGORY_LABELS[info.category]} cap is {info.default_cap}). "
-                    "Split cohesive helpers or extract a subpackage instead of growing this file; "
-                    "if intentionally extracting a subpackage/helper temporarily requires a bump, "
-                    "document why in scripts/hygiene_baseline.json."
-                )
+                if ceiling >= HARD_FREEZE_LINES:
+                    errors.append(
+                        f"{rel_path}: {info.lines} lines exceeds baselined ceiling of {ceiling} "
+                        f"(+{over} lines; default {CATEGORY_LABELS[info.category]} cap is {info.default_cap}). "
+                        f"Files at or above {HARD_FREEZE_LINES:,} lines are frozen and cannot grow "
+                        "(even by raising scripts/hygiene_baseline.json). "
+                        "Split this file into smaller cohesive modules first."
+                    )
+                else:
+                    errors.append(
+                        f"{rel_path}: {info.lines} lines exceeds baselined ceiling of {ceiling} "
+                        f"(+{over} lines; default {CATEGORY_LABELS[info.category]} cap is {info.default_cap}). "
+                        "Split cohesive helpers or extract a subpackage instead of growing this file; "
+                        "if intentionally extracting a subpackage/helper temporarily requires a bump, "
+                        "document why in scripts/hygiene_baseline.json."
+                    )
         elif info.lines > info.default_cap:
             over = info.lines - info.default_cap
-            errors.append(
-                f"{rel_path}: {info.lines} lines exceeds default {CATEGORY_LABELS[info.category]} "
-                f"cap of {info.default_cap} (+{over} lines). "
-                "Split this file into smaller focused modules before committing; "
-                "if intentionally extracting a subpackage/helper temporarily requires an exception, "
-                "document why in scripts/hygiene_baseline.json."
-            )
+            if info.lines >= HARD_FREEZE_LINES:
+                errors.append(
+                    f"{rel_path}: {info.lines} lines exceeds default {CATEGORY_LABELS[info.category]} "
+                    f"cap of {info.default_cap} (+{over} lines). "
+                    f"Files at or above {HARD_FREEZE_LINES:,} lines are frozen and cannot be "
+                    "grandfathered into scripts/hygiene_baseline.json. "
+                    "Split this file into smaller focused modules first."
+                )
+            else:
+                errors.append(
+                    f"{rel_path}: {info.lines} lines exceeds default {CATEGORY_LABELS[info.category]} "
+                    f"cap of {info.default_cap} (+{over} lines). "
+                    "Split this file into smaller focused modules before committing; "
+                    "if intentionally extracting a subpackage/helper temporarily requires an exception, "
+                    "document why in scripts/hygiene_baseline.json."
+                )
 
     for metric_key, current_val in sorted(scan.metrics.items()):
         if metric_key not in baseline_metrics:
@@ -420,6 +556,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only lower baseline ceilings/metrics when current values improved (never raise).",
     )
     parser.add_argument(
+        "--base-ref",
+        type=str,
+        default=None,
+        help=(
+            "Git ref whose scripts/hygiene_baseline.json is compared to block raising or adding "
+            f"file_line_ceilings >= {HARD_FREEZE_LINES:,} lines."
+        ),
+    )
+    parser.add_argument(
         "--root",
         type=pathlib.Path,
         default=ROOT,
@@ -437,6 +582,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.base_ref is not None and (args.update or args.ratchet_down):
+        parser.error("--base-ref can only be used in check mode.")
     root: pathlib.Path = args.root.resolve()
     baseline_path: pathlib.Path = args.baseline.resolve()
 
@@ -463,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    scan, errors, improvements = check_hygiene(root, baseline_path)
+    scan, errors, improvements = check_hygiene(root, baseline_path, base_ref=args.base_ref)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)

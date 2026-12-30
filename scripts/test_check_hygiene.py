@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -351,6 +352,169 @@ class CheckHygieneTests(unittest.TestCase):
         code, _, err = self.run_cli()
         self.assertEqual(code, 1)
         self.assertIn("Malformed baseline", err)
+
+    def _git(self, *args: str) -> None:
+        proc = subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
+
+    def _init_git_repo_with_commit(self) -> None:
+        self._git("init")
+        self._git("config", "user.email", "test@example.com")
+        self._git("config", "user.name", "Test User")
+        self._git("add", ".")
+        self._git("commit", "-m", "base")
+
+    def test_base_ref_blocks_raising_frozen_ceiling_even_with_reason(self) -> None:
+        self.seed_sample_repo()
+        write_lines(self.root / "internal" / "api" / "monolith.go", 1200, "package api")
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        self._init_git_repo_with_commit()
+
+        # Grow monolith and attempt to raise its ceiling with a reason dict.
+        write_lines(self.root / "internal" / "api" / "monolith.go", 1205, "package api")
+        data = json.loads(self.baseline.read_text(encoding="utf-8"))
+        data["file_line_ceilings"]["internal/api/monolith.go"] = {
+            "limit": 1205,
+            "reason": "Just a few more lines",
+        }
+        data["metrics"]["internal_api_prod_lines"] += 5
+        self.baseline.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        code, _, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("internal/api/monolith.go", err)
+        self.assertIn("cannot raise", err)
+        self.assertIn("1200 to 1205", err)
+        self.assertIn("split", err.lower())
+
+    def test_base_ref_blocks_adding_new_frozen_ceiling(self) -> None:
+        self.seed_sample_repo()
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        self._init_git_repo_with_commit()
+
+        write_lines(self.root / "internal" / "api" / "brand_new.go", 1000, "package api")
+        data = json.loads(self.baseline.read_text(encoding="utf-8"))
+        data["file_line_ceilings"]["internal/api/brand_new.go"] = 1000
+        data["metrics"]["internal_api_prod_files"] += 1
+        data["metrics"]["internal_api_prod_lines"] += 1000
+        self.baseline.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        code, _, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("internal/api/brand_new.go", err)
+        self.assertIn("cannot add new", err)
+        self.assertIn("1000 lines", err)
+        self.assertIn("split", err.lower())
+
+    def test_base_ref_blocks_crossing_freeze_threshold_from_below(self) -> None:
+        self.seed_sample_repo()
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        self._init_git_repo_with_commit()
+
+        write_lines(self.root / "internal" / "api" / "legacy.go", 1005, "package api")
+        data = json.loads(self.baseline.read_text(encoding="utf-8"))
+        data["file_line_ceilings"]["internal/api/legacy.go"] = 1005
+        data["metrics"]["internal_api_prod_lines"] += 55
+        self.baseline.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        code, _, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("internal/api/legacy.go", err)
+        self.assertIn("950 to 1005", err)
+        self.assertIn("hard freeze threshold", err)
+
+    def test_base_ref_allows_lowering_or_removing_frozen_ceiling(self) -> None:
+        self.seed_sample_repo()
+        write_lines(self.root / "internal" / "api" / "monolith_a.go", 1300, "package api")
+        write_lines(self.root / "internal" / "api" / "monolith_b.go", 1100, "package api")
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        self._init_git_repo_with_commit()
+
+        # Lower monolith_a (1300 -> 1150) and remove monolith_b (1100 -> 600).
+        write_lines(self.root / "internal" / "api" / "monolith_a.go", 1150, "package api")
+        write_lines(self.root / "internal" / "api" / "monolith_b.go", 600, "package api")
+        code, _, err = self.run_cli("--ratchet-down")
+        self.assertEqual(code, 0, msg=err)
+
+        code, out, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 0, msg=err)
+        self.assertIn("OK:", out)
+
+    def test_base_ref_allows_bumping_sub_1000_ceiling(self) -> None:
+        self.seed_sample_repo()
+        write_lines(self.root / "internal" / "api" / "medium.go", 850, "package api")
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        self._init_git_repo_with_commit()
+
+        write_lines(self.root / "internal" / "api" / "medium.go", 860, "package api")
+        data = json.loads(self.baseline.read_text(encoding="utf-8"))
+        data["file_line_ceilings"]["internal/api/medium.go"] = {
+            "limit": 860,
+            "reason": "Temporary bump while extracting helper",
+        }
+        data["metrics"]["internal_api_prod_lines"] += 10
+        self.baseline.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        code, out, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 0, msg=err)
+        self.assertIn("OK:", out)
+
+    def test_base_ref_skips_when_baseline_missing_on_ref_and_fails_on_errors(self) -> None:
+        self.seed_sample_repo()
+        self._init_git_repo_with_commit()
+
+        # Baseline did not exist on HEAD -> gracefully skipped.
+        write_lines(self.root / "internal" / "api" / "monolith.go", 1200, "package api")
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        code, out, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 0, msg=err)
+        self.assertIn("OK:", out)
+
+        # Nonexistent git ref -> fails loudly.
+        code, _, err = self.run_cli("--base-ref", "no-such-ref")
+        self.assertEqual(code, 1)
+        self.assertIn("Failed to resolve git base ref", err)
+
+        # Malformed JSON on git ref -> fails loudly.
+        self.baseline.write_text("{not json", encoding="utf-8")
+        self._git("add", "scripts/hygiene_baseline.json")
+        self._git("commit", "-m", "bad baseline")
+        self.baseline.unlink()
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+        code, _, err = self.run_cli("--base-ref", "HEAD")
+        self.assertEqual(code, 1)
+        self.assertIn("Invalid JSON", err)
+
+    def test_frozen_file_over_ceiling_error_forbids_baseline_bump(self) -> None:
+        self.seed_sample_repo()
+        write_lines(self.root / "internal" / "api" / "monolith.go", 1200, "package api")
+        code, _, err = self.run_cli("--update")
+        self.assertEqual(code, 0, msg=err)
+
+        # Grow frozen file by 1 line without touching baseline.
+        write_lines(self.root / "internal" / "api" / "monolith.go", 1201, "package api")
+        code, _, err = self.run_cli()
+        self.assertEqual(code, 1)
+        file_errors = [line for line in err.splitlines() if "internal/api/monolith.go:" in line]
+        self.assertEqual(len(file_errors), 1, msg=err)
+        file_err = file_errors[0]
+        self.assertIn("internal/api/monolith.go: 1201 lines exceeds baselined ceiling of 1200 (+1 lines", file_err)
+        self.assertIn("frozen", file_err.lower())
+        self.assertIn("split this file", file_err.lower())
+        self.assertNotIn("document why in scripts/hygiene_baseline.json", file_err)
 
 
 if __name__ == "__main__":

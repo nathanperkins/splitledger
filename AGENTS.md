@@ -64,7 +64,8 @@ Prefer fast targeted checks while iterating, then run full gates before wrapping
 
 ## 6. Refactoring & Modularity Awareness
 
-Several existing files are large monoliths — avoid growing them further when adding features or fixing bugs; extract focused modules instead:
-- **Backend (`internal/api/`):** `settlements.go`, `imports.go`, `expenses.go`, `ledger_tx.go`, `mcp_read_tools.go`, `mcp_write_tools.go`, `recurring.go`, `spending_aggregation.go`, `reconciliation.go`, `refunds.go`.
-- **Frontend (`web/src/`):** `App.tsx`, `components/imports/ImportView.tsx`, `components/expenses/ItemDetailView.tsx`, `components/activity/ActivityView.tsx`, `components/receipts/ScanReceiptDialog.tsx`, `components/ledger/LedgerFeed.tsx`, `components/spending/SpendingView.tsx`, `components/expenses/AddExpenseDialog.tsx`, `components/recurring/RecurringDetailView.tsx`.
+Several existing files remain large monoliths (see `scripts/hygiene_baseline.json` for the complete grandfathered list) — avoid growing them further when adding features or fixing bugs; extract focused modules instead:
+- **Hard `>= 1,000`-line freeze:** Any file at or above `1,000` lines is frozen by `scripts/check_hygiene.py` (`HARD_FREEZE_LINES = 1000`). Raising or adding a `file_line_ceilings` entry `>= 1,000` (even with a `"reason"` dict) fails CI (`--base-ref origin/<base_ref>`); split the file into smaller cohesive modules first.
+- **Backend (`internal/api/`):** `ledger_tx.go`, `reconciliation.go`, `refunds.go`.
+- **Frontend (`web/src/`):** `components/expenses/AddExpenseDialog.tsx`, `components/recurring/RecurringDetailView.tsx`.
 - Prefer small, self-contained files (`internal/api/budgets.go`, `internal/api/live_refresh.go`, `web/src/lib/*.ts`, focused `web/src/components/*/*.tsx`) with unit tests colocated alongside domain helpers.
