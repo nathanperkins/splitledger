@@ -75,7 +75,24 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 		return rec
 	}
 
-	// 1. get_group_summary includes default categories and category_icons.
+	// 1. list_groups and get_group_summary include default categories and category_icons.
+	listRes, listBody := h.callTool(t, h.alexToken, "list_groups", map[string]any{})
+	if listRes.IsError {
+		t.Fatalf("list_groups failed: %+v", listBody)
+	}
+	listedGroups, ok := listBody["groups"].([]any)
+	if !ok || len(listedGroups) != 1 {
+		t.Fatalf("list_groups groups = %+v, want 1 group", listBody["groups"])
+	}
+	listedGroup := listedGroups[0].(map[string]any)
+	if got := toStringSlice(t, listedGroup["categories"]); !slices.Equal(got, defaultCats) {
+		t.Fatalf("list_groups categories = %v, want %v", got, defaultCats)
+	}
+	gotListIcons, ok := listedGroup["category_icons"].(map[string]any)
+	if !ok || gotListIcons["Groceries"] != "🛒" || gotListIcons["Other"] != "🧾" {
+		t.Fatalf("list_groups category_icons = %+v, want starter defaults", listedGroup["category_icons"])
+	}
+
 	sumRes, sumBody := h.callTool(t, h.alexToken, "get_group_summary", map[string]any{
 		"group_id": groupID,
 	})
@@ -352,6 +369,25 @@ func TestMCPGroupCategoriesVisibilityAndManagement(t *testing.T) {
 	}
 	if restGroup.CategoryIcons["Groceries"] != "🥕" || restGroup.CategoryIcons["Other"] != "📦" {
 		t.Fatalf("GET /api/groups category_icons = %+v, want Groceries=🥕 Other=📦", restGroup.CategoryIcons)
+	}
+
+	// 10b. list_groups reflects updated categories and custom category_icons.
+	listRes2, listBody2 := h.callTool(t, h.alexToken, "list_groups", map[string]any{})
+	if listRes2.IsError {
+		t.Fatalf("list_groups (after icon update) failed: %+v", listBody2)
+	}
+	listedGroup2 := listBody2["groups"].([]any)[0].(map[string]any)
+	if got := toStringSlice(t, listedGroup2["categories"]); !slices.Equal(got, wantAfterDupAdd) {
+		t.Fatalf("list_groups updated categories = %v, want %v", got, wantAfterDupAdd)
+	}
+	gotListIcons2, ok := listedGroup2["category_icons"].(map[string]any)
+	if !ok ||
+		gotListIcons2["Groceries"] != "🥕" ||
+		gotListIcons2["Utilities"] != "⚡" ||
+		gotListIcons2["Other"] != "📦" ||
+		gotListIcons2["Kids"] != "👨‍👩‍👧‍👦" ||
+		gotListIcons2["Pets"] != "🐶" {
+		t.Fatalf("list_groups updated category_icons = %+v, want custom icons", listedGroup2["category_icons"])
 	}
 
 	// 11. Full-replacement omitting "Other" when "Other" is already last is a no-op.
