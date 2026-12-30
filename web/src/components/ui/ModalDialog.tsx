@@ -105,24 +105,21 @@ export function ModalDialog({
       return;
     }
     if (open) {
-      if (!dialog.open) {
+      const wasOpen = dialog.open;
+      if (!wasOpen) {
         dialog.showModal();
         pushOpenDialog(dialog);
         notifyDialogStateChange();
       }
       initAriaInvalidIn(dialog);
-      const frame = window.requestAnimationFrame(() => {
-        if (!dialog.open) {
-          return;
-        }
+      if (!wasOpen) {
         const target =
-          dialog.querySelector<HTMLElement>('[data-initial-focus]') ??
+          dialog.querySelector<HTMLElement>('[data-initial-focus]:not([disabled])') ??
           dialog.querySelector<HTMLElement>(
             '.modal-body input:not([disabled]):not([type="hidden"]), .modal-body select:not([disabled]), .modal-body textarea:not([disabled])',
           );
         target?.focus();
-      });
-      return () => window.cancelAnimationFrame(frame);
+      }
     } else if (dialog.open) {
       dialog.close();
       removeOpenDialog(dialog);
