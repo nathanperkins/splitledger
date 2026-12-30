@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/attachments/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download or view receipt attachment
+         * @description Streams a stored receipt attachment after verifying authenticated group membership. Served from chi wildcard route /api/attachments/* with traversal guards and sandboxed CSP.
+         */
+        get: operations["get-attachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/dev-switch": {
         parameters: {
             query?: never;
@@ -96,6 +116,46 @@ export interface paths {
          * @description Lists existing users available for the dev user switcher.
          */
         get: operations["list-dev-users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Handle Google OAuth callback
+         * @description Validates OAuth state, exchanges the authorization code, checks ALLOWED_EMAILS, sets the session cookie, and redirects back to the app (or pending MCP OAuth consent).
+         */
+        get: operations["google-oauth-callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/google/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start Google OAuth sign-in
+         * @description Sets a short-lived CSRF state cookie and redirects the browser to Google's OAuth 2.0 authorization endpoint.
+         */
+        get: operations["google-oauth-login"];
         put?: never;
         post?: never;
         delete?: never;
@@ -146,6 +206,66 @@ export interface paths {
          * @description Updates the authenticated user's display name and/or Venmo handle.
          */
         patch: operations["update-me"];
+        trace?: never;
+    };
+    "/api/auth/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload profile photo
+         * @description Accepts a JPEG, PNG, or WebP image (max 2 MiB), strips metadata, stores it via StorageAdapter, and returns the updated user profile.
+         */
+        post: operations["upload-my-avatar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/oauth-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected AI apps
+         * @description Lists active OAuth grants for the authenticated user without exposing token hashes or client secrets. Available when MCP is enabled.
+         */
+        get: operations["list-oauth-apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/oauth-apps/{grantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a connected AI app
+         * @description Immediately revokes an active OAuth grant belonging to the authenticated user. Available when MCP is enabled.
+         */
+        delete: operations["revoke-oauth-app"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/auth/session": {
@@ -302,6 +422,26 @@ export interface paths {
          * @description Updates the group's non-retroactive default split rule for future expenses.
          */
         patch: operations["update-group-default-split"];
+        trace?: never;
+    };
+    "/api/groups/{groupId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscribe to group live refresh events (SSE)
+         * @description Opens a text/event-stream Server-Sent Events connection for authenticated group members. Emits `ready` immediately and `update` on revision changes, plus periodic heartbeat comments.
+         */
+        get: operations["stream-group-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/groups/{groupId}/expenses": {
@@ -512,6 +652,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export full group ledger
+         * @description Downloads either a spreadsheet-friendly CSV or a lossless JSON backup (schema_version 2) for the group.
+         */
+        get: operations["export-group"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/import-batches/{draftId}/items": {
         parameters: {
             query?: never;
@@ -526,6 +686,66 @@ export interface paths {
         get: operations["list-import-batch-items"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/imports/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse CSV or PDF statement into a private import draft
+         * @description Parses an uploaded bank/card CSV or PDF strictly in memory (zero retention; raw bytes cleared before return) and creates a caller-private import draft.
+         */
+        post: operations["parse-statement-import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/imports/splitwise/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect Splitwise JSON export
+         * @description Parses a Splitwise JSON export strictly in memory and returns groups, friends, member mapping suggestions, and target-group history counts without creating a draft.
+         */
+        post: operations["inspect-splitwise-import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/imports/splitwise/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse Splitwise JSON export into a private import draft
+         * @description Parses a Splitwise JSON export strictly in memory with member mapping options and returns the created private import draft plus balance reconciliation preview.
+         */
+        post: operations["parse-splitwise-import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -651,6 +871,26 @@ export interface paths {
          * @description Removes the authenticated user's emoji reaction from an expense or comment in the group.
          */
         delete: operations["delete-reaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/receipts/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload and scan receipt files
+         * @description Accepts up to 10 JPEG, PNG, WebP, or PDF receipt files (10 MiB max per file, 14 MiB total), stores attachments, and optionally extracts merchant/line items via Gemini or mock mode.
+         */
+        post: operations["scan-receipt"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -944,6 +1184,26 @@ export interface paths {
          * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
          */
         get: operations["get-group-spending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{groupId}/spending/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export filtered spending report
+         * @description Downloads a CSV (default) or JSON spending report matching the active Spending tab period, scope, and filters.
+         */
+        get: operations["export-spending"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1304,6 +1564,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{userId}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get user profile photo
+         * @description Streams a user's stored profile photo to themselves or another member who shares at least one group.
+         */
+        get: operations["get-user-avatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1441,6 +1721,155 @@ export interface components {
             oauth_enabled: boolean;
             /** @description Authenticated user profile when signed in */
             user?: components["schemas"]["UserDTO"];
+        };
+        BackupExpenseDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            category: string;
+            comments: components["schemas"]["ExpenseCommentDTO"][] | null;
+            created_at: string;
+            created_by: string;
+            currency: string;
+            deleted_at?: string;
+            description: string;
+            expense_date: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
+            group_id: string;
+            icon: string;
+            id: string;
+            import_fingerprint?: string;
+            items: components["schemas"]["ExpenseItemDTO"][] | null;
+            metadata: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            payee: string;
+            reactions: components["schemas"]["ReactionGroupDTO"][] | null;
+            receipt_uri?: string;
+            recurring_rule_id?: string;
+            split_mode: string;
+            splits: components["schemas"]["ExpenseSplitDTO"][] | null;
+            tags: string[] | null;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            tip_minor: number;
+            updated_at: string;
+        };
+        BackupExpenseSnapshotDTO: {
+            category: string;
+            created_at: string;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            icon: string;
+            id: string;
+            /** Format: int64 */
+            owed_minor: number;
+            paid_by_user_id: string;
+            payee: string;
+            splits: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            total_minor: number;
+            user_checkpoint_id: string;
+            user_id: string;
+            /** Format: int64 */
+            user_net_minor: number;
+        };
+        BackupReactionRowDTO: {
+            created_at: string;
+            emoji: string;
+            entity_id: string;
+            entity_type: string;
+            group_id: string;
+            id: string;
+            user_id: string;
+            user_name: string;
+        };
+        BackupRefundDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            created_at: string;
+            created_by: string;
+            credited_by_user: {
+                [key: string]: number;
+            };
+            currency: string;
+            deleted_at?: string;
+            description: string;
+            expense_description: string;
+            expense_id: string;
+            group_id: string;
+            id: string;
+            is_backdated: boolean;
+            is_settled: boolean;
+            /** @enum {string} */
+            mode: "full" | "items" | "proportional" | "custom";
+            note: string;
+            received_by_name: string;
+            received_by_user_id: string;
+            refund_date: string;
+            refunded_items: components["schemas"]["RefundItemDTO"][] | null;
+            /** @enum {string} */
+            status: "pending" | "confirmed";
+            updated_at: string;
+            /** Format: int64 */
+            user_net_minor: number;
+        };
+        BackupRefundSnapshotDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            created_at: string;
+            credited_by_user: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            credited_minor: number;
+            description: string;
+            expense_id: string;
+            id: string;
+            received_by_user_id: string;
+            refund_date: string;
+            refund_id: string;
+            user_checkpoint_id: string;
+            user_id: string;
+            /** Format: int64 */
+            user_net_minor: number;
+        };
+        BackupSettlementDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            created_at: string;
+            created_by: string;
+            currency: string;
+            from_name: string;
+            from_user_id: string;
+            fx_rate?: string;
+            fx_rate_date?: string;
+            fx_source?: string;
+            group_id: string;
+            id: string;
+            /** @enum {string} */
+            method: "venmo" | "zelle" | "cash" | "bank";
+            note: string;
+            /** Format: int64 */
+            original_amount_minor?: number;
+            original_currency?: string;
+            settled_date: string;
+            to_name: string;
+            to_user_id: string;
+        };
+        BackupSnapshotsDTO: {
+            expense_user_snapshots: components["schemas"]["BackupExpenseSnapshotDTO"][] | null;
+            refund_user_snapshots: components["schemas"]["BackupRefundSnapshotDTO"][] | null;
         };
         BudgetCategoryTargetInput: {
             alerts_enabled?: boolean;
@@ -2356,6 +2785,29 @@ export interface components {
              */
             source: "identity" | "frankfurter_v2" | "manual";
         };
+        GroupBackupExport: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/GroupBackupExport.json
+             */
+            readonly $schema?: string;
+            activity_logs: components["schemas"]["ActivityLogDTO"][] | null;
+            adjustments: components["schemas"]["AdjustmentDTO"][] | null;
+            checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
+            expenses: components["schemas"]["BackupExpenseDTO"][] | null;
+            exported_at: string;
+            group: components["schemas"]["GroupSummaryDTO"];
+            members: components["schemas"]["GroupMemberDTO"][] | null;
+            reaction_rows: components["schemas"]["BackupReactionRowDTO"][] | null;
+            recurring_rules: components["schemas"]["RecurringRuleDTO"][] | null;
+            refunds: components["schemas"]["BackupRefundDTO"][] | null;
+            /** Format: int64 */
+            schema_version: number;
+            settlement_user_checkpoints: components["schemas"]["SettlementUserCheckpointDTO"][] | null;
+            settlements: components["schemas"]["BackupSettlementDTO"][] | null;
+            snapshots: components["schemas"]["BackupSnapshotsDTO"];
+        };
         GroupBudgetsStatusDTO: {
             /**
              * Format: uri
@@ -2694,6 +3146,15 @@ export interface components {
             /** Format: int64 */
             your_balance_minor: number;
         };
+        LineItem: {
+            allocation_mode?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            category?: string;
+            name: string;
+            /** Format: int64 */
+            quantity: number;
+        };
         LinkableExpenseDTO: {
             /** Format: int64 */
             amount_minor: number;
@@ -2866,6 +3327,30 @@ export interface components {
             stub_user_deleted: boolean;
             stub_user_id: string;
             target_user_id: string;
+        };
+        OAuthAppDTO: {
+            /** @description Registered client display name */
+            client_name: string;
+            /** @description Grant creation timestamp (RFC3339) */
+            created_at: string;
+            /** @description Unique OAuth grant identifier */
+            id: string;
+            /** @description Last time the grant was used (RFC3339), or null */
+            last_used_at: string | null;
+            /** @description Sliding refresh expiration timestamp (RFC3339) */
+            refresh_expires_at: string;
+            /** @description Space-delimited granted scopes */
+            scope: string;
+        };
+        OAuthAppsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/OAuthAppsOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Active connected AI app grants for the signed-in user */
+            apps: components["schemas"]["OAuthAppDTO"][] | null;
         };
         OkOutputBody: {
             /**
@@ -3344,6 +3829,46 @@ export interface components {
             /** Format: int64 */
             remaining_quantity: number;
         };
+        RevokeOAuthAppOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RevokeOAuthAppOutputBody.json
+             */
+            readonly $schema?: string;
+            ok: boolean;
+        };
+        ScanReceiptResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ScanReceiptResponse.json
+             */
+            readonly $schema?: string;
+            attachment_id: string;
+            attachments: components["schemas"]["ReceiptAttachmentDTO"][] | null;
+            content_type: string;
+            date: string;
+            icon: string;
+            items: components["schemas"]["LineItem"][] | null;
+            merchant: string;
+            parser_mode: string;
+            preview_url: string;
+            receipt_uri: string;
+            /** Format: int64 */
+            size_bytes: number;
+            suggested_category: string;
+            suggested_description: string;
+            suggested_payee: string;
+            suggested_tags: string[] | null;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            tip_minor: number;
+            /** Format: int64 */
+            total_minor: number;
+            warnings: string[] | null;
+        };
         SettledCyclePageInfoDTO: {
             checkpoint_id: string;
             /** Format: int64 */
@@ -3588,6 +4113,11 @@ export interface components {
             /** Format: int64 */
             user_net_minor: number;
         };
+        SettlementUserCheckpointDTO: {
+            settlement_id: string;
+            user_checkpoint_id: string;
+            user_id: string;
+        };
         SkipRecurringInputBody: {
             /**
              * Format: uri
@@ -3625,6 +4155,29 @@ export interface components {
              * @description Net spend on this date (expenses minus confirmed refunds)
              */
             net_spend_minor: number;
+        };
+        SpendingExportFiltersDTO: {
+            category?: string;
+            from_date?: string;
+            involved_only: boolean;
+            period: string;
+            period_label: string;
+            scope: string;
+            tag?: string;
+            to_date?: string;
+            untagged: boolean;
+        };
+        SpendingExportSummaryDTO: {
+            by_category: components["schemas"]["CategorySpendingDTO"][] | null;
+            by_tag: components["schemas"]["TagSpendingDTO"][] | null;
+            /** Format: int64 */
+            confirmed_refunds_minor: number;
+            /** Format: int64 */
+            gross_spend_minor: number;
+            /** Format: int64 */
+            net_spend_minor: number;
+            /** Format: int64 */
+            pending_refunds_minor: number;
         };
         SpendingFixedVariableDTO: {
             /** Format: int64 */
@@ -3743,6 +4296,21 @@ export interface components {
             rolling_avg_minor: number;
             /** Format: int64 */
             rolling_avg_months: number;
+        };
+        SpendingReportExport: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SpendingReportExport.json
+             */
+            readonly $schema?: string;
+            currency: string;
+            exported_at: string;
+            filters: components["schemas"]["SpendingExportFiltersDTO"];
+            group_id: string;
+            group_name: string;
+            items: components["schemas"]["SpendingItemDTO"][] | null;
+            summary: components["schemas"]["SpendingExportSummaryDTO"];
         };
         SpendingSharedPersonalDTO: {
             /** Format: int64 */
@@ -3966,6 +4534,117 @@ export interface components {
             month: string;
             /** Format: int64 */
             net_spend_minor: number;
+        };
+        SplitwiseBalancePreview: {
+            created_stub_user_ids: string[] | null;
+            currency: string;
+            expected_post_import_balances: {
+                [key: string]: number;
+            };
+            member_names: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            opening_balance_row_count: number;
+            pre_cutoff_balances: {
+                [key: string]: number;
+            };
+            skipped: components["schemas"]["SplitwiseSkipStats"];
+        };
+        SplitwiseFriendSummary: {
+            email?: string;
+            /** Format: int64 */
+            expense_count: number;
+            latest_settlement_date?: string;
+            max_date?: string;
+            min_date?: string;
+            name: string;
+            /** Format: int64 */
+            settlement_count: number;
+            /** Format: int64 */
+            splitwise_user_id: number;
+        };
+        SplitwiseGroupSummary: {
+            currency_counts?: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            expense_count: number;
+            friends?: components["schemas"]["SplitwiseFriendSummary"][] | null;
+            latest_settlement_date?: string;
+            max_date?: string;
+            members: components["schemas"]["SplitwiseMemberInfo"][] | null;
+            min_date?: string;
+            name: string;
+            /** Format: int64 */
+            settlement_count: number;
+            /** Format: int64 */
+            skipped_deleted_count: number;
+            /** Format: int64 */
+            skipped_non_usd_count: number;
+            /** Format: int64 */
+            splitwise_group_id: number;
+        };
+        SplitwiseInspectResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SplitwiseInspectResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            active_expense_count: number;
+            /** Format: int64 */
+            checkpoint_count: number;
+            current_user?: components["schemas"]["SplitwiseMemberInfo"];
+            groups: components["schemas"]["SplitwiseGroupSummary"][] | null;
+            /** Format: int64 */
+            settlement_count: number;
+            suggested_member_map: {
+                [key: string]: string;
+            };
+            target_group_currency: string;
+            target_group_has_history: boolean;
+        };
+        SplitwiseMemberInfo: {
+            email?: string;
+            name: string;
+            /** Format: int64 */
+            splitwise_user_id: number;
+        };
+        SplitwiseParseResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SplitwiseParseResponse.json
+             */
+            readonly $schema?: string;
+            balance_preview: components["schemas"]["SplitwiseBalancePreview"];
+            draft: components["schemas"]["ImportDraftDTO"];
+        };
+        SplitwiseSkipStats: {
+            /** Format: int64 */
+            after_date_to: number;
+            /** Format: int64 */
+            before_date_from: number;
+            /** Format: int64 */
+            deleted: number;
+            /** Format: int64 */
+            excluded_member: number;
+            /** Format: int64 */
+            multi_payer: number;
+            /** Format: int64 */
+            non_positive: number;
+            /** Format: int64 */
+            non_usd: number;
+            /** Format: int64 */
+            settlements: number;
+        };
+        SseGroupEventPayload: {
+            epoch: string;
+            group_id: string;
+            /** Format: int64 */
+            revision: number;
         };
         SubscribePushInputBody: {
             /**
@@ -4309,6 +4988,87 @@ export interface operations {
             };
         };
     };
+    "get-attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Validated attachment filename identifier */
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Attachment binary stream (private, no-store) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/pdf": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
     "dev-switch-user": {
         parameters: {
             query?: never;
@@ -4368,6 +5128,136 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "google-oauth-callback": {
+        parameters: {
+            query: {
+                /** @description CSRF state token matching the OAuth state cookie */
+                state: string;
+                /** @description Authorization code returned by Google */
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to / or pending /oauth/authorize consent screen */
+            302: {
+                headers: {
+                    /** @description Target application path */
+                    Location?: string;
+                    /** @description Authenticated HMAC-signed session cookie */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    "google-oauth-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to Google OAuth authorization endpoint */
+            302: {
+                headers: {
+                    /** @description Google OAuth authorization URL */
+                    Location?: string;
+                    /** @description Short-lived OAuth state cookie */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -4451,6 +5341,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "upload-my-avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description Profile photo image (JPEG, PNG, or WebP, max 2 MiB)
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated authenticated user profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-oauth-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-oauth-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OAuth grant ID to revoke */
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOAuthAppOutputBody"];
                 };
             };
             /** @description Error */
@@ -4842,6 +5904,82 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "stream-group-events": {
+        parameters: {
+            query?: {
+                /** @description Optional last seen revision integer */
+                since?: number;
+                /** @description Optional server event hub epoch identifier */
+                epoch?: string;
+            };
+            header?: {
+                /** @description Standard SSE resume revision header (takes precedence over since) */
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-Sent Events stream (`ready` and `update` events carry JSON matching SseGroupEventPayload in `data:`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -5290,6 +6428,114 @@ export interface operations {
             };
         };
     };
+    "export-group": {
+        parameters: {
+            query: {
+                /** @description Export format */
+                format: "csv" | "json";
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Group export attachment (max 50 MiB) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupBackupExport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-import-batch-items": {
         parameters: {
             query?: {
@@ -5316,6 +6562,490 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListImportBatchItemsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "parse-statement-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * @description Allow Gemini PDF fallback when local PDF parsing fails
+                     * @default true
+                     */
+                    allow_gemini_pdf?: boolean;
+                    /**
+                     * Format: binary
+                     * @description CSV or PDF statement file (max 10 MiB)
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created private import draft */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDraftDTO"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gateway Timeout */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "inspect-splitwise-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description Splitwise JSON export file (max 20 MiB)
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Splitwise export summary and mapping suggestions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitwiseInspectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "parse-splitwise-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: date
+                     * @description Optional inclusive start date (YYYY-MM-DD)
+                     */
+                    date_from?: string;
+                    /**
+                     * Format: date
+                     * @description Optional inclusive end date (YYYY-MM-DD)
+                     */
+                    date_to?: string;
+                    /**
+                     * Format: binary
+                     * @description Splitwise JSON export file (max 20 MiB)
+                     */
+                    file: string;
+                    /** @description Optional JSON array of integer Splitwise friend user IDs (when splitwise_group_id=0) */
+                    friend_user_ids_json?: string;
+                    /**
+                     * @description Carry forward pre-cutoff balances as opening-balance rows
+                     * @default true
+                     */
+                    include_opening_balance?: boolean;
+                    /**
+                     * @description Include Splitwise settlement payments
+                     * @default true
+                     */
+                    include_settlements?: boolean;
+                    /** @description Optional JSON object mapping Splitwise user ID strings to {action, user_id?, name?} */
+                    member_mappings_json?: string;
+                    /**
+                     * Format: int64
+                     * @description Splitwise group ID to import (0 for non-group friend expenses)
+                     */
+                    splitwise_group_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Created private import draft and balance preview */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitwiseParseResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
             /** @description Error */
@@ -5583,6 +7313,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReactionOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "scan-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * @description When false, stores attachments without calling Gemini extraction
+                     * @default true
+                     */
+                    allow_gemini?: boolean;
+                    /**
+                     * Format: binary
+                     * @description Receipt file (JPEG, PNG, WebP, or PDF, max 10 MiB). Accepts repeated parts.
+                     */
+                    file?: string;
+                    /** @description Additional or multi-page receipt files (max 10 files, 14 MiB total) */
+                    files?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Stored receipt attachment metadata and extracted fields */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanReceiptResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
             /** @description Error */
@@ -6275,6 +8153,141 @@ export interface operations {
             };
         };
     };
+    "export-spending": {
+        parameters: {
+            query?: {
+                /** @description Export format (defaults to csv) */
+                format?: "csv" | "json";
+                /** @description Period granularity: month (default), quarter, year, or all_time */
+                period?: string;
+                /** @description Month formatted as YYYY-MM (used when period=month) */
+                month?: string;
+                /** @description Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter) */
+                quarter?: string;
+                /** @description Year formatted as YYYY (used when period=year) */
+                year?: string;
+                /** @description Spending scope: group (default) or my_share */
+                scope?: string;
+                /** @description Optional exact category filter (case-insensitive) */
+                category?: string;
+                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
+                tag?: string;
+                /** @description When true, include only untagged expenses and linked refunds */
+                untagged?: boolean;
+                /** @description When true in group scope, include only expenses where the caller is payer or participant */
+                involved_only?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped spending report attachment (max 50 MiB) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendingReportExport"];
+                    "text/csv": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-group-spending-tags": {
         parameters: {
             query?: {
@@ -6944,6 +8957,94 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-user-avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target user identifier */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile photo binary (private, max-age=300) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };

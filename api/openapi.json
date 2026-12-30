@@ -404,6 +404,580 @@
         ],
         "type": "object"
       },
+      "BackupExpenseDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseCommentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "import_fingerprint": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "reactions": {
+            "items": {
+              "$ref": "#/components/schemas/ReactionGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "receipt_uri": {
+            "type": "string"
+          },
+          "recurring_rule_id": {
+            "type": "string"
+          },
+          "split_mode": {
+            "type": "string"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseSplitDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tax_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tip_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "payee",
+          "description",
+          "icon",
+          "category",
+          "tags",
+          "metadata",
+          "expense_date",
+          "amount_minor",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "split_mode",
+          "tax_minor",
+          "tip_minor",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "splits",
+          "items",
+          "comments",
+          "reactions"
+        ],
+        "type": "object"
+      },
+      "BackupExpenseSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "owed_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "splits": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "total_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_checkpoint_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "user_checkpoint_id",
+          "user_id",
+          "payee",
+          "description",
+          "icon",
+          "category",
+          "expense_date",
+          "total_minor",
+          "paid_by_user_id",
+          "owed_minor",
+          "user_net_minor",
+          "splits",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BackupReactionRowDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "entity_type",
+          "entity_id",
+          "user_id",
+          "user_name",
+          "emoji",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BackupRefundDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "credited_by_user": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_backdated": {
+            "type": "boolean"
+          },
+          "is_settled": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "full",
+              "items",
+              "proportional",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "received_by_name": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund_date": {
+            "type": "string"
+          },
+          "refunded_items": {
+            "items": {
+              "$ref": "#/components/schemas/RefundItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "user_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "expense_id",
+          "expense_description",
+          "description",
+          "refund_date",
+          "amount_minor",
+          "currency",
+          "received_by_user_id",
+          "received_by_name",
+          "mode",
+          "refunded_items",
+          "credited_by_user",
+          "status",
+          "note",
+          "user_net_minor",
+          "is_backdated",
+          "is_settled",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "BackupRefundSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "credited_by_user": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "credited_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "received_by_user_id": {
+            "type": "string"
+          },
+          "refund_date": {
+            "type": "string"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "user_checkpoint_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "user_net_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "refund_id",
+          "expense_id",
+          "user_checkpoint_id",
+          "user_id",
+          "description",
+          "refund_date",
+          "amount_minor",
+          "received_by_user_id",
+          "credited_minor",
+          "user_net_minor",
+          "credited_by_user",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BackupSettlementDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "from_user_id": {
+            "type": "string"
+          },
+          "fx_rate": {
+            "type": "string"
+          },
+          "fx_rate_date": {
+            "type": "string"
+          },
+          "fx_source": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "venmo",
+              "zelle",
+              "cash",
+              "bank"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "original_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "type": "string"
+          },
+          "settled_date": {
+            "type": "string"
+          },
+          "to_name": {
+            "type": "string"
+          },
+          "to_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "from_user_id",
+          "from_name",
+          "to_user_id",
+          "to_name",
+          "amount_minor",
+          "currency",
+          "method",
+          "note",
+          "settled_date",
+          "created_by",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "BackupSnapshotsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "expense_user_snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/BackupExpenseSnapshotDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "refund_user_snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/BackupRefundSnapshotDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expense_user_snapshots",
+          "refund_user_snapshots"
+        ],
+        "type": "object"
+      },
       "BudgetCategoryTargetInput": {
         "additionalProperties": false,
         "properties": {
@@ -3036,6 +3610,140 @@
         ],
         "type": "object"
       },
+      "GroupBackupExport": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/GroupBackupExport.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "activity_logs": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityLogDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/AdjustmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/UserCheckpointDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/BackupExpenseDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "exported_at": {
+            "type": "string"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupSummaryDTO"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/GroupMemberDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reaction_rows": {
+            "items": {
+              "$ref": "#/components/schemas/BackupReactionRowDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "recurring_rules": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringRuleDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/components/schemas/BackupRefundDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlement_user_checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementUserCheckpointDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settlements": {
+            "items": {
+              "$ref": "#/components/schemas/BackupSettlementDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "snapshots": {
+            "$ref": "#/components/schemas/BackupSnapshotsDTO"
+          }
+        },
+        "required": [
+          "schema_version",
+          "exported_at",
+          "group",
+          "members",
+          "expenses",
+          "reaction_rows",
+          "refunds",
+          "settlements",
+          "checkpoints",
+          "settlement_user_checkpoints",
+          "snapshots",
+          "adjustments",
+          "recurring_rules",
+          "activity_logs"
+        ],
+        "type": "object"
+      },
       "GroupBudgetsStatusDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4201,6 +4909,34 @@
         ],
         "type": "object"
       },
+      "LineItem": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation_mode": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "amount_minor",
+          "quantity"
+        ],
+        "type": "object"
+      },
       "LinkableExpenseDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4692,6 +5428,75 @@
           "adjustments_updated",
           "activity_logs_updated",
           "stub_user_deleted"
+        ],
+        "type": "object"
+      },
+      "OAuthAppDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "client_name": {
+            "description": "Registered client display name",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Grant creation timestamp (RFC3339)",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique OAuth grant identifier",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Last time the grant was used (RFC3339), or null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refresh_expires_at": {
+            "description": "Sliding refresh expiration timestamp (RFC3339)",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Space-delimited granted scopes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "client_name",
+          "scope",
+          "created_at",
+          "last_used_at",
+          "refresh_expires_at"
+        ],
+        "type": "object"
+      },
+      "OAuthAppsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/OAuthAppsOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "apps": {
+            "description": "Active connected AI app grants for the signed-in user",
+            "items": {
+              "$ref": "#/components/schemas/OAuthAppDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "apps"
         ],
         "type": "object"
       },
@@ -6093,6 +6898,148 @@
         ],
         "type": "object"
       },
+      "RevokeOAuthAppOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RevokeOAuthAppOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ScanReceiptResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ScanReceiptResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "attachment_id": {
+            "type": "string"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptAttachmentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LineItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "merchant": {
+            "type": "string"
+          },
+          "parser_mode": {
+            "type": "string"
+          },
+          "preview_url": {
+            "type": "string"
+          },
+          "receipt_uri": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "suggested_category": {
+            "type": "string"
+          },
+          "suggested_description": {
+            "type": "string"
+          },
+          "suggested_payee": {
+            "type": "string"
+          },
+          "suggested_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tax_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tip_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "attachment_id",
+          "receipt_uri",
+          "preview_url",
+          "content_type",
+          "size_bytes",
+          "attachments",
+          "merchant",
+          "suggested_payee",
+          "suggested_description",
+          "date",
+          "icon",
+          "suggested_category",
+          "suggested_tags",
+          "items",
+          "tax_minor",
+          "tip_minor",
+          "total_minor",
+          "parser_mode",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "SettledCyclePageInfoDTO": {
         "additionalProperties": false,
         "properties": {
@@ -6991,6 +7938,26 @@
         ],
         "type": "object"
       },
+      "SettlementUserCheckpointDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "settlement_id": {
+            "type": "string"
+          },
+          "user_checkpoint_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "settlement_id",
+          "user_id",
+          "user_checkpoint_id"
+        ],
+        "type": "object"
+      },
       "SkipRecurringInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -7069,6 +8036,94 @@
           "date",
           "net_spend_minor",
           "item_count"
+        ],
+        "type": "object"
+      },
+      "SpendingExportFiltersDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "from_date": {
+            "type": "string"
+          },
+          "involved_only": {
+            "type": "boolean"
+          },
+          "period": {
+            "type": "string"
+          },
+          "period_label": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "to_date": {
+            "type": "string"
+          },
+          "untagged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "period",
+          "period_label",
+          "scope",
+          "untagged",
+          "involved_only"
+        ],
+        "type": "object"
+      },
+      "SpendingExportSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "by_tag": {
+            "items": {
+              "$ref": "#/components/schemas/TagSpendingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "confirmed_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "net_spend_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_refunds_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gross_spend_minor",
+          "confirmed_refunds_minor",
+          "net_spend_minor",
+          "pending_refunds_minor",
+          "by_category",
+          "by_tag"
         ],
         "type": "object"
       },
@@ -7409,6 +8464,57 @@
           "rolling_avg_minor",
           "rolling_avg_months",
           "delta_vs_avg_minor"
+        ],
+        "type": "object"
+      },
+      "SpendingReportExport": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SpendingReportExport.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "exported_at": {
+            "type": "string"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/SpendingExportFiltersDTO"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "group_name": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpendingItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SpendingExportSummaryDTO"
+          }
+        },
+        "required": [
+          "exported_at",
+          "group_id",
+          "group_name",
+          "currency",
+          "filters",
+          "summary",
+          "items"
         ],
         "type": "object"
       },
@@ -8078,6 +9184,346 @@
           "month",
           "label",
           "net_spend_minor"
+        ],
+        "type": "object"
+      },
+      "SplitwiseBalancePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "created_stub_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "expected_post_import_balances": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "member_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "opening_balance_row_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pre_cutoff_balances": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/SplitwiseSkipStats"
+          }
+        },
+        "required": [
+          "currency",
+          "pre_cutoff_balances",
+          "expected_post_import_balances",
+          "opening_balance_row_count",
+          "skipped",
+          "created_stub_user_ids",
+          "member_names"
+        ],
+        "type": "object"
+      },
+      "SplitwiseFriendSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "expense_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "latest_settlement_date": {
+            "type": "string"
+          },
+          "max_date": {
+            "type": "string"
+          },
+          "min_date": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "settlement_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "splitwise_user_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "splitwise_user_id",
+          "name",
+          "expense_count",
+          "settlement_count"
+        ],
+        "type": "object"
+      },
+      "SplitwiseGroupSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "currency_counts": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "expense_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "friends": {
+            "items": {
+              "$ref": "#/components/schemas/SplitwiseFriendSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "latest_settlement_date": {
+            "type": "string"
+          },
+          "max_date": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SplitwiseMemberInfo"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "min_date": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "settlement_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped_deleted_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped_non_usd_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "splitwise_group_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "splitwise_group_id",
+          "name",
+          "expense_count",
+          "settlement_count",
+          "skipped_deleted_count",
+          "skipped_non_usd_count",
+          "members"
+        ],
+        "type": "object"
+      },
+      "SplitwiseInspectResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SplitwiseInspectResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active_expense_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checkpoint_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "current_user": {
+            "$ref": "#/components/schemas/SplitwiseMemberInfo"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SplitwiseGroupSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settlement_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "suggested_member_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "target_group_currency": {
+            "type": "string"
+          },
+          "target_group_has_history": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groups",
+          "suggested_member_map",
+          "target_group_currency",
+          "target_group_has_history",
+          "active_expense_count",
+          "settlement_count",
+          "checkpoint_count"
+        ],
+        "type": "object"
+      },
+      "SplitwiseMemberInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "splitwise_user_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "splitwise_user_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SplitwiseParseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SplitwiseParseResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "balance_preview": {
+            "$ref": "#/components/schemas/SplitwiseBalancePreview"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/ImportDraftDTO"
+          }
+        },
+        "required": [
+          "draft",
+          "balance_preview"
+        ],
+        "type": "object"
+      },
+      "SplitwiseSkipStats": {
+        "additionalProperties": false,
+        "properties": {
+          "after_date_to": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "before_date_from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deleted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "excluded_member": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "multi_payer": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "non_positive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "non_usd": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlements": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "non_usd",
+          "non_positive",
+          "excluded_member",
+          "multi_payer",
+          "before_date_from",
+          "after_date_to",
+          "settlements"
+        ],
+        "type": "object"
+      },
+      "SseGroupEventPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "epoch": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "revision",
+          "epoch"
         ],
         "type": "object"
       },
@@ -8793,6 +10239,134 @@
         ]
       }
     },
+    "/api/attachments/{attachmentId}": {
+      "get": {
+        "description": "Streams a stored receipt attachment after verifying authenticated group membership. Served from chi wildcard route /api/attachments/* with traversal guards and sandboxed CSP.",
+        "operationId": "get-attachment",
+        "parameters": [
+          {
+            "description": "Validated attachment filename identifier",
+            "in": "path",
+            "name": "attachmentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "Fallback binary attachment",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "PDF receipt document",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "JPEG receipt image",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "PNG receipt image",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "WebP receipt image",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Attachment binary stream (private, no-store)"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Download or view receipt attachment",
+        "tags": [
+          "Attachments"
+        ]
+      }
+    },
     "/api/auth/dev-switch": {
       "post": {
         "description": "Signs in as an existing user when DEV_AUTH=true and ENV is not production.",
@@ -8870,6 +10444,175 @@
           }
         },
         "summary": "List dev users",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/google/callback": {
+      "get": {
+        "description": "Validates OAuth state, exchanges the authorization code, checks ALLOWED_EMAILS, sets the session cookie, and redirects back to the app (or pending MCP OAuth consent).",
+        "operationId": "google-oauth-callback",
+        "parameters": [
+          {
+            "description": "CSRF state token matching the OAuth state cookie",
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Authorization code returned by Google",
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to / or pending /oauth/authorize consent screen",
+            "headers": {
+              "Location": {
+                "description": "Target application path",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Authenticated HMAC-signed session cookie",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Handle Google OAuth callback",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/google/login": {
+      "get": {
+        "description": "Sets a short-lived CSRF state cookie and redirects the browser to Google's OAuth 2.0 authorization endpoint.",
+        "operationId": "google-oauth-login",
+        "responses": {
+          "302": {
+            "description": "Redirect to Google OAuth authorization endpoint",
+            "headers": {
+              "Location": {
+                "description": "Google OAuth authorization URL",
+                "schema": {
+                  "format": "uri",
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Short-lived OAuth state cookie",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Start Google OAuth sign-in",
         "tags": [
           "Auth"
         ]
@@ -8982,6 +10725,216 @@
           }
         },
         "summary": "Update current user profile",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/me/avatar": {
+      "post": {
+        "description": "Accepts a JPEG, PNG, or WebP image (max 2 MiB), strips metadata, stores it via StorageAdapter, and returns the updated user profile.",
+        "operationId": "upload-my-avatar",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Profile photo image (JPEG, PNG, or WebP, max 2 MiB)",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDTO"
+                }
+              }
+            },
+            "description": "Updated authenticated user profile"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Upload profile photo",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/oauth-apps": {
+      "get": {
+        "description": "Lists active OAuth grants for the authenticated user without exposing token hashes or client secrets. Available when MCP is enabled.",
+        "operationId": "list-oauth-apps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthAppsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List connected AI apps",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/oauth-apps/{grantId}": {
+      "delete": {
+        "description": "Immediately revokes an active OAuth grant belonging to the authenticated user. Available when MCP is enabled.",
+        "operationId": "revoke-oauth-app",
+        "parameters": [
+          {
+            "description": "OAuth grant ID to revoke",
+            "in": "path",
+            "name": "grantId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeOAuthAppOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Revoke a connected AI app",
         "tags": [
           "Auth"
         ]
@@ -9588,6 +11541,119 @@
           }
         },
         "summary": "Update group default split",
+        "tags": [
+          "Groups"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/events": {
+      "get": {
+        "description": "Opens a text/event-stream Server-Sent Events connection for authenticated group members. Emits `ready` immediately and `update` on revision changes, plus periodic heartbeat comments.",
+        "operationId": "stream-group-events",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional last seen revision integer",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional server event hub epoch identifier",
+            "in": "query",
+            "name": "epoch",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Standard SSE resume revision header (takes precedence over since)",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "SSE stream with `id`, `event` (`ready` | `update`), and JSON `data` matching SseGroupEventPayload",
+                  "type": "string",
+                  "x-sse-event-schema": {
+                    "$ref": "#/components/schemas/SseGroupEventPayload"
+                  }
+                }
+              }
+            },
+            "description": "Server-Sent Events stream (`ready` and `update` events carry JSON matching SseGroupEventPayload in `data:`)"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Subscribe to group live refresh events (SSE)",
         "tags": [
           "Groups"
         ]
@@ -10332,6 +12398,148 @@
         ]
       }
     },
+    "/api/groups/{groupId}/export": {
+      "get": {
+        "description": "Downloads either a spreadsheet-friendly CSV or a lossless JSON backup (schema_version 2) for the group.",
+        "operationId": "export-group",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Export format",
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupBackupExport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "description": "CSV export document",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Group export attachment (max 50 MiB)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Export full group ledger",
+        "tags": [
+          "Exports"
+        ]
+      }
+    },
     "/api/groups/{groupId}/import-batches/{draftId}/items": {
       "get": {
         "description": "Returns a paginated list of committed rows for an import batch belonging to the group, joined with live entity status.",
@@ -10403,6 +12611,598 @@
           }
         },
         "summary": "List committed import batch items",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/imports/parse": {
+      "post": {
+        "description": "Parses an uploaded bank/card CSV or PDF strictly in memory (zero retention; raw bytes cleared before return) and creates a caller-private import draft.",
+        "operationId": "parse-statement-import",
+        "parameters": [
+          {
+            "description": "Target group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "allow_gemini_pdf": {
+                    "default": true,
+                    "description": "Allow Gemini PDF fallback when local PDF parsing fails",
+                    "type": "boolean"
+                  },
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "CSV or PDF statement file (max 10 MiB)",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraftDTO"
+                }
+              }
+            },
+            "description": "Created private import draft"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Parse CSV or PDF statement into a private import draft",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/imports/splitwise/inspect": {
+      "post": {
+        "description": "Parses a Splitwise JSON export strictly in memory and returns groups, friends, member mapping suggestions, and target-group history counts without creating a draft.",
+        "operationId": "inspect-splitwise-import",
+        "parameters": [
+          {
+            "description": "Target group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Splitwise JSON export file (max 20 MiB)",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitwiseInspectResponse"
+                }
+              }
+            },
+            "description": "Splitwise export summary and mapping suggestions"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Inspect Splitwise JSON export",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/imports/splitwise/parse": {
+      "post": {
+        "description": "Parses a Splitwise JSON export strictly in memory with member mapping options and returns the created private import draft plus balance reconciliation preview.",
+        "operationId": "parse-splitwise-import",
+        "parameters": [
+          {
+            "description": "Target group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "date_from": {
+                    "description": "Optional inclusive start date (YYYY-MM-DD)",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "date_to": {
+                    "description": "Optional inclusive end date (YYYY-MM-DD)",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Splitwise JSON export file (max 20 MiB)",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "friend_user_ids_json": {
+                    "description": "Optional JSON array of integer Splitwise friend user IDs (when splitwise_group_id=0)",
+                    "type": "string"
+                  },
+                  "include_opening_balance": {
+                    "default": true,
+                    "description": "Carry forward pre-cutoff balances as opening-balance rows",
+                    "type": "boolean"
+                  },
+                  "include_settlements": {
+                    "default": true,
+                    "description": "Include Splitwise settlement payments",
+                    "type": "boolean"
+                  },
+                  "member_mappings_json": {
+                    "description": "Optional JSON object mapping Splitwise user ID strings to {action, user_id?, name?}",
+                    "type": "string"
+                  },
+                  "splitwise_group_id": {
+                    "description": "Splitwise group ID to import (0 for non-group friend expenses)",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "file",
+                  "splitwise_group_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitwiseParseResponse"
+                }
+              }
+            },
+            "description": "Created private import draft and balance preview"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Parse Splitwise JSON export into a private import draft",
         "tags": [
           "Imports"
         ]
@@ -10892,6 +13692,192 @@
         "summary": "Add emoji reaction",
         "tags": [
           "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/receipts/scan": {
+      "post": {
+        "description": "Accepts up to 10 JPEG, PNG, WebP, or PDF receipt files (10 MiB max per file, 14 MiB total), stores attachments, and optionally extracts merchant/line items via Gemini or mock mode.",
+        "operationId": "scan-receipt",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "allow_gemini": {
+                    "default": true,
+                    "description": "When false, stores attachments without calling Gemini extraction",
+                    "type": "boolean"
+                  },
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Receipt file (JPEG, PNG, WebP, or PDF, max 10 MiB). Accepts repeated parts.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "files": {
+                    "description": "Additional or multi-page receipt files (max 10 files, 14 MiB total)",
+                    "items": {
+                      "contentMediaType": "application/octet-stream",
+                      "description": "Receipt page file",
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanReceiptResponse"
+                }
+              }
+            },
+            "description": "Stored receipt attachment metadata and extracted fields"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Upload and scan receipt files",
+        "tags": [
+          "Receipts"
         ]
       }
     },
@@ -12093,6 +15079,237 @@
         ]
       }
     },
+    "/api/groups/{groupId}/spending/export": {
+      "get": {
+        "description": "Downloads a CSV (default) or JSON spending report matching the active Spending tab period, scope, and filters.",
+        "operationId": "export-spending",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Export format (defaults to csv)",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "csv",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Period granularity: month (default), quarter, year, or all_time",
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "maxLength": 16,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Month formatted as YYYY-MM (used when period=month)",
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter)",
+            "in": "query",
+            "name": "quarter",
+            "schema": {
+              "maxLength": 7,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Year formatted as YYYY (used when period=year)",
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "maxLength": 4,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Spending scope: group (default) or my_share",
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "maxLength": 16,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact category filter (case-insensitive)",
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "maxLength": 40,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "When true, include only untagged expenses and linked refunds",
+            "in": "query",
+            "name": "untagged",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When true in group scope, include only expenses where the caller is payer or participant",
+            "in": "query",
+            "name": "involved_only",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendingReportExport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "description": "CSV spending report",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Scoped spending report attachment (max 50 MiB)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Export filtered spending report",
+        "tags": [
+          "Spending"
+        ]
+      }
+    },
     "/api/groups/{groupId}/spending/tags": {
       "get": {
         "description": "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
@@ -13116,6 +16333,128 @@
         "summary": "Get receipt scanner configuration",
         "tags": [
           "Receipts"
+        ]
+      }
+    },
+    "/api/users/{userId}/avatar": {
+      "get": {
+        "description": "Streams a user's stored profile photo to themselves or another member who shares at least one group.",
+        "operationId": "get-user-avatar",
+        "parameters": [
+          {
+            "description": "Target user identifier",
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "JPEG profile photo",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "PNG profile photo",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "description": "WebP profile photo",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Profile photo binary (private, max-age=300)"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "415": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get user profile photo",
+        "tags": [
+          "Auth"
         ]
       }
     }

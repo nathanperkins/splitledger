@@ -239,6 +239,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerImportRoutes(r, humaAPI)
 	s.registerAttachmentRoutes(r)
 	s.registerMCPRoutes(r)
+	registerRawRouteOpenAPI(humaAPI)
 
 	return r, humaAPI
 }
