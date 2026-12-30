@@ -530,20 +530,8 @@ func TestGeminiPDFExtractor_JSONSanitizationAndBounds(t *testing.T) {
 }
 
 func TestGeminiPDFExtractorClientDefaultAPIVersionAndOverride(t *testing.T) {
-	t.Run("defaults to v1", func(t *testing.T) {
+	t.Run("defaults to v1beta", func(t *testing.T) {
 		t.Setenv("GOOGLE_GENAI_API_VERSION", "")
-		ext := NewGeminiPDFExtractor("test-key", "")
-		client, err := ext.getClient()
-		if err != nil {
-			t.Fatalf("getClient failed: %v", err)
-		}
-		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1" {
-			t.Fatalf("APIVersion = %q, want %q", got, "v1")
-		}
-	})
-
-	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
-		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1beta")
 		ext := NewGeminiPDFExtractor("test-key", "")
 		client, err := ext.getClient()
 		if err != nil {
@@ -551,6 +539,18 @@ func TestGeminiPDFExtractorClientDefaultAPIVersionAndOverride(t *testing.T) {
 		}
 		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
 			t.Fatalf("APIVersion = %q, want %q", got, "v1beta")
+		}
+	})
+
+	t.Run("honors GOOGLE_GENAI_API_VERSION override", func(t *testing.T) {
+		t.Setenv("GOOGLE_GENAI_API_VERSION", "v1")
+		ext := NewGeminiPDFExtractor("test-key", "")
+		client, err := ext.getClient()
+		if err != nil {
+			t.Fatalf("getClient failed: %v", err)
+		}
+		if got := client.ClientConfig().HTTPOptions.APIVersion; got != "v1" {
+			t.Fatalf("APIVersion = %q, want %q", got, "v1")
 		}
 	})
 }

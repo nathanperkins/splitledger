@@ -12,7 +12,7 @@ SplitLedger is a shared expense ledger and installable PWA built with a single-b
 | `internal/db/` | Embedded SQLite migrations (`migrations/001..035_*.sql`), `sqlc` queries (`queries/*.sql`), generated Go package (`sqlc/`). |
 | `internal/auth/` | HMAC-SHA256 session cookies, Google OAuth2, OAuth 2.1 + PKCE + DCR for `/mcp`. |
 | `internal/bdd/` | Godog `@api` BDD runner and step definitions executing `specs/*.feature` against the HTTP API and SQLite. |
-| `internal/receipt/`, `internal/statement/` | Gemini receipt & PDF extractors (`v1` Interactions API, `store: false`), local CSV/PDF/Splitwise JSON parsers. |
+| `internal/receipt/`, `internal/statement/` | Gemini receipt & PDF extractors (`v1beta` Interactions API, `store: false`), local CSV/PDF/Splitwise JSON parsers. |
 | `internal/fx/`, `internal/push/`, `internal/storage/`, `internal/seed/` | Frankfurter FX cache, Web Push (VAPID), `os.Root`-confined local storage, dev demo seeding. |
 | `web/src/` | React SPA (`App.tsx`, `components/`, `lib/` offline cache/queue/liveRefresh/splitDraft + `*.test.ts`, `api/client.ts` & generated `api/schema.d.ts`, `styles/`). |
 | `web/public/sw.js` | Service Worker: `SHELL_CACHE` (`splitledger-shell-v1`), Web Push + `postMessage` relay, Android Web Share Target (`POST /share-receipt` → IndexedDB). |
