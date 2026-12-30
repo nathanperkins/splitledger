@@ -316,7 +316,8 @@ export function useGroupBootstrap({
           return;
         }
 
-        if (sorted.length === 0) {
+        const firstGroup = sorted[0];
+        if (!firstGroup) {
           if (activeGroupIdRef.current !== null) {
             switchSeqRef.current += 1;
             resetGroupViewState();
@@ -332,7 +333,7 @@ export function useGroupBootstrap({
           return;
         }
 
-        let targetGroupId = sorted[0].id;
+        let targetGroupId = firstGroup.id;
         let targetTab: ActiveTab = 'ledger';
         let targetExpenseId: string | null = null;
         let targetCheckpointId: string | null = null;

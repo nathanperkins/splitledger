@@ -22,14 +22,14 @@ function removeOpenDialog(dialog: HTMLDialogElement) {
 export function getTopOpenDialog(): HTMLDialogElement | null {
   for (let i = openDialogStack.length - 1; i >= 0; i -= 1) {
     const dialog = openDialogStack[i];
-    if (dialog.isConnected && dialog.open) {
+    if (dialog && dialog.isConnected && dialog.open) {
       return dialog;
     }
     openDialogStack.splice(i, 1);
   }
   if (typeof document !== 'undefined') {
     const openDialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
-    return openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
+    return openDialogs[openDialogs.length - 1] ?? null;
   }
   return null;
 }

@@ -86,7 +86,11 @@ export function allocateExactBigInt(
   });
 
   for (let i = 0; i < remainders.length && left > 0; i += 1) {
-    out[remainders[i].id] += 1;
+    const rem = remainders[i];
+    if (!rem) {
+      break;
+    }
+    out[rem.id] = (out[rem.id] ?? 0) + 1;
     left -= 1;
   }
   return out;

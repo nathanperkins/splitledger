@@ -119,8 +119,9 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       const authorizedGroups = groupsRef.current;
 
       if (parsed.kind === 'root') {
-        if (isAuthorizedReady && authorizedGroups.length > 0) {
-          const fallbackId = authorizedGroups[0].id;
+        const firstGroup = authorizedGroups[0];
+        if (isAuthorizedReady && firstGroup) {
+          const fallbackId = firstGroup.id;
           if (activeGroupIdRef.current !== fallbackId) {
             switchSeqRef.current += 1;
             resetGroupViewState();
@@ -228,7 +229,8 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
 
       if (isAuthorizedReady) {
         if (!targetGroupId || !authorizedGroups.some((g) => g.id === targetGroupId)) {
-          if (authorizedGroups.length === 0) {
+          const fallbackGroup = authorizedGroups[0];
+          if (!fallbackGroup) {
             if (activeGroupIdRef.current !== null) {
               switchSeqRef.current += 1;
               resetGroupViewState();
@@ -238,7 +240,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
             window.history.replaceState(makeHistoryState(nextDepth), '', '/');
             return;
           }
-          targetGroupId = authorizedGroups[0].id;
+          targetGroupId = fallbackGroup.id;
           nextTab = 'ledger';
           nextExpenseId = null;
           nextCheckpointId = null;

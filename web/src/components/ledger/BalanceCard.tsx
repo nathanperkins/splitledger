@@ -74,21 +74,24 @@ export function BalanceCard({
     }
   } else if (bal > 0) {
     const owesYou = ledger.simplified_transfers.filter((t) => t.to_user_id === currentUserId);
-    if (owesYou.length === 1) {
+    const singleOwer = owesYou.length === 1 ? owesYou[0] : undefined;
+    const singleOther = otherMembers.length === 1 ? otherMembers[0] : undefined;
+    if (singleOwer) {
       subtitle = cpDate
-        ? `${owesYou[0].from_name} owes you across all open items above the ${cpDate} settlement line.`
-        : `${owesYou[0].from_name} owes you in the current open cycle.`;
-    } else if (otherMembers.length === 1) {
+        ? `${singleOwer.from_name} owes you across all open items above the ${cpDate} settlement line.`
+        : `${singleOwer.from_name} owes you in the current open cycle.`;
+    } else if (singleOther) {
       subtitle = cpDate
-        ? `${otherMembers[0].name} owes you across all open items above the ${cpDate} settlement line.`
-        : `${otherMembers[0].name} owes you in the current open cycle.`;
+        ? `${singleOther.name} owes you across all open items above the ${cpDate} settlement line.`
+        : `${singleOther.name} owes you in the current open cycle.`;
     } else {
       subtitle = 'Owed to you across all open items above your settlement line.';
     }
   } else {
     const youOwe = ledger.simplified_transfers.filter((t) => t.from_user_id === currentUserId);
-    if (youOwe.length === 1) {
-      subtitle = `You owe ${youOwe[0].to_name} in the current open cycle.`;
+    const singleCreditor = youOwe.length === 1 ? youOwe[0] : undefined;
+    if (singleCreditor) {
+      subtitle = `You owe ${singleCreditor.to_name} in the current open cycle.`;
     } else {
       subtitle = 'You owe the group in the current open cycle.';
     }

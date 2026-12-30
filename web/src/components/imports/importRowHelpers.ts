@@ -246,17 +246,20 @@ export function buildRowFormState(
   const shares: Record<string, string> = {};
 
   for (const id of memberIds) {
+    const pct = cfg.percents?.[id];
+    const exact = cfg.exact_minor?.[id];
+    const sh = cfg.shares?.[id];
     percents[id] = hasConfiguredPercents
-      ? id in cfg.percents!
-        ? formatNum(cfg.percents![id])
+      ? pct !== undefined
+        ? formatNum(pct)
         : '0'
       : formatNum(equalPct);
     exacts[id] = hasConfiguredExacts
-      ? id in cfg.exact_minor!
-        ? minorToInputValue(cfg.exact_minor![id], rowCur)
+      ? exact !== undefined
+        ? minorToInputValue(exact, rowCur)
         : zeroInput
       : minorToInputValue(eqAlloc[id] ?? 0, rowCur);
-    shares[id] = hasConfiguredShares ? (id in cfg.shares! ? formatNum(cfg.shares![id]) : '0') : '1';
+    shares[id] = hasConfiguredShares ? (sh !== undefined ? formatNum(sh) : '0') : '1';
   }
 
   return {

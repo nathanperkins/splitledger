@@ -70,7 +70,8 @@ export function SpendingTrendsCard({
   let activeOrLatestTrendIdx = trendBuckets.findIndex((b) => b.is_active);
   if (activeOrLatestTrendIdx < 0) {
     for (let i = trendBuckets.length - 1; i >= 0; i -= 1) {
-      if (trendBuckets[i].net_spend_minor !== 0) {
+      const bucket = trendBuckets[i];
+      if (bucket && bucket.net_spend_minor !== 0) {
         activeOrLatestTrendIdx = i;
         break;
       }
@@ -146,12 +147,14 @@ export function SpendingTrendsCard({
         trendSummary.comparisonUnit,
       )
     : null;
+  const firstBucket = trendBuckets[0];
+  const lastBucket = trendBuckets[trendBuckets.length - 1];
   const trendRangeLabel =
-    trendBuckets.length >= 2
-      ? `${trendBuckets[0].full_label} – ${trendBuckets[trendBuckets.length - 1].full_label}`
-      : trendBuckets.length === 1
-        ? trendBuckets[0].full_label
-        : '';
+    firstBucket && lastBucket
+      ? trendBuckets.length >= 2
+        ? `${firstBucket.full_label} – ${lastBucket.full_label}`
+        : firstBucket.full_label
+      : '';
   const trendAvgLabel =
     period === 'all_time'
       ? 'Annual avg:'
@@ -313,6 +316,9 @@ export function SpendingTrendsCard({
                 )}
                 {trendBuckets.map((bucket, idx) => {
                   const geom = trendScale.bars[idx];
+                  if (!geom) {
+                    return null;
+                  }
                   const isSelected = Boolean(bucket.is_active);
                   const compactVal = formatCompactTrendAmount(
                     bucket.net_spend_minor,

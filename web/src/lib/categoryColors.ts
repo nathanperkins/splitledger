@@ -90,7 +90,7 @@ export function buildCategoryColorMap(
   const slices: CompositionSlice[] = [];
 
   topItems.forEach((item, idx) => {
-    const token = CATEGORY_COLOR_TOKENS[idx];
+    const token = CATEGORY_COLOR_TOKENS[idx] ?? 'cat-other';
     const key = normalizeCategoryColorKey(item.category);
     colorByKey.set(key, token);
     const shareExact =
@@ -116,8 +116,8 @@ export function buildCategoryColorMap(
       otherSum += item.net_spend_minor;
       bundled.push(item.category);
     }
-    if (overflowItems.length === 1) {
-      const single = overflowItems[0];
+    const single = overflowItems.length === 1 ? overflowItems[0] : undefined;
+    if (single) {
       const shareExact = totalPositiveMinor > 0 ? (otherSum / totalPositiveMinor) * 100 : 0;
       slices.push({
         key: normalizeCategoryColorKey(single.category),

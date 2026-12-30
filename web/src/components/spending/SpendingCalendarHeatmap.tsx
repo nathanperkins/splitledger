@@ -71,10 +71,11 @@ export function SpendingCalendarHeatmap({
   }
 
   const moveFocusToIndex = (nextIdx: number) => {
-    if (nextIdx < 0 || nextIdx >= dayCells.length) {
+    const targetCell = dayCells[nextIdx];
+    if (!targetCell) {
       return;
     }
-    const targetDate = dayCells[nextIdx].date;
+    const targetDate = targetCell.date;
     setFocusedDate(targetDate);
     const btn = gridRef.current?.querySelector<HTMLButtonElement>(
       `button[data-heatmap-date="${targetDate}"]`,

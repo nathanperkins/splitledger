@@ -51,13 +51,14 @@ export interface TrendMonthLabelParts {
 
 export function parseTrendMonthLabel(ym: string, includeShortYear = false): TrendMonthLabelParts {
   const match = /^(\d{4})-(\d{2})$/.exec(ym.trim());
-  if (!match) {
+  const year = match?.[1];
+  const month = match?.[2];
+  if (!year || !month) {
     return { short: ym, initial: ym.slice(0, 1), full: ym, year: '' };
   }
-  const year = match[1];
-  const monthIdx = Number(match[2]) - 1;
-  const shortName = SHORT_MONTHS[monthIdx] ?? match[2];
-  const fullName = FULL_MONTHS[monthIdx] ?? match[2];
+  const monthIdx = Number(month) - 1;
+  const shortName = SHORT_MONTHS[monthIdx] ?? month;
+  const fullName = FULL_MONTHS[monthIdx] ?? month;
   return {
     short: includeShortYear ? `${shortName} '${year.slice(2)}` : shortName,
     initial: shortName.slice(0, 1),
@@ -302,15 +303,18 @@ export interface TrendBucketsSummary {
 export function computeTrendBucketsSummary(
   buckets: readonly TrendBucketLike[],
 ): TrendBucketsSummary | null {
-  if (buckets.length === 0) {
+  const first = buckets[0];
+  if (!first) {
     return null;
   }
   const avg = computeHalfAwayAverage(buckets);
   let deltaMinor: number | null = null;
   let deltaPct: number | null = null;
-  if (buckets.length >= 2) {
-    const curr = Math.trunc(buckets[buckets.length - 1].net_spend_minor);
-    const prior = Math.trunc(buckets[buckets.length - 2].net_spend_minor);
+  const last = buckets[buckets.length - 1];
+  const prev = buckets[buckets.length - 2];
+  if (buckets.length >= 2 && last && prev) {
+    const curr = Math.trunc(last.net_spend_minor);
+    const prior = Math.trunc(prev.net_spend_minor);
     deltaMinor = curr - prior;
     if (prior > 0) {
       const pct = Math.round((deltaMinor / prior) * 1000) / 10;
@@ -321,7 +325,7 @@ export function computeTrendBucketsSummary(
     averageNetSpendMinor: avg,
     deltaVsPriorMinor: deltaMinor,
     deltaVsPriorPct: deltaPct,
-    comparisonUnit: buckets[0].granularity,
+    comparisonUnit: first.granularity,
   };
 }
 

@@ -275,7 +275,7 @@ export function ActivityGroupCard({
   onToggleGroupExpanded,
   ...rowProps
 }: ActivityGroupCardProps) {
-  const groupListId = `activity-group-items-${entry.items[0].id}`;
+  const groupListId = `activity-group-items-${entry.items[0]?.id ?? entry.key}`;
   const groupSummary = formatActivityGroupSummary(entry);
   const groupAgentLabel = formatActivityAgentLabel(entry);
 

@@ -370,10 +370,14 @@ export function useScanReceiptFlow({
       return;
     }
     const q = stagedFiles.slice();
+    const firstFile = q[0];
+    if (!firstFile) {
+      return;
+    }
     setStagedFiles([]);
     setQueueFiles(q);
     setQueueIndex(0);
-    void scanFiles([q[0]]);
+    void scanFiles([firstFile]);
   };
 
   const totalQueueLen = queueFiles.length;
@@ -397,8 +401,9 @@ export function useScanReceiptFlow({
     replacingRef.current = false;
     setReplacingId(null);
 
-    const hasMore = totalQueueLen > 1 && queueIndex + 1 < totalQueueLen;
-    if (!hasMore) {
+    const nextIdx = queueIndex + 1;
+    const nextFile = totalQueueLen > 1 ? queueFiles[nextIdx] : undefined;
+    if (!nextFile) {
       setQueueFiles([]);
       setQueueIndex(0);
       onDirtyChange(false);
@@ -413,7 +418,6 @@ export function useScanReceiptFlow({
     if (action === 'saved') {
       onCreated({ keepOpen: true });
     }
-    const nextIdx = queueIndex + 1;
     setQueueIndex(nextIdx);
     setScan(null);
     setReplaceState(null);
@@ -423,7 +427,7 @@ export function useScanReceiptFlow({
     setAutoSwitchNote('');
     setScanError('');
     setSubmitError('');
-    void scanFiles([queueFiles[nextIdx]]);
+    void scanFiles([nextFile]);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {

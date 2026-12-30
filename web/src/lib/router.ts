@@ -186,13 +186,14 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
     return { kind: 'root' };
   }
 
-  if (segments[0] === 'invite' && segments.length === 2) {
-    const token = safeDecodeSegment(segments[1]);
+  const seg1 = segments[1];
+  if (segments[0] === 'invite' && segments.length === 2 && seg1 !== undefined) {
+    const token = safeDecodeSegment(seg1);
     return token ? { kind: 'invite', token } : { kind: 'root' };
   }
 
-  if (segments[0] === 'groups' && segments.length >= 2) {
-    const groupId = safeDecodeSegment(segments[1]);
+  if (segments[0] === 'groups' && seg1 !== undefined) {
+    const groupId = safeDecodeSegment(seg1);
     if (!groupId) {
       return { kind: 'root' };
     }
@@ -253,9 +254,10 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         };
       }
     }
-    if (segments.length === 4) {
+    const seg3 = segments[3];
+    if (segments.length === 4 && seg3 !== undefined) {
       const section = segments[2];
-      const itemId = safeDecodeSegment(segments[3]);
+      const itemId = safeDecodeSegment(seg3);
       if (!itemId) {
         return { kind: 'root' };
       }
