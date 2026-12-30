@@ -1,0 +1,372 @@
+import { useEffect, type MutableRefObject } from 'react';
+import type { GroupSummaryDTO } from '../../api/client';
+import {
+  currentYear,
+  currentYearMonth,
+  currentYearQuarter,
+} from '../../lib/dates';
+import {
+  buildRoutePath,
+  makeHistoryState,
+  parseLocation,
+  readHistoryDepth,
+  type AppRoute,
+  type LedgerViewMode,
+} from '../../lib/router';
+import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
+import { computeBackLabel, type ActiveTab } from './shellHelpers';
+import type { SpendingRoutePatch } from './useSpendingNavigation';
+
+interface UsePopStateSyncParams {
+  navDepthRef: MutableRefObject<number>;
+  switchSeqRef: MutableRefObject<number>;
+  inviteTokenRef: MutableRefObject<string | null>;
+  currentUserIdRef: MutableRefObject<string | null>;
+  groupsReadyForUserRef: MutableRefObject<string | null>;
+  groupsRef: MutableRefObject<GroupSummaryDTO[]>;
+  activeGroupIdRef: MutableRefObject<string | null>;
+  preserveLedgerErrorRef: MutableRefObject<boolean>;
+  preserveRecurringErrorRef: MutableRefObject<boolean>;
+  pendingScrollToRecurringRef: MutableRefObject<boolean>;
+  pendingScrollToBackupsRef: MutableRefObject<boolean>;
+  closeTransientModals: () => void;
+  resetGroupViewState: () => void;
+  setInviteToken: (token: string | null) => void;
+  setActiveGroupId: (groupId: string | null) => void;
+  setTab: (tab: ActiveTab) => void;
+  setLedgerView: (view: LedgerViewMode) => void;
+  setSelectedExpenseId: (id: string | null) => void;
+  setSelectedRefundId: (id: string | null) => void;
+  setSelectedCheckpointId: (id: string | null) => void;
+  setSelectedRecurringRuleId: (id: string | null) => void;
+  setRecurringInitialEdit: (edit: boolean) => void;
+  setExpenseBackLabel: (label: string) => void;
+  setSettlementLabel: (label: string) => void;
+  setSettlementBackLabel: (label: string) => void;
+  setRecurringRuleTitle: (title: string) => void;
+  setRecurringBackLabel: (label: string) => void;
+  setLedgerError: (msg: string) => void;
+  setRecurringError: (msg: string) => void;
+  setRecurringStatus: (msg: string) => void;
+  setSpendingError: (msg: string) => void;
+  setImportDraftsError: (msg: string) => void;
+  applySpendingRoutePatch: (patch: SpendingRoutePatch) => void;
+  bumpImportDrafts: () => void;
+}
+
+export function usePopStateSync(params: UsePopStateSyncParams) {
+  const {
+    navDepthRef,
+    switchSeqRef,
+    inviteTokenRef,
+    currentUserIdRef,
+    groupsReadyForUserRef,
+    groupsRef,
+    activeGroupIdRef,
+    preserveLedgerErrorRef,
+    preserveRecurringErrorRef,
+    pendingScrollToRecurringRef,
+    pendingScrollToBackupsRef,
+    closeTransientModals,
+    resetGroupViewState,
+    setInviteToken,
+    setActiveGroupId,
+    setTab,
+    setLedgerView,
+    setSelectedExpenseId,
+    setSelectedRefundId,
+    setSelectedCheckpointId,
+    setSelectedRecurringRuleId,
+    setRecurringInitialEdit,
+    setExpenseBackLabel,
+    setSettlementLabel,
+    setSettlementBackLabel,
+    setRecurringRuleTitle,
+    setRecurringBackLabel,
+    setLedgerError,
+    setRecurringError,
+    setRecurringStatus,
+    setSpendingError,
+    setImportDraftsError,
+    applySpendingRoutePatch,
+    bumpImportDrafts,
+  } = params;
+
+  // Sync browser Back/Forward (popstate) into app state without ever calling pushState.
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const nextDepth = readHistoryDepth(event.state ?? window.history.state);
+      navDepthRef.current = nextDepth;
+      closeTransientModals();
+
+      const parsed = parseLocation(window.location);
+
+      if (parsed.kind === 'invite') {
+        if (inviteTokenRef.current !== parsed.token) {
+          switchSeqRef.current += 1;
+        }
+        setInviteToken(parsed.token);
+        setSelectedExpenseId(null);
+        setSelectedRefundId(null);
+        return;
+      }
+
+      const leavingInvite = inviteTokenRef.current !== null;
+      if (leavingInvite) {
+        switchSeqRef.current += 1;
+      }
+      setInviteToken(null);
+
+      const isAuthorizedReady =
+        currentUserIdRef.current !== null &&
+        groupsReadyForUserRef.current === currentUserIdRef.current;
+      const authorizedGroups = groupsRef.current;
+
+      if (parsed.kind === 'root') {
+        if (isAuthorizedReady && authorizedGroups.length > 0) {
+          const fallbackId = authorizedGroups[0].id;
+          if (activeGroupIdRef.current !== fallbackId) {
+            switchSeqRef.current += 1;
+            resetGroupViewState();
+            setActiveGroupId(fallbackId);
+          } else {
+            setSelectedExpenseId(null);
+            setSelectedRefundId(null);
+            preserveLedgerErrorRef.current = false;
+            setLedgerError('');
+            pendingScrollToRecurringRef.current = false;
+            pendingScrollToBackupsRef.current = false;
+            preserveRecurringErrorRef.current = false;
+            setRecurringError('');
+            setSpendingError('');
+            setImportDraftsError('');
+          }
+          setTab('ledger');
+          setLedgerView('grouped');
+          const canonicalUrl = buildRoutePath({
+            kind: 'tab',
+            groupId: fallbackId,
+            tab: 'ledger',
+          });
+          if (window.location.pathname + window.location.search !== canonicalUrl) {
+            window.history.replaceState(makeHistoryState(nextDepth), '', canonicalUrl);
+          }
+        } else if (isAuthorizedReady) {
+          if (activeGroupIdRef.current !== null) {
+            switchSeqRef.current += 1;
+            resetGroupViewState();
+          }
+          setActiveGroupId(null);
+          setTab('ledger');
+          setLedgerView('grouped');
+        }
+        return;
+      }
+
+      let targetGroupId: string | null = parsed.groupId;
+      let nextTab: ActiveTab = 'ledger';
+      let nextExpenseId: string | null = null;
+      let nextCheckpointId: string | null = null;
+      let nextRecurringRuleId: string | null = null;
+      let nextSpendingView: SpendingViewMode | null = null;
+      let nextPeriod: SpendingPeriod | null = null;
+      let nextMonth: string | null = null;
+      let nextQuarter: string | null = null;
+      let nextYear: string | null = null;
+      let nextScope: SpendingScope | null = null;
+      let nextSpendingCategory: string | null = null;
+      let nextSpendingTag: string | null = null;
+      let nextSpendingUntagged: boolean | null = null;
+      let nextInvolvedOnly: boolean | null = null;
+      let nextLedgerView: LedgerViewMode | null = null;
+      let canonicalRoute: AppRoute | null = null;
+
+      if (parsed.kind === 'group-root') {
+        nextTab = 'ledger';
+        canonicalRoute = parsed.groupId
+          ? { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
+          : null;
+      } else if (parsed.kind === 'settlement') {
+        nextTab = 'ledger';
+        nextCheckpointId = parsed.checkpointId;
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'recurring') {
+        nextTab = 'recurring';
+        nextRecurringRuleId = parsed.ruleId;
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'tab') {
+        nextTab = parsed.tab;
+        if (parsed.tab === 'spending') {
+          nextSpendingView = parsed.spendingView === 'tags' ? 'tags' : 'periods';
+          nextPeriod = parsed.period ?? 'month';
+          nextMonth = parsed.month ?? currentYearMonth();
+          nextQuarter = parsed.quarter ?? currentYearQuarter();
+          nextYear = parsed.year ?? currentYear();
+          nextScope = parsed.scope === 'my_share' ? 'my_share' : 'group';
+          nextSpendingCategory = parsed.category ?? '';
+          nextSpendingTag = parsed.tag ?? '';
+          nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
+          nextInvolvedOnly =
+            nextSpendingView === 'periods' &&
+            nextScope === 'group' &&
+            Boolean(parsed.involvedOnly);
+        } else if (parsed.tab === 'ledger') {
+          nextLedgerView = parsed.ledgerView ?? 'grouped';
+        }
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'expense') {
+        nextTab = 'ledger';
+        nextExpenseId = parsed.expenseId;
+        canonicalRoute = parsed;
+      } else if (parsed.kind === 'legacy-deep-link') {
+        nextTab = 'ledger';
+        nextExpenseId = parsed.expenseId;
+        canonicalRoute = parsed.groupId
+          ? parsed.expenseId
+            ? {
+                kind: 'expense',
+                groupId: parsed.groupId,
+                expenseId: parsed.expenseId,
+              }
+            : { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
+          : null;
+      }
+
+      if (isAuthorizedReady) {
+        if (!targetGroupId || !authorizedGroups.some((g) => g.id === targetGroupId)) {
+          if (authorizedGroups.length === 0) {
+            if (activeGroupIdRef.current !== null) {
+              switchSeqRef.current += 1;
+              resetGroupViewState();
+            }
+            setActiveGroupId(null);
+            setTab('ledger');
+            window.history.replaceState(makeHistoryState(nextDepth), '', '/');
+            return;
+          }
+          targetGroupId = authorizedGroups[0].id;
+          nextTab = 'ledger';
+          nextExpenseId = null;
+          nextCheckpointId = null;
+          nextRecurringRuleId = null;
+          nextSpendingView = null;
+          nextMonth = null;
+          nextSpendingCategory = null;
+          nextSpendingTag = null;
+          nextSpendingUntagged = null;
+          nextInvolvedOnly = null;
+          nextLedgerView = 'grouped';
+          canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+        }
+      }
+
+      const groupChanged = targetGroupId !== activeGroupIdRef.current;
+      if (groupChanged) {
+        switchSeqRef.current += 1;
+        resetGroupViewState();
+        setActiveGroupId(targetGroupId);
+      } else {
+        preserveLedgerErrorRef.current = false;
+        setLedgerError('');
+        pendingScrollToRecurringRef.current = false;
+        pendingScrollToBackupsRef.current = false;
+        preserveRecurringErrorRef.current = false;
+        setRecurringError('');
+        setRecurringStatus('');
+        setSpendingError('');
+        setImportDraftsError('');
+      }
+
+      setTab(nextTab);
+      setSelectedExpenseId(nextExpenseId);
+      setSelectedRefundId(
+        canonicalRoute?.kind === 'expense' ? (canonicalRoute.refundId ?? null) : null,
+      );
+      setSelectedCheckpointId(nextCheckpointId);
+      setSelectedRecurringRuleId(nextRecurringRuleId);
+      setRecurringInitialEdit(false);
+      if (nextExpenseId) {
+        setExpenseBackLabel(computeBackLabel(event.state ?? window.history.state));
+      } else {
+        setExpenseBackLabel('Back to Ledger');
+      }
+      if (nextCheckpointId) {
+        setSettlementBackLabel(computeBackLabel(event.state ?? window.history.state));
+      } else {
+        setSettlementLabel('');
+        setSettlementBackLabel('Back to Ledger');
+      }
+      if (nextRecurringRuleId) {
+        setRecurringBackLabel(
+          computeBackLabel(event.state ?? window.history.state, 'Back to Recurring'),
+        );
+      } else {
+        setRecurringRuleTitle('');
+        setRecurringBackLabel('Back to Recurring');
+      }
+      applySpendingRoutePatch({
+        spendingView: nextSpendingView,
+        period: nextPeriod,
+        month: nextMonth,
+        quarter: nextQuarter,
+        year: nextYear,
+        scope: nextScope,
+        category: nextSpendingCategory,
+        tag: nextSpendingTag,
+        untagged: nextSpendingUntagged,
+        involvedOnly: nextInvolvedOnly,
+      });
+      if (nextLedgerView !== null) {
+        setLedgerView(nextLedgerView);
+      }
+      if (nextTab === 'import') {
+        bumpImportDrafts();
+      }
+
+      if (isAuthorizedReady && canonicalRoute) {
+        const canonicalUrl = buildRoutePath(canonicalRoute);
+        if (window.location.pathname + window.location.search !== canonicalUrl) {
+          window.history.replaceState(makeHistoryState(nextDepth), '', canonicalUrl);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [
+    activeGroupIdRef,
+    applySpendingRoutePatch,
+    bumpImportDrafts,
+    closeTransientModals,
+    currentUserIdRef,
+    groupsReadyForUserRef,
+    groupsRef,
+    inviteTokenRef,
+    navDepthRef,
+    pendingScrollToBackupsRef,
+    pendingScrollToRecurringRef,
+    preserveLedgerErrorRef,
+    preserveRecurringErrorRef,
+    resetGroupViewState,
+    setActiveGroupId,
+    setExpenseBackLabel,
+    setImportDraftsError,
+    setInviteToken,
+    setLedgerError,
+    setLedgerView,
+    setRecurringBackLabel,
+    setRecurringError,
+    setRecurringInitialEdit,
+    setRecurringRuleTitle,
+    setRecurringStatus,
+    setSelectedCheckpointId,
+    setSelectedExpenseId,
+    setSelectedRecurringRuleId,
+    setSelectedRefundId,
+    setSettlementBackLabel,
+    setSettlementLabel,
+    setSpendingError,
+    setTab,
+    switchSeqRef,
+  ]);
+}

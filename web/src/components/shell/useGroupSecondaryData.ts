@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import {
+  api,
+  type ImportDraftSummaryDTO,
+  type RecurringRuleDTO,
+  type SpendingSummaryDTO,
+} from '../../api/client';
+import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
+import type { ActiveTab } from './shellHelpers';
+
+interface UseGroupSecondaryDataParams {
+  activeGroupAuthorized: boolean;
+  activeGroupId: string | null;
+  activeGroupIdRef: MutableRefObject<string | null>;
+  currentUserId: string | null;
+  offlineSnapshotSavedAt: string | null;
+  tab: ActiveTab;
+  selectedExpenseId: string | null;
+  selectedRecurringRuleId: string | null;
+  spendingView: SpendingViewMode;
+  spendingPeriod: SpendingPeriod;
+  spendingMonth: string;
+  spendingQuarter: string;
+  spendingYear: string;
+  spendingScope: SpendingScope;
+  spendingTrendMonths: 3 | 6 | 12;
+  spendingInvolvedOnly: boolean;
+  spendingCategory: string;
+  spendingTag: string;
+  spendingUntagged: boolean;
+  refreshTick: number;
+  switchSeqRef: MutableRefObject<number>;
+  preserveRecurringErrorRef: MutableRefObject<boolean>;
+  setRecurringError: (msg: string) => void;
+  setRecurringStatus: (msg: string) => void;
+  setImportDraftsState: React.Dispatch<
+    React.SetStateAction<{
+      groupId: string;
+      userId: string;
+      drafts: ImportDraftSummaryDTO[];
+    } | null>
+  >;
+  setImportDraftsLoading: (loading: boolean) => void;
+  setImportDraftsError: (msg: string) => void;
+  importRefreshTick: number;
+}
+
+export function useGroupSecondaryData({
+  activeGroupAuthorized,
+  activeGroupId,
+  activeGroupIdRef,
+  currentUserId,
+  offlineSnapshotSavedAt,
+  tab,
+  selectedExpenseId,
+  selectedRecurringRuleId,
+  spendingView,
+  spendingPeriod,
+  spendingMonth,
+  spendingQuarter,
+  spendingYear,
+  spendingScope,
+  spendingTrendMonths,
+  spendingInvolvedOnly,
+  spendingCategory,
+  spendingTag,
+  spendingUntagged,
+  refreshTick,
+  switchSeqRef,
+  preserveRecurringErrorRef,
+  setRecurringError,
+  setRecurringStatus,
+  setImportDraftsState,
+  setImportDraftsLoading,
+  setImportDraftsError,
+  importRefreshTick,
+}: UseGroupSecondaryDataParams) {
+  const [groupSuggestions, setGroupSuggestions] = useState<{
+    groupId: string;
+    tags: string[];
+    metadataKeys: string[];
+  } | null>(null);
+  const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
+  const [spendingLoading, setSpendingLoading] = useState(false);
+  const [spendingError, setSpendingError] = useState('');
+  const [recurringRulesState, setRecurringRulesState] = useState<{
+    groupId: string;
+    rules: RecurringRuleDTO[];
+  } | null>(null);
+  const [recurringLoading, setRecurringLoading] = useState(false);
+
+  const lastSpendingQueryKeyRef = useRef('');
+  const lastRecurringGroupIdRef = useRef('');
+  const lastImportDraftsGroupIdRef = useRef('');
+
+  // Load group tag and metadata-key autocomplete suggestions (refreshed on mutations).
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
+      return;
+    }
+    const controller = new AbortController();
+    const targetGroupId = activeGroupId;
+    api
+      .getGroupSuggestions(targetGroupId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && activeGroupIdRef.current === targetGroupId) {
+          setGroupSuggestions({
+            groupId: targetGroupId,
+            tags: res.tags,
+            metadataKeys: res.metadata_keys,
+          });
+        }
+      })
+      .catch(() => {
+        // Non-critical autocomplete hint
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, activeGroupIdRef, offlineSnapshotSavedAt, refreshTick]);
+
+  // Load spending summary and adaptive trend buckets when Spending Periods mode is active.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending' || spendingView !== 'periods') {
+      return;
+    }
+    const spendingQueryKey = JSON.stringify([
+      activeGroupId,
+      spendingPeriod,
+      spendingMonth,
+      spendingQuarter,
+      spendingYear,
+      spendingScope,
+      spendingTrendMonths,
+      spendingInvolvedOnly,
+      spendingCategory,
+      spendingTag,
+      spendingUntagged,
+    ]);
+    const isSilentSpendingRefresh = lastSpendingQueryKeyRef.current === spendingQueryKey;
+    lastSpendingQueryKeyRef.current = spendingQueryKey;
+    const controller = new AbortController();
+    if (!isSilentSpendingRefresh) {
+      setSpendingLoading(true);
+      setSpendingError('');
+    }
+    api
+      .getSpending(
+        activeGroupId,
+        spendingMonth,
+        {
+          period: spendingPeriod,
+          quarter: spendingQuarter,
+          year: spendingYear,
+          scope: spendingScope,
+          trendMonths: spendingTrendMonths,
+          category: spendingCategory,
+          tag: spendingTag,
+          untagged: spendingUntagged,
+          involvedOnly: spendingScope === 'group' ? spendingInvolvedOnly : false,
+          includeItems: Boolean(
+            spendingCategory || spendingTag || spendingUntagged,
+          ),
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSpending(res);
+          setSpendingLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && !isSilentSpendingRefresh) {
+          setSpendingError(
+            err instanceof Error ? err.message : 'Failed to load spending summary.',
+          );
+          setSpendingLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    spendingView,
+    spendingPeriod,
+    spendingMonth,
+    spendingQuarter,
+    spendingYear,
+    spendingScope,
+    spendingTrendMonths,
+    spendingInvolvedOnly,
+    spendingCategory,
+    spendingTag,
+    spendingUntagged,
+    refreshTick,
+  ]);
+
+  // Load recurring bills when Recurring tab, Settings tab (for currency lock), expense detail, or recurring detail is active.
+  useEffect(() => {
+    const needsRecurring =
+      tab === 'recurring' ||
+      tab === 'settings' ||
+      selectedExpenseId !== null ||
+      selectedRecurringRuleId !== null;
+    if (!activeGroupAuthorized || !activeGroupId || !needsRecurring) {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const isSilentRecurringRefresh = lastRecurringGroupIdRef.current === targetGroupId;
+    lastRecurringGroupIdRef.current = targetGroupId;
+    const controller = new AbortController();
+    if (!isSilentRecurringRefresh) {
+      setRecurringLoading(true);
+      if (!preserveRecurringErrorRef.current) {
+        setRecurringError('');
+      }
+    }
+    api
+      .listRecurring(targetGroupId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRecurringRulesState({ groupId: targetGroupId, rules: res.rules });
+          if (preserveRecurringErrorRef.current) {
+            preserveRecurringErrorRef.current = false;
+          } else {
+            setRecurringError('');
+          }
+          setRecurringLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && !isSilentRecurringRefresh) {
+          setRecurringError(
+            err instanceof Error ? err.message : 'Failed to load recurring bills.',
+          );
+          setRecurringLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    tab,
+    selectedExpenseId,
+    selectedRecurringRuleId,
+    refreshTick,
+    preserveRecurringErrorRef,
+    setRecurringError,
+  ]);
+
+  // Load caller's private active import drafts for the active group (powers tab count badge + ImportView).
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || !currentUserId) {
+      return;
+    }
+    const targetGroupId = activeGroupId;
+    const targetUserId = currentUserId;
+    const startSeq = switchSeqRef.current;
+    const isSilentImportRefresh = lastImportDraftsGroupIdRef.current === targetGroupId;
+    lastImportDraftsGroupIdRef.current = targetGroupId;
+    const controller = new AbortController();
+    if (!isSilentImportRefresh) {
+      setImportDraftsLoading(true);
+      setImportDraftsError('');
+    }
+    api
+      .listImportDrafts(targetGroupId, false, controller.signal)
+      .then((res) => {
+        if (
+          controller.signal.aborted ||
+          activeGroupIdRef.current !== targetGroupId ||
+          switchSeqRef.current !== startSeq
+        ) {
+          return;
+        }
+        setImportDraftsState({
+          groupId: targetGroupId,
+          userId: targetUserId,
+          drafts: res.drafts,
+        });
+        setImportDraftsLoading(false);
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          activeGroupIdRef.current !== targetGroupId ||
+          switchSeqRef.current !== startSeq
+        ) {
+          return;
+        }
+        if (!isSilentImportRefresh) {
+          setImportDraftsError(
+            err instanceof Error ? err.message : 'Failed to load import drafts.',
+          );
+          setImportDraftsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    activeGroupIdRef,
+    currentUserId,
+    refreshTick,
+    importRefreshTick,
+    setImportDraftsError,
+    setImportDraftsLoading,
+    setImportDraftsState,
+    switchSeqRef,
+  ]);
+
+  const resetSecondaryDataState = useCallback(() => {
+    setSpending(null);
+    setRecurringRulesState(null);
+    setImportDraftsState(null);
+    setImportDraftsLoading(false);
+    setImportDraftsError('');
+    setGroupSuggestions(null);
+    preserveRecurringErrorRef.current = false;
+    setSpendingError('');
+    setRecurringError('');
+    setRecurringStatus('');
+    lastSpendingQueryKeyRef.current = '';
+    lastRecurringGroupIdRef.current = '';
+    lastImportDraftsGroupIdRef.current = '';
+  }, [
+    preserveRecurringErrorRef,
+    setImportDraftsError,
+    setImportDraftsLoading,
+    setImportDraftsState,
+    setRecurringError,
+    setRecurringStatus,
+  ]);
+
+  return {
+    groupSuggestions,
+    spending,
+    spendingLoading,
+    spendingError,
+    setSpendingError,
+    recurringRulesState,
+    recurringLoading,
+    resetSecondaryDataState,
+  };
+}
