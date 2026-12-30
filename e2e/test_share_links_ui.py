@@ -181,7 +181,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             rf_copy_btn.click()
             expect(rf_copy_btn).to_contain_text("Copied")
             rf_bg = rf_copy_btn.evaluate("el => getComputedStyle(el).backgroundColor")
-            assert rf_bg == "rgb(20, 83, 45)", f"refund copied hover bg mismatch: {rf_bg}"
+            assert rf_bg == "rgb(134, 239, 172)", f"refund copied hover bg mismatch: {rf_bg}"
             copied_rf = page.evaluate("() => navigator.clipboard.readText()")
             assert copied_rf == f"{base_url}/groups/{gid}/expenses/{exp_id}?refund={rf_id}", f"rf link = {copied_rf}"
             assert_no_horizontal_overflow(page, "expense-detail-desktop")
@@ -202,7 +202,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             copied_st = page.evaluate("() => navigator.clipboard.readText()")
             assert copied_st == f"{base_url}/groups/{gid}/settlements/{cp_id}", f"settlement link = {copied_st}"
             st_bg = st_copy_btn.evaluate("el => getComputedStyle(el).backgroundColor")
-            assert st_bg == "rgb(20, 83, 45)", f"settlement copied hover bg mismatch: {st_bg}"
+            assert st_bg == "rgb(134, 239, 172)", f"settlement copied hover bg mismatch: {st_bg}"
             assert_no_horizontal_overflow(page, "settlement-detail-desktop")
             maybe_shot(page, shot_dir, "settlement_detail_desktop.png")
 

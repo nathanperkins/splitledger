@@ -56,7 +56,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         assert_no_horizontal_overflow(page, "desktop-light-ledger")
 
         # Open an expense detail view and check payer + history/comments avatars.
-        page.locator(".ledger-card .card-click").first.click()
+        page.locator(
+            ".ledger-card:not(.ledger-card-recurring):not(.ledger-card-refund):not(.ledger-card-settlement) .card-click"
+        ).first.click()
         expect(page.locator("#item-history-heading")).to_be_visible()
         expect(page.locator(".history-item-head .user-avatar").first).to_be_visible()
         page.get_by_role("button", name="Back to Ledger").click()

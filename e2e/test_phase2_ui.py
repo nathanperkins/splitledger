@@ -97,7 +97,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Clicking a refund card in LedgerFeed opens the parent expense's unified Item Detail view
             confirmed_card.locator(".card-click").click()
-            expect(page.get_by_role("heading", name="🛒 Groceries")).to_be_visible()
+            expect(page.get_by_role("heading", name="Groceries", exact=True)).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(page.locator(".balance-amount")).to_have_text("$158.10 owed to you")
@@ -133,7 +133,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             amazon_card = page.locator(".ledger-card").filter(has_text="📦 Order").first
             amazon_card.locator(".card-click").click()
 
-            expect(page.get_by_role("heading", name="📦 Order")).to_be_visible()
+            expect(page.get_by_role("heading", name="Order", exact=True)).to_be_visible()
             expect(page.get_by_role("heading", name="Linked Refunds (1)")).to_be_visible()
             linked_yoga = page.locator(".refund-detail-card").filter(
                 has_text="Refund: Yoga Mat (Amazon Order)"
