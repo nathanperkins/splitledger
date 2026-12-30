@@ -17,7 +17,11 @@ const STATUS_LABELS: Record<BudgetStatusRowDTO['status'], string> = {
   over: 'Over budget',
 };
 
-function formatPaceSummary(row: BudgetStatusRowDTO, currency: string, isCurrentMonth: boolean): string {
+function formatPaceSummary(
+  row: BudgetStatusRowDTO,
+  currency: string,
+  isCurrentMonth: boolean,
+): string {
   if (!isCurrentMonth) {
     return '';
   }
@@ -62,12 +66,7 @@ function BudgetProgressRow({
       <div className="budget-row-head">
         <div className="budget-row-title-group">
           {onSelect ? (
-            <button
-              type="button"
-              id={labelId}
-              className="budget-row-link"
-              onClick={onSelect}
-            >
+            <button type="button" id={labelId} className="budget-row-link" onClick={onSelect}>
               {icon ? (
                 <span aria-hidden="true" className="budget-row-icon">
                   {icon}
@@ -80,10 +79,7 @@ function BudgetProgressRow({
               {displayName}
             </span>
           )}
-          <span
-            className="budget-status-pill"
-            data-status={row.status}
-          >
+          <span className="budget-status-pill" data-status={row.status}>
             {STATUS_LABELS[row.status]}
           </span>
         </div>
@@ -114,14 +110,14 @@ function BudgetProgressRow({
       </div>
 
       <div className="budget-row-meta">
-        <span className={`mono tabular${row.remaining_minor < 0 ? ' budget-remaining-over' : ' muted'}`}>
+        <span
+          className={`mono tabular${row.remaining_minor < 0 ? ' budget-remaining-over' : ' muted'}`}
+        >
           {remainingText}
         </span>
         <span className="budget-row-meta-right">
           {paceSummary ? <span className="muted">{paceSummary}</span> : null}
-          {!row.alerts_enabled ? (
-            <span className="budget-alerts-off muted">Alerts off</span>
-          ) : null}
+          {!row.alerts_enabled ? <span className="budget-alerts-off muted">Alerts off</span> : null}
         </span>
       </div>
     </div>
@@ -140,10 +136,7 @@ export function SpendingBudgetsSection({
   }
 
   return (
-    <section
-      className="card stack-sm budgets-card"
-      aria-label="Monthly budgets"
-    >
+    <section className="card stack-sm budgets-card" aria-label="Monthly budgets">
       <div className="budgets-card-head">
         <div className="budgets-card-title-wrap">
           <h3 className="budgets-card-title">Monthly Budgets</h3>
@@ -186,9 +179,7 @@ export function SpendingBudgetsSection({
             isCurrentMonth={status.is_current_month}
             isOverall={false}
             icon={resolveCategoryIcon(row.category, groupCategoryIcons)}
-            onSelect={
-              onSelectCategory ? () => onSelectCategory(row.category) : undefined
-            }
+            onSelect={onSelectCategory ? () => onSelectCategory(row.category) : undefined}
           />
         ))}
       </div>

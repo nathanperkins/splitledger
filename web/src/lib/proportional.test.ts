@@ -114,10 +114,38 @@ describe('proportional line items (propNet parity with Go)', () => {
         { user_id: 'Sam', user_name: 'Sam', owed_minor: 3600, share_value: 3000 },
       ],
       items: [
-        { id: 'i1', name: 'Shirt', amount_minor: 2000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
-        { id: 'i2', name: 'Pants', amount_minor: 3000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
-        { id: 'ship', name: 'Shipping', amount_minor: 500, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
-        { id: 'fee', name: 'Fee', amount_minor: 200, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+        {
+          id: 'i1',
+          name: 'Shirt',
+          amount_minor: 2000,
+          quantity: 1,
+          assigned_user_ids: ['Alex'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'i2',
+          name: 'Pants',
+          amount_minor: 3000,
+          quantity: 1,
+          assigned_user_ids: ['Sam'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'ship',
+          name: 'Shipping',
+          amount_minor: 500,
+          quantity: 1,
+          assigned_user_ids: [],
+          allocation_mode: 'proportional',
+        },
+        {
+          id: 'fee',
+          name: 'Fee',
+          amount_minor: 200,
+          quantity: 1,
+          assigned_user_ids: [],
+          allocation_mode: 'proportional',
+        },
       ],
       refundable_items: [
         {
@@ -218,7 +246,12 @@ describe('proportional line items (propNet parity with Go)', () => {
           ['a'],
           [
             { amountMinor: 1000, assignedUserIds: ['a'] },
-            { amountMinor: -100, assignedUserIds: [], allocationMode: 'proportional', category: 'Shopping' },
+            {
+              amountMinor: -100,
+              assignedUserIds: [],
+              allocationMode: 'proportional',
+              category: 'Shopping',
+            },
           ],
           0,
           0,
@@ -240,13 +273,50 @@ describe('proportional line items (propNet parity with Go)', () => {
         { user_id: 'Sam', user_name: 'Sam', owed_minor: 3600, share_value: 4000 },
       ],
       items: [
-        { id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
-        { id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
-        { id: 'c1', name: 'Coupon', amount_minor: -1500, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+        {
+          id: 'i1',
+          name: 'Jacket',
+          amount_minor: 6000,
+          quantity: 1,
+          assigned_user_ids: ['Alex'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'i2',
+          name: 'Boots',
+          amount_minor: 4000,
+          quantity: 1,
+          assigned_user_ids: ['Sam'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'c1',
+          name: 'Coupon',
+          amount_minor: -1500,
+          quantity: 1,
+          assigned_user_ids: [],
+          allocation_mode: 'proportional',
+        },
       ],
       refundable_items: [
-        { expense_item_id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, refunded_quantity: 0, remaining_quantity: 1, assigned_user_ids: ['Alex'] },
-        { expense_item_id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, refunded_quantity: 0, remaining_quantity: 1, assigned_user_ids: ['Sam'] },
+        {
+          expense_item_id: 'i1',
+          name: 'Jacket',
+          amount_minor: 6000,
+          quantity: 1,
+          refunded_quantity: 0,
+          remaining_quantity: 1,
+          assigned_user_ids: ['Alex'],
+        },
+        {
+          expense_item_id: 'i2',
+          name: 'Boots',
+          amount_minor: 4000,
+          quantity: 1,
+          refunded_quantity: 0,
+          remaining_quantity: 1,
+          assigned_user_ids: ['Sam'],
+        },
       ],
       refunds: [],
     } as unknown as ExpenseDetailDTO;
@@ -261,16 +331,44 @@ describe('proportional line items (propNet parity with Go)', () => {
       amount_minor: 100,
       tax_minor: 0,
       items: [
-        { id: 'i1', name: 'Jacket', amount_minor: 6000, quantity: 1, assigned_user_ids: ['Alex'], allocation_mode: 'assigned' },
-        { id: 'i2', name: 'Boots', amount_minor: 4000, quantity: 1, assigned_user_ids: ['Sam'], allocation_mode: 'assigned' },
-        { id: 'c1', name: 'Full Coupon', amount_minor: -10000, quantity: 1, assigned_user_ids: [], allocation_mode: 'proportional' },
+        {
+          id: 'i1',
+          name: 'Jacket',
+          amount_minor: 6000,
+          quantity: 1,
+          assigned_user_ids: ['Alex'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'i2',
+          name: 'Boots',
+          amount_minor: 4000,
+          quantity: 1,
+          assigned_user_ids: ['Sam'],
+          allocation_mode: 'assigned',
+        },
+        {
+          id: 'c1',
+          name: 'Full Coupon',
+          amount_minor: -10000,
+          quantity: 1,
+          assigned_user_ids: [],
+          allocation_mode: 'proportional',
+        },
       ],
     } as unknown as ExpenseDetailDTO;
-    const steepPreview = computeItemsRefundPreview(steep, [{ expenseItemId: 'i1', quantity: 1 }], null);
+    const steepPreview = computeItemsRefundPreview(
+      steep,
+      [{ expenseItemId: 'i1', quantity: 1 }],
+      null,
+    );
     assert.match(steepPreview.error ?? '', /explicit refund amount/i);
-    const overridePreview = computeItemsRefundPreview(steep, [{ expenseItemId: 'i1', quantity: 1 }], 50);
+    const overridePreview = computeItemsRefundPreview(
+      steep,
+      [{ expenseItemId: 'i1', quantity: 1 }],
+      50,
+    );
     assert.equal(overridePreview.error, undefined);
     assert.equal(overridePreview.amountMinor, 50);
   });
 });
-

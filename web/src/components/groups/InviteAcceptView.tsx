@@ -106,12 +106,7 @@ export function InviteAcceptView({
           <span className="muted" style={{ fontSize: '0.82rem' }}>
             Signed in as <strong>{userName}</strong>
           </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={joining}
-            onClick={onLogout}
-          >
+          <button type="button" className="btn btn-sm" disabled={joining} onClick={onLogout}>
             Sign Out
           </button>
         </div>

@@ -1,9 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { GroupDetailDTO, ScanReceiptResponse } from '../../api/client';
-import {
-  computeDraftCategoryBreakdown,
-  resolveCategoryIcon,
-} from '../../lib/categories';
+import { computeDraftCategoryBreakdown, resolveCategoryIcon } from '../../lib/categories';
 import {
   formatMinor,
   parseSignedDecimalToMinor,
@@ -108,14 +105,10 @@ export function ReceiptItemizedEditor({
       <div className="split-grid">
         {items.map((row, idx) => {
           const itemLabel = row.name.trim() || `Item ${idx + 1}`;
-          const allSelected = memberIds.every((id) =>
-            row.assignedUserIds.includes(id),
-          );
+          const allSelected = memberIds.every((id) => row.assignedUserIds.includes(id));
           return (
             <fieldset key={row.key} className="itemized-row-card fieldset-plain">
-              <legend className="visually-hidden">
-                {itemLabel} details and assignees
-              </legend>
+              <legend className="visually-hidden">{itemLabel} details and assignees</legend>
               <div className="itemized-row-top">
                 <input
                   type="text"
@@ -127,9 +120,7 @@ export function ReceiptItemizedEditor({
                   value={row.name}
                   onChange={(e) =>
                     setItems((prev) =>
-                      prev.map((r) =>
-                        r.key === row.key ? { ...r, name: e.target.value } : r,
-                      ),
+                      prev.map((r) => (r.key === row.key ? { ...r, name: e.target.value } : r)),
                     )
                   }
                 />
@@ -159,9 +150,7 @@ export function ReceiptItemizedEditor({
                             `Switched "${itemLabel}" to Proportional and cleared assignees and category.`,
                           );
                         }
-                        setItems((prev) =>
-                          prev.map((r) => (r.key === row.key ? updated : r)),
-                        );
+                        setItems((prev) => prev.map((r) => (r.key === row.key ? updated : r)));
                       }}
                     />
                   );
@@ -178,9 +167,7 @@ export function ReceiptItemizedEditor({
                   value={row.quantity}
                   onChange={(e) =>
                     setItems((prev) =>
-                      prev.map((r) =>
-                        r.key === row.key ? { ...r, quantity: e.target.value } : r,
-                      ),
+                      prev.map((r) => (r.key === row.key ? { ...r, quantity: e.target.value } : r)),
                     )
                   }
                 />
@@ -189,9 +176,7 @@ export function ReceiptItemizedEditor({
                   className="btn btn-sm btn-ghost"
                   aria-label={`Remove ${itemLabel}`}
                   disabled={items.length === 1 || saving || scanning}
-                  onClick={() =>
-                    setItems((prev) => prev.filter((r) => r.key !== row.key))
-                  }
+                  onClick={() => setItems((prev) => prev.filter((r) => r.key !== row.key))}
                 >
                   ×
                 </button>
@@ -202,7 +187,11 @@ export function ReceiptItemizedEditor({
                   const isProp = row.allocationMode === 'proportional';
                   const parentLabel = category || scan?.suggested_category || 'Other';
                   return (
-                    <div className="receipt-chip-row" role="group" aria-label={`Allocation for ${itemLabel}`}>
+                    <div
+                      className="receipt-chip-row"
+                      role="group"
+                      aria-label={`Allocation for ${itemLabel}`}
+                    >
                       <select
                         className="input input-compact item-allocation-select"
                         aria-label={`Allocation mode for ${itemLabel}`}
@@ -217,18 +206,12 @@ export function ReceiptItemizedEditor({
                               if (r.key !== row.key) {
                                 return r;
                               }
-                              const parsedRow = parseSignedDecimalToMinor(
-                                r.dollars,
-                                groupCurrency,
-                              );
+                              const parsedRow = parseSignedDecimalToMinor(r.dollars, groupCurrency);
                               const nextCat =
-                                nextMode === 'proportional' &&
-                                parsedRow !== null &&
-                                parsedRow < 0
+                                nextMode === 'proportional' && parsedRow !== null && parsedRow < 0
                                   ? ''
                                   : nextMode === 'assigned' &&
-                                      r.category.trim().toLowerCase() ===
-                                        parentLabel.toLowerCase()
+                                      r.category.trim().toLowerCase() === parentLabel.toLowerCase()
                                     ? ''
                                     : r.category;
                               return {
@@ -284,45 +267,42 @@ export function ReceiptItemizedEditor({
                     </div>
                   );
                 })()}
-                {group.categories.length > 0 && (() => {
-                  const isProp = row.allocationMode === 'proportional';
-                  const parsedRowMinor = isProp
-                    ? parseSignedDecimalToMinor(row.dollars, groupCurrency)
-                    : null;
-                  const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
-                  const parentLabel = category || scan?.suggested_category || 'Other';
-                  return (
-                    <select
-                      className="input input-compact item-category-select"
-                      aria-label={`Category for ${itemLabel}`}
-                      disabled={saving || scanning || isNegProp}
-                      value={isNegProp ? '' : row.category}
-                      onChange={(e) =>
-                        setItems((prev) =>
-                          prev.map((r) =>
-                            r.key === row.key ? { ...r, category: e.target.value } : r,
-                          ),
-                        )
-                      }
-                    >
-                      <option value="">
-                        {isProp
-                          ? 'Spread proportionally'
-                          : `Same as receipt (${parentLabel})`}
-                      </option>
-                      {!isNegProp &&
-                        group.categories
-                          .filter(
-                            (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
+                {group.categories.length > 0 &&
+                  (() => {
+                    const isProp = row.allocationMode === 'proportional';
+                    const parsedRowMinor = isProp
+                      ? parseSignedDecimalToMinor(row.dollars, groupCurrency)
+                      : null;
+                    const isNegProp = isProp && parsedRowMinor !== null && parsedRowMinor < 0;
+                    const parentLabel = category || scan?.suggested_category || 'Other';
+                    return (
+                      <select
+                        className="input input-compact item-category-select"
+                        aria-label={`Category for ${itemLabel}`}
+                        disabled={saving || scanning || isNegProp}
+                        value={isNegProp ? '' : row.category}
+                        onChange={(e) =>
+                          setItems((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key ? { ...r, category: e.target.value } : r,
+                            ),
                           )
-                          .map((cat) => (
-                            <option key={cat} value={cat}>
-                              {resolveCategoryIcon(cat, group.category_icons)} {cat}
-                            </option>
-                          ))}
-                    </select>
-                  );
-                })()}
+                        }
+                      >
+                        <option value="">
+                          {isProp ? 'Spread proportionally' : `Same as receipt (${parentLabel})`}
+                        </option>
+                        {!isNegProp &&
+                          group.categories
+                            .filter((c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase())
+                            .map((cat) => (
+                              <option key={cat} value={cat}>
+                                {resolveCategoryIcon(cat, group.category_icons)} {cat}
+                              </option>
+                            ))}
+                      </select>
+                    );
+                  })()}
               </div>
             </fieldset>
           );

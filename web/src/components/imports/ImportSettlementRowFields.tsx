@@ -1,7 +1,4 @@
-import type {
-  GroupMemberDTO,
-  ImportDraftRowDTO,
-} from '../../api/client';
+import type { GroupMemberDTO, ImportDraftRowDTO } from '../../api/client';
 import {
   SETTLEMENT_METHOD_LABELS,
   type DiscardRowTarget,
@@ -31,10 +28,7 @@ interface ImportSettlementRowFieldsProps {
   fromName: string;
   toName: string;
   rowTitle: string;
-  updateRowField: (
-    rowId: string,
-    updater: (prev: RowFormState) => RowFormState,
-  ) => void;
+  updateRowField: (rowId: string, updater: (prev: RowFormState) => RowFormState) => void;
   onSaveRow: (row: ImportDraftRowDTO) => void;
   onRequestDiscardRow: (target: DiscardRowTarget) => void;
 }
@@ -83,11 +77,7 @@ export function ImportSettlementRowFields({
             }
           >
             {draftMembers.map((m) => (
-              <option
-                key={m.id}
-                value={m.id}
-                disabled={m.id === local.settlementToUserId}
-              >
+              <option key={m.id} value={m.id} disabled={m.id === local.settlementToUserId}>
                 {draftMemberNames[m.id] ?? m.name}
                 {m.id === currentUserId ? ' (You)' : ''}
               </option>
@@ -111,11 +101,7 @@ export function ImportSettlementRowFields({
           >
             <option value="">— Select recipient —</option>
             {draftMembers.map((m) => (
-              <option
-                key={m.id}
-                value={m.id}
-                disabled={m.id === local.paidByUserId}
-              >
+              <option key={m.id} value={m.id} disabled={m.id === local.paidByUserId}>
                 {draftMemberNames[m.id] ?? m.name}
                 {m.id === currentUserId ? ' (You)' : ''}
               </option>

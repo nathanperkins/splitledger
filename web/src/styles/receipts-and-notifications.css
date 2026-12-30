@@ -81,7 +81,9 @@
   border-radius: var(--radius-lg);
   background-color: var(--color-surface-subtle);
   text-align: center;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 .receipt-dropzone.is-dragover,
@@ -301,7 +303,10 @@
 
 .receipt-page-chip[aria-pressed='true'] {
   border-color: var(--color-accent);
-  background-color: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 14%, transparent));
+  background-color: var(
+    --color-accent-soft,
+    color-mix(in srgb, var(--color-accent) 14%, transparent)
+  );
   color: var(--color-accent);
 }
 
@@ -370,7 +375,6 @@
 .receipt-mode-option input[type='radio'] {
   margin-block-start: 0.2rem;
 }
-
 
 /* Notifications & Group Invites */
 .notifications-section {
@@ -498,4 +502,3 @@
 .stack-sm > .badge {
   justify-self: start;
 }
-

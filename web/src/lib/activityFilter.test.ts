@@ -9,9 +9,7 @@ import {
   matchesActivitySearch,
 } from './activityFilter.ts';
 
-function makeActivity(
-  overrides: Partial<ActivityLogDTO> & { id: string },
-): ActivityLogDTO {
+function makeActivity(overrides: Partial<ActivityLogDTO> & { id: string }): ActivityLogDTO {
   return {
     group_id: 'grp-1',
     entity_type: 'expense',
@@ -37,14 +35,8 @@ describe('activityFilter source filtering', () => {
 
   it('treats source=all as unfiltered and detects active source filter', () => {
     assert.equal(hasActiveActivityFilters(DEFAULT_ACTIVITY_FILTERS), false);
-    assert.equal(
-      hasActiveActivityFilters({ ...DEFAULT_ACTIVITY_FILTERS, source: 'mcp' }),
-      true,
-    );
-    assert.equal(
-      filterActivities(items, { ...DEFAULT_ACTIVITY_FILTERS, source: 'all' }).length,
-      5,
-    );
+    assert.equal(hasActiveActivityFilters({ ...DEFAULT_ACTIVITY_FILTERS, source: 'mcp' }), true);
+    assert.equal(filterActivities(items, { ...DEFAULT_ACTIVITY_FILTERS, source: 'all' }).length, 5);
   });
 
   it('filters Manual (web + legacy) vs AI (mcp only) and excludes unknown sources', () => {

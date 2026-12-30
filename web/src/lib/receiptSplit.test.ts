@@ -12,10 +12,7 @@ import {
 describe('receiptSplit personal mode helpers', () => {
   it('validates items + tax + tip == total in personal and other non-itemized modes', () => {
     const mismatch = validateNonItemizedReceiptTotal(
-      [
-        { amountMinor: 1000 },
-        { amountMinor: 3000 },
-      ],
+      [{ amountMinor: 1000 }, { amountMinor: 3000 }],
       400,
       0,
       4500,
@@ -24,10 +21,7 @@ describe('receiptSplit personal mode helpers', () => {
     assert.match(mismatch, /\$44\.00.*must match total amount \(\$45\.00\)/);
 
     const exact = validateNonItemizedReceiptTotal(
-      [
-        { amountMinor: 1000 },
-        { amountMinor: 3000 },
-      ],
+      [{ amountMinor: 1000 }, { amountMinor: 3000 }],
       400,
       0,
       4400,
@@ -97,9 +91,7 @@ describe('receiptSplit personal mode helpers', () => {
       amount_minor: 4400,
       tax_minor: 400,
       tip_minor: 0,
-      items: [
-        { name: 'Dish Soap', amount_minor: 1000, quantity: 1, assigned_user_ids: [] },
-      ],
+      items: [{ name: 'Dish Soap', amount_minor: 1000, quantity: 1, assigned_user_ids: [] }],
     };
     applyAttachOnlyPatchGuard(personalWithItems, {
       isItemizedMode: false,

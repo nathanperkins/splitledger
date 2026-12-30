@@ -40,11 +40,7 @@ export function SpendingFilterCard({
       <div className="flex-between">
         <span className="spending-filter-heading">Filter Breakdown</span>
         {hasActiveFilter && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={onClearAllFilters}
-          >
+          <button type="button" className="btn btn-sm" onClick={onClearAllFilters}>
             Clear filters
           </button>
         )}
@@ -53,11 +49,7 @@ export function SpendingFilterCard({
       {scope === 'group' && (
         <div className="spending-filter-group">
           <span className="spending-filter-label">Participation</span>
-          <div
-            className="tag-chips"
-            role="group"
-            aria-label="Filter group spending by involvement"
-          >
+          <div className="tag-chips" role="group" aria-label="Filter group spending by involvement">
             <button
               type="button"
               className="chip"
@@ -81,14 +73,9 @@ export function SpendingFilterCard({
       {displayedCategories.length > 0 && (
         <div className="spending-filter-group">
           <span className="spending-filter-label">Category</span>
-          <div
-            className="tag-chips"
-            role="group"
-            aria-label="Filter spending by category"
-          >
+          <div className="tag-chips" role="group" aria-label="Filter spending by category">
             {displayedCategories.map((cat) => {
-              const pressed =
-                activeCategory.toLowerCase() === cat.toLowerCase();
+              const pressed = activeCategory.toLowerCase() === cat.toLowerCase();
               return (
                 <button
                   key={cat}
@@ -108,11 +95,7 @@ export function SpendingFilterCard({
       {showTagsFilterGroup && (
         <div className="spending-filter-group">
           <span className="spending-filter-label">Tags</span>
-          <div
-            className="tag-chips"
-            role="group"
-            aria-label="Filter spending by tag"
-          >
+          <div className="tag-chips" role="group" aria-label="Filter spending by tag">
             {displayedTags.map((tag) => {
               const pressed = !activeUntagged && activeTag === tag;
               return (

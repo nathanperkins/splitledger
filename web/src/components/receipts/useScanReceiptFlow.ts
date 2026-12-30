@@ -76,7 +76,9 @@ export function useScanReceiptFlow({
   const curZeroInput = minorToInputValue(0, groupCurrency);
 
   const [receiptConfig, setReceiptConfig] = useState<ReceiptConfigDTO | null>(null);
-  const [receiptConfigStatus, setReceiptConfigStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [receiptConfigStatus, setReceiptConfigStatus] = useState<'loading' | 'ready' | 'error'>(
+    'loading',
+  );
 
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [multiMode, setMultiMode] = useState<'multipage' | 'queue'>('multipage');
@@ -86,11 +88,7 @@ export function useScanReceiptFlow({
   const [failedPages, setFailedPages] = useState<Record<string, boolean>>({});
   const initShareDoneRef = useRef(false);
   const showGroupPicker = Boolean(
-    groups &&
-      groups.length > 1 &&
-      onSelectGroup &&
-      initialFiles &&
-      initialFiles.length > 0,
+    groups && groups.length > 1 && onSelectGroup && initialFiles && initialFiles.length > 0,
   );
 
   const [scanning, setScanning] = useState(false);
@@ -214,14 +212,7 @@ export function useScanReceiptFlow({
         queueFiles.length > 0 ||
         hasManualEdits,
     );
-  }, [
-    scanning,
-    scan,
-    stagedFiles.length,
-    queueFiles.length,
-    hasManualEdits,
-    onDirtyChange,
-  ]);
+  }, [scanning, scan, stagedFiles.length, queueFiles.length, hasManualEdits, onDirtyChange]);
 
   useEffect(() => {
     onSavingChange(saving);
@@ -303,14 +294,9 @@ export function useScanReceiptFlow({
       ) {
         return;
       }
-      setScanError(
-        err instanceof Error ? err.message : 'Failed to upload receipt file.',
-      );
+      setScanError(err instanceof Error ? err.message : 'Failed to upload receipt file.');
     } finally {
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         scanningRef.current = false;
         setScanning(false);
         if (fileInputRef.current) {

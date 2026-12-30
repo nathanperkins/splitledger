@@ -69,7 +69,9 @@
 }
 
 .ledger-card-selectable {
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 .ledger-card-selected {
@@ -165,7 +167,7 @@
   cursor: pointer;
 }
 
-.bulk-edit-check-label input[type="checkbox"] {
+.bulk-edit-check-label input[type='checkbox'] {
   width: 1rem;
   height: 1rem;
   accent-color: var(--color-accent);
@@ -497,7 +499,9 @@
   background-color: var(--color-surface);
   cursor: pointer;
   min-inline-size: 0;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .convert-refund-candidate:hover:not(.is-disabled) {
@@ -665,4 +669,3 @@
     min-block-size: 2.75rem;
   }
 }
-

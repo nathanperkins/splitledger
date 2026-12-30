@@ -1,8 +1,4 @@
-import type {
-  CategorySpendingDTO,
-  SpendingSummaryDTO,
-  TagSpendingDTO,
-} from '../../api/client';
+import type { CategorySpendingDTO, SpendingSummaryDTO, TagSpendingDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import {
   type CategoryColorMapResult,
@@ -11,10 +7,7 @@ import {
   normalizeCategoryColorKey,
 } from '../../lib/categoryColors';
 import { formatMinor } from '../../lib/money';
-import {
-  type CompositionChartMode,
-  SpendingCompositionChart,
-} from './SpendingCompositionChart';
+import { type CompositionChartMode, SpendingCompositionChart } from './SpendingCompositionChart';
 
 interface SpendingBreakdownsProps {
   summary: SpendingSummaryDTO;
@@ -67,8 +60,7 @@ export function SpendingBreakdowns({
         <div className="flex-between">
           <h3 className="history-heading">Category Breakdown</h3>
           <span className="hint tabular">
-            {sortedCategories.length}{' '}
-            {sortedCategories.length === 1 ? 'category' : 'categories'}
+            {sortedCategories.length} {sortedCategories.length === 1 ? 'category' : 'categories'}
           </span>
         </div>
 
@@ -94,12 +86,7 @@ export function SpendingBreakdowns({
             {sortedCategories.map((item) => {
               const pct = Math.max(
                 0,
-                Math.min(
-                  100,
-                  Math.round(
-                    (Math.max(0, item.net_spend_minor) / maxCatNet) * 100,
-                  ),
-                ),
+                Math.min(100, Math.round((Math.max(0, item.net_spend_minor) / maxCatNet) * 100)),
               );
               const sharePct = computeCategorySharePct(
                 item.net_spend_minor,
@@ -111,8 +98,7 @@ export function SpendingBreakdowns({
                 'cat-other';
               const catColor = categoryColorVar(catToken);
               const catIcon = resolveCategoryIcon(item.category, groupCategoryIcons);
-              const isSelected =
-                activeCategory.toLowerCase() === item.category.toLowerCase();
+              const isSelected = activeCategory.toLowerCase() === item.category.toLowerCase();
               return (
                 <button
                   key={item.category}
@@ -134,9 +120,7 @@ export function SpendingBreakdowns({
                     <span className="spending-tag-amounts mono tabular">
                       <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>{' '}
                       {sharePct !== null && (
-                        <span className="hint spending-tag-callout tabular">
-                          {sharePct}%
-                        </span>
+                        <span className="hint spending-tag-callout tabular">{sharePct}%</span>
                       )}
                       {summaryMatchesFilters &&
                         item.delta_minor !== undefined &&
@@ -151,15 +135,11 @@ export function SpendingBreakdowns({
                                 : undefined
                             }
                           >
-                            <span aria-hidden="true">
-                              {item.delta_minor > 0 ? '▲' : '▼'}
-                            </span>{' '}
+                            <span aria-hidden="true">{item.delta_minor > 0 ? '▲' : '▼'}</span>{' '}
                             <span className="visually-hidden">
                               {item.delta_minor > 0 ? 'increased by ' : 'decreased by '}
                             </span>
-                            <span aria-hidden="true">
-                              {item.delta_minor > 0 ? '+' : '-'}
-                            </span>
+                            <span aria-hidden="true">{item.delta_minor > 0 ? '+' : '-'}</span>
                             {formatMinor(Math.abs(item.delta_minor), groupCurrency)}
                             {summary.insights?.prior_period_label ? (
                               <span className="visually-hidden">
@@ -171,7 +151,8 @@ export function SpendingBreakdowns({
                         )}
                       {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} {isMyShare ? 'credit' : 'refund'})
+                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)}{' '}
+                          {isMyShare ? 'credit' : 'refund'})
                         </span>
                       )}
                       {item.pending_refunds_minor > 0 && (
@@ -194,16 +175,15 @@ export function SpendingBreakdowns({
         )}
 
         <p className="hint" style={{ margin: 0 }}>
-          Line items on mixed receipts are allocated proportionally with tax and tip, so Category Breakdown sums directly to Net Spend. Click any bar to filter.
+          Line items on mixed receipts are allocated proportionally with tax and tip, so Category
+          Breakdown sums directly to Net Spend. Click any bar to filter.
         </p>
       </article>
 
       <article className="card stack-md">
         <div className="flex-between">
           <h3 className="history-heading">Tag Breakdown</h3>
-          <span className="hint tabular">
-            {tagCountLabel}
-          </span>
+          <span className="hint tabular">{tagCountLabel}</span>
         </div>
 
         {sortedTags.length === 0 ? (
@@ -215,10 +195,7 @@ export function SpendingBreakdowns({
             {sortedTags.map((item) => {
               const pct = Math.max(
                 0,
-                Math.min(
-                  100,
-                  Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100),
-                ),
+                Math.min(100, Math.round((Math.max(0, item.net_spend_minor) / maxTagNet) * 100)),
               );
               const isUntaggedItem = Boolean(item.untagged);
               const isSelected = isUntaggedItem
@@ -245,7 +222,8 @@ export function SpendingBreakdowns({
                       <strong>{formatMinor(item.net_spend_minor, groupCurrency)}</strong>
                       {item.confirmed_refunds_minor > 0 && (
                         <span className="tone-pos spending-tag-callout">
-                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)} {isMyShare ? 'credit' : 'refund'})
+                          (after -{formatMinor(item.confirmed_refunds_minor, groupCurrency)}{' '}
+                          {isMyShare ? 'credit' : 'refund'})
                         </span>
                       )}
                       {item.pending_refunds_minor > 0 && (
@@ -270,7 +248,8 @@ export function SpendingBreakdowns({
         )}
 
         <p className="hint" style={{ margin: 0 }}>
-          Multi-tagged expenses appear under each tag while headline Net Spend counts every expense once. Click any bar to filter.
+          Multi-tagged expenses appear under each tag while headline Net Spend counts every expense
+          once. Click any bar to filter.
         </p>
       </article>
     </>

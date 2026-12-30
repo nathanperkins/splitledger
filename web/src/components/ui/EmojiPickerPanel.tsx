@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   EmojiPicker as FrimoussePicker,
   type EmojiData,
@@ -64,13 +58,7 @@ function extractSkins(
       map[tone] = skin.unicode;
     }
   }
-  if (
-    map.light &&
-    map['medium-light'] &&
-    map.medium &&
-    map['medium-dark'] &&
-    map.dark
-  ) {
+  if (map.light && map['medium-light'] && map.medium && map['medium-dark'] && map.dark) {
     return map as Record<Exclude<SkinTone, 'none'>, string>;
   }
   return undefined;
@@ -151,18 +139,12 @@ function matchesQuery(
   return meta.tags.some((tag) => tag.toLowerCase().includes(normalizedQuery));
 }
 
-function CategoryHeader({
-  category,
-  className,
-  ...props
-}: EmojiPickerListCategoryHeaderProps) {
+function CategoryHeader({ category, className, ...props }: EmojiPickerListCategoryHeaderProps) {
   return (
     <div
       {...props}
       className={
-        className
-          ? `emoji-picker-category-header ${className}`
-          : 'emoji-picker-category-header'
+        className ? `emoji-picker-category-header ${className}` : 'emoji-picker-category-header'
       }
     >
       {category.label}
@@ -172,10 +154,7 @@ function CategoryHeader({
 
 function EmojiRow({ className, ...props }: EmojiPickerListRowProps) {
   return (
-    <div
-      {...props}
-      className={className ? `emoji-picker-row ${className}` : 'emoji-picker-row'}
-    />
+    <div {...props} className={className ? `emoji-picker-row ${className}` : 'emoji-picker-row'} />
   );
 }
 
@@ -215,11 +194,7 @@ export default function EmojiPickerPanel({
   // when no emoji is active.
   useEffect(() => {
     const handleWindowKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (
-        e.key === 'Enter' &&
-        e.target === searchInputRef.current &&
-        !e.defaultPrevented
-      ) {
+      if (e.key === 'Enter' && e.target === searchInputRef.current && !e.defaultPrevented) {
         e.preventDefault();
       }
     };
@@ -263,11 +238,7 @@ export default function EmojiPickerPanel({
 
   const EmojiCell = useMemo(
     () =>
-      function EmojiCellButton({
-        emoji,
-        className,
-        ...props
-      }: EmojiPickerListEmojiProps) {
+      function EmojiCellButton({ emoji, className, ...props }: EmojiPickerListEmojiProps) {
         const pressed = isSelected(emoji.emoji);
         return (
           <button
@@ -276,11 +247,7 @@ export default function EmojiPickerPanel({
             aria-label={pressed ? `${emoji.label} (selected)` : emoji.label}
             data-pressed={pressed ? 'true' : undefined}
             title={emoji.label}
-            className={
-              className
-                ? `emoji-picker-cell ${className}`
-                : 'emoji-picker-cell'
-            }
+            className={className ? `emoji-picker-cell ${className}` : 'emoji-picker-cell'}
           >
             <span aria-hidden="true">{emoji.emoji}</span>
           </button>
@@ -317,10 +284,7 @@ export default function EmojiPickerPanel({
   };
 
   return (
-    <div
-      className="emoji-picker-panel-inner"
-      onKeyDown={handlePanelKeyDown}
-    >
+    <div className="emoji-picker-panel-inner" onKeyDown={handlePanelKeyDown}>
       <FrimoussePicker.Root
         className="emoji-picker-root"
         resolveEmojiData={resolveLocalEmojiData}

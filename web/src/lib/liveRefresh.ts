@@ -45,7 +45,8 @@ export function computeReconnectDelayMs(
   rand?: () => number,
 ): number {
   const safeBase = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : SSE_BACKOFF_BASE_MS;
-  const safeMax = Number.isFinite(maxMs) && maxMs >= safeBase ? maxMs : Math.max(safeBase, SSE_BACKOFF_MAX_MS);
+  const safeMax =
+    Number.isFinite(maxMs) && maxMs >= safeBase ? maxMs : Math.max(safeBase, SSE_BACKOFF_MAX_MS);
   const safeAttempt = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
   const delay = Math.min(safeMax, safeBase * Math.pow(2, Math.min(safeAttempt, 30)));
   if (typeof rand !== 'function') {
@@ -85,11 +86,7 @@ export function buildGroupEventsURL(
 ): string {
   const base = `/api/groups/${encodeURIComponent(groupId)}/events`;
   const params = new URLSearchParams();
-  if (
-    typeof sinceRevision === 'number' &&
-    Number.isInteger(sinceRevision) &&
-    sinceRevision >= 0
-  ) {
+  if (typeof sinceRevision === 'number' && Number.isInteger(sinceRevision) && sinceRevision >= 0) {
     params.set('since', String(sinceRevision));
   }
   if (typeof sinceEpoch === 'string' && sinceEpoch.trim()) {
@@ -131,16 +128,10 @@ export function parseSSEGroupEvent(rawData: string): SSEGroupEventPayload | null
     const rec = parsed as Record<string, unknown>;
     const groupId = typeof rec.group_id === 'string' ? rec.group_id.trim() : '';
     const revision = rec.revision;
-    if (
-      !groupId ||
-      typeof revision !== 'number' ||
-      !Number.isInteger(revision) ||
-      revision < 0
-    ) {
+    if (!groupId || typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) {
       return null;
     }
-    const epoch =
-      typeof rec.epoch === 'string' && rec.epoch.trim() ? rec.epoch.trim() : undefined;
+    const epoch = typeof rec.epoch === 'string' && rec.epoch.trim() ? rec.epoch.trim() : undefined;
     return epoch ? { group_id: groupId, revision, epoch } : { group_id: groupId, revision };
   } catch {
     return null;
@@ -207,7 +198,10 @@ export function parsePushRefreshMessage(data: unknown): PushRefreshMessage | nul
  * Throttles focus/visibility revalidation calls to avoid duplicate fetches.
  */
 export function createRevalidationThrottle(minIntervalMs: number = REVALIDATE_MIN_INTERVAL_MS) {
-  const safeMin = Number.isFinite(minIntervalMs) && minIntervalMs >= 0 ? minIntervalMs : REVALIDATE_MIN_INTERVAL_MS;
+  const safeMin =
+    Number.isFinite(minIntervalMs) && minIntervalMs >= 0
+      ? minIntervalMs
+      : REVALIDATE_MIN_INTERVAL_MS;
   let lastRunMs: number | null = null;
   return {
     shouldRun(nowMs: number): boolean {

@@ -32,12 +32,8 @@ export function SpendingSlicesCards({
   activeMerchantKey,
   onSelectMerchant,
 }: SpendingSlicesCardsProps) {
-  const sharedSplit = sharedVsPersonal
-    ? computeSharedPersonalSplit(sharedVsPersonal)
-    : null;
-  const fixedSplit = fixedVsVariable
-    ? computeFixedVariableSplit(fixedVsVariable)
-    : null;
+  const sharedSplit = sharedVsPersonal ? computeSharedPersonalSplit(sharedVsPersonal) : null;
+  const fixedSplit = fixedVsVariable ? computeFixedVariableSplit(fixedVsVariable) : null;
 
   const sharedAriaLabel =
     sharedVsPersonal && sharedSplit
@@ -77,10 +73,7 @@ export function SpendingSlicesCards({
       {(sharedVsPersonal || fixedVsVariable) && (
         <div className="spending-slices-grid">
           {sharedVsPersonal && sharedSplit && (
-            <article
-              className="card stack-sm"
-              aria-labelledby="spending-period-shared-heading"
-            >
+            <article className="card stack-sm" aria-labelledby="spending-period-shared-heading">
               <div className="flex-between">
                 <h3 id="spending-period-shared-heading" className="history-heading">
                   Shared vs. Personal
@@ -89,11 +82,7 @@ export function SpendingSlicesCards({
               </div>
 
               {!sharedSplit.isEmpty ? (
-                <div
-                  className="spending-split-bar"
-                  role="img"
-                  aria-label={sharedAriaLabel}
-                >
+                <div className="spending-split-bar" role="img" aria-label={sharedAriaLabel}>
                   {sharedSplit.barSharedWidthPct > 0 && (
                     <div
                       className="spending-split-seg spending-split-seg-shared"
@@ -140,8 +129,7 @@ export function SpendingSlicesCards({
                     {(sharedVsPersonal.shared_confirmed_refunds_minor > 0 ||
                       sharedVsPersonal.shared_pending_refunds_minor > 0) && (
                       <span className="spending-split-meta tabular">
-                        Gross{' '}
-                        {formatMinor(sharedVsPersonal.shared_gross_minor, groupCurrency)}
+                        Gross {formatMinor(sharedVsPersonal.shared_gross_minor, groupCurrency)}
                         {sharedVsPersonal.shared_confirmed_refunds_minor > 0 &&
                           ` · -${formatMinor(sharedVsPersonal.shared_confirmed_refunds_minor, groupCurrency)} ${isMyShare ? 'credited' : 'refunded'}`}
                         {sharedVsPersonal.shared_pending_refunds_minor > 0 &&
@@ -175,8 +163,7 @@ export function SpendingSlicesCards({
                     {(sharedVsPersonal.personal_confirmed_refunds_minor > 0 ||
                       sharedVsPersonal.personal_pending_refunds_minor > 0) && (
                       <span className="spending-split-meta tabular">
-                        Gross{' '}
-                        {formatMinor(sharedVsPersonal.personal_gross_minor, groupCurrency)}
+                        Gross {formatMinor(sharedVsPersonal.personal_gross_minor, groupCurrency)}
                         {sharedVsPersonal.personal_confirmed_refunds_minor > 0 &&
                           ` · -${formatMinor(sharedVsPersonal.personal_confirmed_refunds_minor, groupCurrency)} ${isMyShare ? 'credited' : 'refunded'}`}
                         {sharedVsPersonal.personal_pending_refunds_minor > 0 &&
@@ -190,10 +177,7 @@ export function SpendingSlicesCards({
           )}
 
           {fixedVsVariable && fixedSplit && (
-            <article
-              className="card stack-sm"
-              aria-labelledby="spending-period-fixed-heading"
-            >
+            <article className="card stack-sm" aria-labelledby="spending-period-fixed-heading">
               <div className="flex-between">
                 <h3 id="spending-period-fixed-heading" className="history-heading">
                   Fixed vs. Variable
@@ -202,11 +186,7 @@ export function SpendingSlicesCards({
               </div>
 
               {!fixedSplit.isEmpty ? (
-                <div
-                  className="spending-split-bar"
-                  role="img"
-                  aria-label={fixedAriaLabel}
-                >
+                <div className="spending-split-bar" role="img" aria-label={fixedAriaLabel}>
                   {fixedSplit.barFixedWidthPct > 0 && (
                     <div
                       className="spending-split-seg spending-split-seg-fixed"
@@ -253,8 +233,7 @@ export function SpendingSlicesCards({
                     {(fixedVsVariable.fixed_confirmed_refunds_minor > 0 ||
                       fixedVsVariable.fixed_pending_refunds_minor > 0) && (
                       <span className="spending-split-meta tabular">
-                        Gross{' '}
-                        {formatMinor(fixedVsVariable.fixed_gross_minor, groupCurrency)}
+                        Gross {formatMinor(fixedVsVariable.fixed_gross_minor, groupCurrency)}
                         {fixedVsVariable.fixed_confirmed_refunds_minor > 0 &&
                           ` · -${formatMinor(fixedVsVariable.fixed_confirmed_refunds_minor, groupCurrency)} ${isMyShare ? 'credited' : 'refunded'}`}
                         {fixedVsVariable.fixed_pending_refunds_minor > 0 &&
@@ -288,8 +267,7 @@ export function SpendingSlicesCards({
                     {(fixedVsVariable.variable_confirmed_refunds_minor > 0 ||
                       fixedVsVariable.variable_pending_refunds_minor > 0) && (
                       <span className="spending-split-meta tabular">
-                        Gross{' '}
-                        {formatMinor(fixedVsVariable.variable_gross_minor, groupCurrency)}
+                        Gross {formatMinor(fixedVsVariable.variable_gross_minor, groupCurrency)}
                         {fixedVsVariable.variable_confirmed_refunds_minor > 0 &&
                           ` · -${formatMinor(fixedVsVariable.variable_confirmed_refunds_minor, groupCurrency)} ${isMyShare ? 'credited' : 'refunded'}`}
                         {fixedVsVariable.variable_pending_refunds_minor > 0 &&
@@ -305,27 +283,19 @@ export function SpendingSlicesCards({
       )}
 
       {topMerchants.length > 0 && (
-        <article
-          className="card stack-md"
-          aria-labelledby="spending-top-merchants-heading"
-        >
+        <article className="card stack-md" aria-labelledby="spending-top-merchants-heading">
           <div className="flex-between spending-slices-head">
             <h3 id="spending-top-merchants-heading" className="history-heading">
               Top Merchants
             </h3>
             <div className="spending-slices-actions">
               {activeMerchantKey && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onSelectMerchant('')}
-                >
+                <button type="button" className="btn btn-sm" onClick={() => onSelectMerchant('')}>
                   Clear merchant
                 </button>
               )}
               <span className="hint tabular">
-                {topMerchants.length}{' '}
-                {topMerchants.length === 1 ? 'merchant' : 'merchants'}
+                {topMerchants.length} {topMerchants.length === 1 ? 'merchant' : 'merchants'}
               </span>
             </div>
           </div>
@@ -343,9 +313,7 @@ export function SpendingSlicesCards({
                       isSelected ? ' is-selected' : ''
                     }`}
                     aria-pressed={isSelected}
-                    onClick={() =>
-                      onSelectMerchant(isSelected ? '' : merchant.merchant_key)
-                    }
+                    onClick={() => onSelectMerchant(isSelected ? '' : merchant.merchant_key)}
                   >
                     <div className="spending-tag-head spending-merchant-head">
                       <span className="spending-tag-name spending-merchant-name">
@@ -375,9 +343,7 @@ export function SpendingSlicesCards({
                       {merchant.visit_count > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>
-                            avg {formatMinor(merchant.avg_expense_minor, groupCurrency)}
-                          </span>
+                          <span>avg {formatMinor(merchant.avg_expense_minor, groupCurrency)}</span>
                         </>
                       )}
                     </div>
@@ -396,7 +362,9 @@ export function SpendingSlicesCards({
           </ul>
 
           <p className="hint" style={{ margin: 0 }}>
-            Top {topMerchants.length === 1 ? 'merchant' : `${topMerchants.length} merchants`} by net spend in {periodLabel}. Click any merchant row to filter Matching Expenses &amp; Refunds.
+            Top {topMerchants.length === 1 ? 'merchant' : `${topMerchants.length} merchants`} by net
+            spend in {periodLabel}. Click any merchant row to filter Matching Expenses &amp;
+            Refunds.
           </p>
         </article>
       )}

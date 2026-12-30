@@ -68,13 +68,18 @@ export function useLedgerData({
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isSilentGroupRefresh) {
-          setLedgerError(
-            err instanceof Error ? err.message : 'Failed to load group details.',
-          );
+          setLedgerError(err instanceof Error ? err.message : 'Failed to load group details.');
         }
       });
     return () => controller.abort();
-  }, [activeGroupAuthorized, activeGroupId, offlineSnapshotSavedAt, refreshTick, setGroupDetail, setLedgerError]);
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    offlineSnapshotSavedAt,
+    refreshTick,
+    setGroupDetail,
+    setLedgerError,
+  ]);
 
   // Load ledger feed (with optional search/category/tag/view/include_settled).
   useEffect(() => {
@@ -106,90 +111,91 @@ export function useLedgerData({
         setSettledLoading(true);
       }
     }
-    const timer = window.setTimeout(() => {
-      settledLoadMoreAbortRef.current?.abort();
-      settledLoadMoreAbortRef.current = null;
-      api
-        .getLedger(
-          activeGroupId,
-          {
-            q: searchQuery,
-            category: activeCategory,
-            tag: activeTag,
-            view: isChrono ? 'chronological' : undefined,
-            includeSettled: isChrono ? true : showSettled,
-          },
-          controller.signal,
-        )
-        .then((res) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          setLedger(res);
-          if (preserveLedgerErrorRef.current) {
-            preserveLedgerErrorRef.current = false;
-          } else {
-            setLedgerError('');
-          }
-          setSettledLoading(false);
-          setChronologicalLoading(false);
-          setKnownTags((prev) => {
-            const set = new Set(prev);
-            for (const r of res.due_recurring) {
-              for (const t of r.tags) set.add(t);
-            }
-            for (const e of res.open_expenses) {
-              for (const t of e.tags) set.add(t);
-            }
-            for (const s of res.settled_items) {
-              for (const t of s.tags) set.add(t);
-            }
-            return Array.from(set).sort();
-          });
-          setKnownCategories((prev) => {
-            const map = new Map<string, string>();
-            for (const c of prev) {
-              map.set(c.toLowerCase(), c);
-            }
-            for (const r of res.due_recurring) {
-              if (r.category) map.set(r.category.toLowerCase(), r.category);
-            }
-            for (const e of res.open_expenses) {
-              if (e.category) map.set(e.category.toLowerCase(), e.category);
-            }
-            for (const s of res.settled_items) {
-              if (s.category) map.set(s.category.toLowerCase(), s.category);
-            }
-            return Array.from(map.values());
-          });
-        })
-        .catch((err) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          if (isNetworkError(err)) {
-            const snapshot = loadOfflineSnapshot(currentUserId);
-            if (snapshot && snapshot.group.id === activeGroupId) {
-              setOfflineSnapshotSavedAt(snapshot.savedAt);
-              setGroupDetail(snapshot.group);
-              setLedger(snapshot.ledger);
-              setSearchQuery('');
-              setActiveCategory('all');
-              setActiveTag('all');
-              setLedgerView('grouped');
-              setLedgerError('');
-              setSettledLoading(false);
-              setChronologicalLoading(false);
+    const timer = window.setTimeout(
+      () => {
+        settledLoadMoreAbortRef.current?.abort();
+        settledLoadMoreAbortRef.current = null;
+        api
+          .getLedger(
+            activeGroupId,
+            {
+              q: searchQuery,
+              category: activeCategory,
+              tag: activeTag,
+              view: isChrono ? 'chronological' : undefined,
+              includeSettled: isChrono ? true : showSettled,
+            },
+            controller.signal,
+          )
+          .then((res) => {
+            if (controller.signal.aborted) {
               return;
             }
-          }
-          setLedgerError(
-            err instanceof Error ? err.message : 'Failed to load ledger.',
-          );
-          setSettledLoading(false);
-          setChronologicalLoading(false);
-        });
-    }, searchQuery ? 180 : 0);
+            setLedger(res);
+            if (preserveLedgerErrorRef.current) {
+              preserveLedgerErrorRef.current = false;
+            } else {
+              setLedgerError('');
+            }
+            setSettledLoading(false);
+            setChronologicalLoading(false);
+            setKnownTags((prev) => {
+              const set = new Set(prev);
+              for (const r of res.due_recurring) {
+                for (const t of r.tags) set.add(t);
+              }
+              for (const e of res.open_expenses) {
+                for (const t of e.tags) set.add(t);
+              }
+              for (const s of res.settled_items) {
+                for (const t of s.tags) set.add(t);
+              }
+              return Array.from(set).sort();
+            });
+            setKnownCategories((prev) => {
+              const map = new Map<string, string>();
+              for (const c of prev) {
+                map.set(c.toLowerCase(), c);
+              }
+              for (const r of res.due_recurring) {
+                if (r.category) map.set(r.category.toLowerCase(), r.category);
+              }
+              for (const e of res.open_expenses) {
+                if (e.category) map.set(e.category.toLowerCase(), e.category);
+              }
+              for (const s of res.settled_items) {
+                if (s.category) map.set(s.category.toLowerCase(), s.category);
+              }
+              return Array.from(map.values());
+            });
+          })
+          .catch((err) => {
+            if (controller.signal.aborted) {
+              return;
+            }
+            if (isNetworkError(err)) {
+              const snapshot = loadOfflineSnapshot(currentUserId);
+              if (snapshot && snapshot.group.id === activeGroupId) {
+                setOfflineSnapshotSavedAt(snapshot.savedAt);
+                setGroupDetail(snapshot.group);
+                setLedger(snapshot.ledger);
+                setSearchQuery('');
+                setActiveCategory('all');
+                setActiveTag('all');
+                setLedgerView('grouped');
+                setLedgerError('');
+                setSettledLoading(false);
+                setChronologicalLoading(false);
+                return;
+              }
+            }
+            setLedgerError(err instanceof Error ? err.message : 'Failed to load ledger.');
+            setSettledLoading(false);
+            setChronologicalLoading(false);
+          });
+      },
+      searchQuery ? 180 : 0,
+    );
 
     return () => {
       window.clearTimeout(timer);

@@ -1,8 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import type {
-  ReceiptAttachmentDTO,
-  ScanReceiptResponse,
-} from '../../api/client';
+import type { ReceiptAttachmentDTO, ScanReceiptResponse } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor, receiptPreviewUrl } from '../../lib/money';
 import { isPdfAttachment } from './scanReceiptHelpers';
@@ -82,9 +79,7 @@ export function ReceiptPreviewPanel({
               </span>
               <div className="receipt-pdf-meta">
                 <span className="receipt-pdf-name">
-                  {scanAttachments.length > 1
-                    ? `Page ${clampedPageIdx + 1} · PDF`
-                    : 'PDF Receipt'}
+                  {scanAttachments.length > 1 ? `Page ${clampedPageIdx + 1} · PDF` : 'PDF Receipt'}
                 </span>
                 <span className="hint">{activeAtt.attachment_id}</span>
               </div>
@@ -104,7 +99,8 @@ export function ReceiptPreviewPanel({
         if (!activeUrl || (activeAtt && failedPages[activeAtt.attachment_id])) {
           return (
             <div className="receipt-preview-fallback hint">
-              Preview unavailable — receipt is still attached ({activeAtt?.attachment_id ?? scan.attachment_id}).
+              Preview unavailable — receipt is still attached (
+              {activeAtt?.attachment_id ?? scan.attachment_id}).
             </div>
           );
         }

@@ -115,9 +115,7 @@ export function AddExpenseMoreOptions({
           aria-expanded={moreOptionsOpen}
           aria-controls="add-exp-more-options"
           aria-describedby={
-            !moreOptionsOpen && moreOptionsSummary
-              ? 'add-exp-more-options-summary'
-              : undefined
+            !moreOptionsOpen && moreOptionsSummary ? 'add-exp-more-options-summary' : undefined
           }
           onClick={onToggleOpen}
         >
@@ -125,10 +123,7 @@ export function AddExpenseMoreOptions({
           <span aria-hidden="true">{moreOptionsOpen ? '▴' : '▾'}</span>
         </button>
         {!moreOptionsOpen && moreOptionsSummary && (
-          <span
-            id="add-exp-more-options-summary"
-            className="more-options-summary"
-          >
+          <span id="add-exp-more-options-summary" className="more-options-summary">
             {moreOptionsSummary}
           </span>
         )}
@@ -148,9 +143,7 @@ export function AddExpenseMoreOptions({
                 id="add-exp-currency"
                 className="input"
                 value={currency}
-                onChange={(e) =>
-                  onCurrencyChange(e.target.value as SupportedCurrency)
-                }
+                onChange={(e) => onCurrencyChange(e.target.value as SupportedCurrency)}
               >
                 {SUPPORTED_CURRENCIES.map((code) => (
                   <option key={code} value={code}>
@@ -162,10 +155,7 @@ export function AddExpenseMoreOptions({
 
             {(() => {
               const effectiveCat = category || suggestedCategory || 'Other';
-              const inheritedIcon = resolveCategoryIcon(
-                effectiveCat,
-                group.category_icons,
-              );
+              const inheritedIcon = resolveCategoryIcon(effectiveCat, group.category_icons);
               return (
                 <EmojiField
                   id="add-exp-icon"
@@ -236,9 +226,7 @@ export function AddExpenseMoreOptions({
                   }
                 }}
               />
-              <span>
-                Override group default split ({defaultSplitRatioLabel(group)})
-              </span>
+              <span>Override group default split ({defaultSplitRatioLabel(group)})</span>
             </label>
           </div>
 
@@ -259,9 +247,7 @@ export function AddExpenseMoreOptions({
               allowNonItemizedItems
               disableNonItemizedItems={isForeign}
               disableNonItemizedItemsReason={`Line items are only available in the group's primary currency (${groupCurrency}).`}
-              onSyncTotalMinor={(m) =>
-                onAmountDollarsChange(minorToInputValue(m, groupCurrency))
-              }
+              onSyncTotalMinor={(m) => onAmountDollarsChange(minorToInputValue(m, groupCurrency))}
             />
           ) : (
             <StoredLineItemsSection
@@ -282,9 +268,7 @@ export function AddExpenseMoreOptions({
               parentCategory={category || suggestedCategory || 'Other'}
               categoryIcons={group.category_icons}
               showInlineError
-              onSyncTotalMinor={(m) =>
-                onAmountDollarsChange(minorToInputValue(m, groupCurrency))
-              }
+              onSyncTotalMinor={(m) => onAmountDollarsChange(minorToInputValue(m, groupCurrency))}
             />
           )}
 
@@ -350,9 +334,7 @@ export function AddExpenseMoreOptions({
                     className="input input-compact"
                     style={{ width: 'auto' }}
                     value={repeatFrequency}
-                    onChange={(e) =>
-                      onRepeatFrequencyChange(e.target.value as RecurringFrequency)
-                    }
+                    onChange={(e) => onRepeatFrequencyChange(e.target.value as RecurringFrequency)}
                   >
                     {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>

@@ -21,10 +21,7 @@ import type {
 } from './types.ts';
 
 export const recurringApi = {
-  listRecurring: async (
-    groupId: string,
-    signal?: AbortSignal,
-  ): Promise<ListRecurringResponse> => {
+  listRecurring: async (groupId: string, signal?: AbortSignal): Promise<ListRecurringResponse> => {
     const raw = await request<RawListRecurringResponse>(
       `/api/groups/${encodeURIComponent(groupId)}/recurring`,
       { signal },
@@ -201,10 +198,7 @@ export const recurringApi = {
     return { rule: normRecurringRule(raw.rule) };
   },
 
-  stopRecurring: async (
-    groupId: string,
-    ruleId: string,
-  ): Promise<{ rule: RecurringRuleDTO }> => {
+  stopRecurring: async (groupId: string, ruleId: string): Promise<{ rule: RecurringRuleDTO }> => {
     const raw = await request<RawRecurringRuleWrappedResponse>(
       `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}`,
       { method: 'DELETE' },

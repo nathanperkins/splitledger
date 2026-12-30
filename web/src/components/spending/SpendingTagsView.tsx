@@ -1,9 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  api,
-  type SpendingItemDTO,
-  type SpendingTagsResponseDTO,
-} from '../../api/client';
+import { api, type SpendingItemDTO, type SpendingTagsResponseDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import {
   buildCategoryColorMap,
@@ -113,9 +109,7 @@ export function SpendingTagsView({
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isSilentRefresh) {
-          setError(
-            err instanceof Error ? err.message : 'Failed to load tag summaries.',
-          );
+          setError(err instanceof Error ? err.message : 'Failed to load tag summaries.');
           setLoading(false);
         }
       });
@@ -124,8 +118,7 @@ export function SpendingTagsView({
 
   const normalizedActiveTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
   const hasSelection = Boolean(activeUntagged || normalizedActiveTag);
-  const matchesScope =
-    data !== null && data.group_id === groupId && data.scope === scope;
+  const matchesScope = data !== null && data.group_id === groupId && data.scope === scope;
   const tagsList = useMemo(() => (matchesScope ? data.tags : []), [matchesScope, data]);
 
   const detailMatches =
@@ -134,8 +127,7 @@ export function SpendingTagsView({
     Boolean(data.shared_vs_personal) &&
     (activeUntagged
       ? Boolean(data.untagged)
-      : !data.untagged &&
-        normalizeSpendingTag(data.selected_tag) === normalizedActiveTag);
+      : !data.untagged && normalizeSpendingTag(data.selected_tag) === normalizedActiveTag);
 
   const filteredTags = useMemo(() => {
     const raw = searchQuery.trim().replace(/^#+/, '').toLowerCase();
@@ -170,31 +162,23 @@ export function SpendingTagsView({
     });
   }, [detailMatches, data]);
 
-  const catColorInfo = useMemo(
-    () => buildCategoryColorMap(sortedCategories),
-    [sortedCategories],
-  );
+  const catColorInfo = useMemo(() => buildCategoryColorMap(sortedCategories), [sortedCategories]);
 
-  const maxCatNet = Math.max(
-    1,
-    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
-  );
+  const maxCatNet = Math.max(1, ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)));
 
-  const allItems = useMemo(() => (detailMatches && data?.items ? data.items : []), [detailMatches, data]);
+  const allItems = useMemo(
+    () => (detailMatches && data?.items ? data.items : []),
+    [detailMatches, data],
+  );
   const filteredItems = useMemo(
     () => filterSpendingItemsByCategory(allItems, selectedCategory),
     [allItems, selectedCategory],
   );
-  const filteredTotals = useMemo(
-    () => computeSpendingItemsTotals(filteredItems),
-    [filteredItems],
-  );
+  const filteredTotals = useMemo(() => computeSpendingItemsTotals(filteredItems), [filteredItems]);
 
   const selectedTagTitle = activeUntagged ? 'No tag' : `#${normalizedActiveTag}`;
   const exactSpan =
-    detailMatches && data
-      ? formatSpendingDateSpan(data.from_date, data.to_date, 'exact')
-      : '';
+    detailMatches && data ? formatSpendingDateSpan(data.from_date, data.to_date, 'exact') : '';
   const isStaleDetail = hasSelection && !detailMatches && loading;
   const splitDisplay =
     detailMatches && data?.shared_vs_personal
@@ -221,19 +205,11 @@ export function SpendingTagsView({
     if (!detailMatches || !data) {
       return 1;
     }
-    return Math.max(
-      1,
-      ...data.by_member.map((m) => Math.max(0, m.net_spend_minor)),
-    );
+    return Math.max(1, ...data.by_member.map((m) => Math.max(0, m.net_spend_minor)));
   }, [detailMatches, data]);
 
   const hasNegativeMember = useMemo(
-    () =>
-      Boolean(
-        detailMatches &&
-          data &&
-          data.by_member.some((m) => m.net_spend_minor < 0),
-      ),
+    () => Boolean(detailMatches && data && data.by_member.some((m) => m.net_spend_minor < 0)),
     [detailMatches, data],
   );
 
@@ -265,10 +241,7 @@ export function SpendingTagsView({
         </div>
       ) : (
         <div className="spending-tags-grid">
-          <aside
-            className="card stack-sm spending-tags-sidebar"
-            aria-label="Tag directory"
-          >
+          <aside className="card stack-sm spending-tags-sidebar" aria-label="Tag directory">
             <div className="flex-between">
               <h3 className="history-heading">All Tags</h3>
               <span className="hint tabular">{directoryCountLabel}</span>
@@ -291,9 +264,7 @@ export function SpendingTagsView({
 
             {filteredTags.length === 0 ? (
               <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                {trimmedSearch === ''
-                  ? 'No tags yet.'
-                  : `No tags match “${trimmedSearch}”.`}
+                {trimmedSearch === '' ? 'No tags yet.' : `No tags match “${trimmedSearch}”.`}
               </p>
             ) : (
               <ul className="spending-tags-list">
@@ -302,15 +273,8 @@ export function SpendingTagsView({
                   const isSelected = isUntagged
                     ? activeUntagged
                     : !activeUntagged && normalizedActiveTag === item.tag;
-                  const span = formatSpendingDateSpan(
-                    item.first_date,
-                    item.last_date,
-                    'month',
-                  );
-                  const countText = formatSpendingTagCounts(
-                    item.expense_count,
-                    item.refund_count,
-                  );
+                  const span = formatSpendingDateSpan(item.first_date, item.last_date, 'month');
+                  const countText = formatSpendingTagCounts(item.expense_count, item.refund_count);
                   const rowKey = isUntagged ? '__untagged__' : `tag:${item.tag}`;
 
                   return (
@@ -384,9 +348,7 @@ export function SpendingTagsView({
                 <div className="card spending-tags-detail-head">
                   <div className="spending-tags-detail-title-row">
                     <div>
-                      <h3 className="spending-tags-detail-title">
-                        {selectedTagTitle}
-                      </h3>
+                      <h3 className="spending-tags-detail-title">{selectedTagTitle}</h3>
                       <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
                         {exactSpan
                           ? `${exactSpan} · ${isMyShare ? 'Your share' : 'Group total'}`
@@ -462,25 +424,16 @@ export function SpendingTagsView({
                   />
                 )}
 
-                <article
-                  className="card stack-sm"
-                  aria-labelledby="spending-tags-split-heading"
-                >
+                <article className="card stack-sm" aria-labelledby="spending-tags-split-heading">
                   <div className="flex-between">
                     <h3 id="spending-tags-split-heading" className="history-heading">
                       Shared vs. Personal
                     </h3>
-                    <span className="hint">
-                      {isMyShare ? 'Your share' : 'All members'}
-                    </span>
+                    <span className="hint">{isMyShare ? 'Your share' : 'All members'}</span>
                   </div>
 
                   {splitDisplay && !splitDisplay.isEmpty ? (
-                    <div
-                      className="spending-split-bar"
-                      role="img"
-                      aria-label={splitAriaLabel}
-                    >
+                    <div className="spending-split-bar" role="img" aria-label={splitAriaLabel}>
                       {splitDisplay.barSharedWidthPct > 0 && (
                         <div
                           className="spending-split-seg spending-split-seg-shared"
@@ -517,10 +470,7 @@ export function SpendingTagsView({
                             data.shared_vs_personal.shared_net_minor < 0 ? ' tone-pos' : ''
                           }`}
                         >
-                          {formatMinor(
-                            data.shared_vs_personal.shared_net_minor,
-                            groupCurrency,
-                          )}
+                          {formatMinor(data.shared_vs_personal.shared_net_minor, groupCurrency)}
                         </strong>
                         {splitDisplay?.sharedPct !== null && splitDisplay ? (
                           <span className="hint tabular">{splitDisplay.sharedPct}%</span>
@@ -531,10 +481,7 @@ export function SpendingTagsView({
                           data.shared_vs_personal.shared_pending_refunds_minor > 0) && (
                           <span className="spending-split-meta tabular">
                             Gross{' '}
-                            {formatMinor(
-                              data.shared_vs_personal.shared_gross_minor,
-                              groupCurrency,
-                            )}
+                            {formatMinor(data.shared_vs_personal.shared_gross_minor, groupCurrency)}
                             {data.shared_vs_personal.shared_confirmed_refunds_minor > 0 &&
                               ` · -${formatMinor(data.shared_vs_personal.shared_confirmed_refunds_minor, groupCurrency)} refunded`}
                             {data.shared_vs_personal.shared_pending_refunds_minor > 0 &&
@@ -558,10 +505,7 @@ export function SpendingTagsView({
                             data.shared_vs_personal.personal_net_minor < 0 ? ' tone-pos' : ''
                           }`}
                         >
-                          {formatMinor(
-                            data.shared_vs_personal.personal_net_minor,
-                            groupCurrency,
-                          )}
+                          {formatMinor(data.shared_vs_personal.personal_net_minor, groupCurrency)}
                         </strong>
                         {splitDisplay?.personalPct !== null && splitDisplay ? (
                           <span className="hint tabular">{splitDisplay.personalPct}%</span>
@@ -587,17 +531,13 @@ export function SpendingTagsView({
                   </dl>
                 </article>
 
-                <article
-                  className="card stack-md"
-                  aria-labelledby="spending-tags-members-heading"
-                >
+                <article className="card stack-md" aria-labelledby="spending-tags-members-heading">
                   <div className="flex-between">
                     <h3 id="spending-tags-members-heading" className="history-heading">
                       {isMyShare ? 'Your Share Breakdown' : 'Per-Member Share'}
                     </h3>
                     <span className="hint tabular">
-                      {data.by_member.length}{' '}
-                      {data.by_member.length === 1 ? 'member' : 'members'}
+                      {data.by_member.length} {data.by_member.length === 1 ? 'member' : 'members'}
                     </span>
                   </div>
 
@@ -610,12 +550,8 @@ export function SpendingTagsView({
                       {data.by_member.map((member) => {
                         const isNegative = member.net_spend_minor < 0;
                         const pctOfTotal =
-                          !isNegative &&
-                          !hasNegativeMember &&
-                          data.net_spend_minor > 0
-                            ? Math.round(
-                                (member.net_spend_minor / data.net_spend_minor) * 100,
-                              )
+                          !isNegative && !hasNegativeMember && data.net_spend_minor > 0
+                            ? Math.round((member.net_spend_minor / data.net_spend_minor) * 100)
                             : null;
                         const barPct = isNegative
                           ? 0
@@ -623,35 +559,26 @@ export function SpendingTagsView({
                               0,
                               Math.min(
                                 100,
-                                Math.round(
-                                  (member.net_spend_minor / maxMemberNet) * 100,
-                                ),
+                                Math.round((member.net_spend_minor / maxMemberNet) * 100),
                               ),
                             );
-                        const isYou =
-                          Boolean(currentUserId) && member.user_id === currentUserId;
+                        const isYou = Boolean(currentUserId) && member.user_id === currentUserId;
 
                         return (
                           <div key={member.user_id} className="spending-member-row">
                             <div className="spending-tag-head">
                               <span className="spending-tag-name">
                                 {member.name}
-                                {isYou ? (
-                                  <span className="spending-member-you"> (You)</span>
-                                ) : null}
+                                {isYou ? <span className="spending-member-you"> (You)</span> : null}
                               </span>
                               <span className="spending-tag-amounts mono tabular">
                                 <strong className={isNegative ? 'tone-pos' : undefined}>
                                   {formatMinor(member.net_spend_minor, groupCurrency)}
                                 </strong>
                                 {isNegative ? (
-                                  <span className="tone-pos spending-tag-callout">
-                                    Net credit
-                                  </span>
+                                  <span className="tone-pos spending-tag-callout">Net credit</span>
                                 ) : pctOfTotal !== null ? (
-                                  <span className="hint spending-tag-callout">
-                                    {pctOfTotal}%
-                                  </span>
+                                  <span className="hint spending-tag-callout">{pctOfTotal}%</span>
                                 ) : null}
                               </span>
                             </div>
@@ -665,23 +592,18 @@ export function SpendingTagsView({
                             </div>
                             <div className="spending-member-meta tabular">
                               <span>
-                                Shared:{' '}
-                                {formatMinor(member.shared_net_minor, groupCurrency)}
+                                Shared: {formatMinor(member.shared_net_minor, groupCurrency)}
                               </span>
                               {' · '}
                               <span>
-                                Personal:{' '}
-                                {formatMinor(member.personal_net_minor, groupCurrency)}
+                                Personal: {formatMinor(member.personal_net_minor, groupCurrency)}
                               </span>
                               {member.confirmed_refunds_minor > 0 && (
                                 <>
                                   {' · '}
                                   <span className="tone-pos">
                                     after -
-                                    {formatMinor(
-                                      member.confirmed_refunds_minor,
-                                      groupCurrency,
-                                    )}{' '}
+                                    {formatMinor(member.confirmed_refunds_minor, groupCurrency)}{' '}
                                     {isMyShare ? 'credit' : 'refund'}
                                   </span>
                                 </>
@@ -690,10 +612,7 @@ export function SpendingTagsView({
                                 <>
                                   {' · '}
                                   <span className="tone-warn">
-                                    {formatMinor(
-                                      member.pending_refunds_minor,
-                                      groupCurrency,
-                                    )}{' '}
+                                    {formatMinor(member.pending_refunds_minor, groupCurrency)}{' '}
                                     pending
                                   </span>
                                 </>
@@ -706,7 +625,8 @@ export function SpendingTagsView({
                   )}
 
                   <p className="hint" style={{ margin: 0 }}>
-                    Based on each member&apos;s owed split minus confirmed refund credits, independent of who paid or received the refund.
+                    Based on each member&apos;s owed split minus confirmed refund credits,
+                    independent of who paid or received the refund.
                   </p>
                 </article>
 
@@ -746,9 +666,7 @@ export function SpendingTagsView({
                           0,
                           Math.min(
                             100,
-                            Math.round(
-                              (Math.max(0, item.net_spend_minor) / maxCatNet) * 100,
-                            ),
+                            Math.round((Math.max(0, item.net_spend_minor) / maxCatNet) * 100),
                           ),
                         );
                         const sharePct = computeCategorySharePct(
@@ -772,9 +690,7 @@ export function SpendingTagsView({
                               isSelected ? ' is-selected' : ''
                             }`}
                             aria-pressed={isSelected}
-                            onClick={() =>
-                              setSelectedCategory(isSelected ? '' : item.category)
-                            }
+                            onClick={() => setSelectedCategory(isSelected ? '' : item.category)}
                           >
                             <div className="spending-tag-head">
                               <span className="spending-tag-name spending-cat-name-enriched">
@@ -788,9 +704,7 @@ export function SpendingTagsView({
                               </span>
                               <span className="spending-tag-amounts mono tabular">
                                 <strong
-                                  className={
-                                    item.net_spend_minor < 0 ? 'tone-pos' : undefined
-                                  }
+                                  className={item.net_spend_minor < 0 ? 'tone-pos' : undefined}
                                 >
                                   {formatMinor(item.net_spend_minor, groupCurrency)}
                                 </strong>
@@ -802,20 +716,13 @@ export function SpendingTagsView({
                                 {item.confirmed_refunds_minor > 0 && (
                                   <span className="tone-pos spending-tag-callout">
                                     (after -
-                                    {formatMinor(
-                                      item.confirmed_refunds_minor,
-                                      groupCurrency,
-                                    )}{' '}
+                                    {formatMinor(item.confirmed_refunds_minor, groupCurrency)}{' '}
                                     {isMyShare ? 'credit' : 'refund'})
                                   </span>
                                 )}
                                 {item.pending_refunds_minor > 0 && (
                                   <span className="tone-warn spending-tag-callout">
-                                    (
-                                    {formatMinor(
-                                      item.pending_refunds_minor,
-                                      groupCurrency,
-                                    )}{' '}
+                                    ({formatMinor(item.pending_refunds_minor, groupCurrency)}{' '}
                                     pending)
                                   </span>
                                 )}
@@ -856,12 +763,8 @@ export function SpendingTagsView({
                       </p>
                     </div>
                     <div className="spending-matching-summary mono tabular">
-                      <span className="hint">
-                        {formatSpendingItemsCount(filteredItems)}
-                      </span>
-                      <strong
-                        className={filteredTotals.netMinor < 0 ? 'tone-pos' : undefined}
-                      >
+                      <span className="hint">{formatSpendingItemsCount(filteredItems)}</span>
+                      <strong className={filteredTotals.netMinor < 0 ? 'tone-pos' : undefined}>
                         Net {formatMinor(filteredTotals.netMinor, groupCurrency)}
                       </strong>
                     </div>

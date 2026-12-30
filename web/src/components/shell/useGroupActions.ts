@@ -36,13 +36,9 @@ export function useGroupActions({
   setRecurringStatus,
   bumpMutationRefresh,
 }: UseGroupActionsParams) {
-  const [confirmingRefundIds, setConfirmingRefundIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [confirmingRefundIds, setConfirmingRefundIds] = useState<Set<string>>(() => new Set());
   const confirmingRefundIdsRef = useRef<Set<string>>(new Set());
-  const [busyRecurringIds, setBusyRecurringIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [busyRecurringIds, setBusyRecurringIds] = useState<Set<string>>(() => new Set());
   const busyRecurringIdsRef = useRef<Set<string>>(new Set());
   const [stopConfirmTarget, setStopConfirmTarget] = useState<{
     rule: RecurringRuleDTO;
@@ -75,9 +71,7 @@ export function useGroupActions({
           : prev,
       );
     } catch (err) {
-      setLedgerError(
-        err instanceof Error ? err.message : 'Failed to update reaction.',
-      );
+      setLedgerError(err instanceof Error ? err.message : 'Failed to update reaction.');
     }
   };
 
@@ -92,28 +86,17 @@ export function useGroupActions({
     setLedgerError('');
     try {
       await api.updateRefund(targetGroupId, refundId, { status: 'confirmed' });
-      if (
-        activeGroupIdRef.current !== targetGroupId ||
-        switchSeqRef.current !== startSeq
-      ) {
+      if (activeGroupIdRef.current !== targetGroupId || switchSeqRef.current !== startSeq) {
         return;
       }
       bumpMutationRefresh();
     } catch (err) {
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === startSeq
-      ) {
-        setLedgerError(
-          err instanceof Error ? err.message : 'Failed to confirm refund credit.',
-        );
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === startSeq) {
+        setLedgerError(err instanceof Error ? err.message : 'Failed to confirm refund credit.');
       }
     } finally {
       confirmingRefundIdsRef.current.delete(refundId);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === startSeq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === startSeq) {
         setConfirmingRefundIds(new Set(confirmingRefundIdsRef.current));
       }
     }
@@ -143,25 +126,18 @@ export function useGroupActions({
     }
     try {
       await action(targetGroupId);
-      if (
-        activeGroupIdRef.current !== targetGroupId ||
-        switchSeqRef.current !== startSeq
-      ) {
+      if (activeGroupIdRef.current !== targetGroupId || switchSeqRef.current !== startSeq) {
         return false;
       }
       bumpMutationRefresh();
       return true;
     } catch (err) {
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === startSeq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === startSeq) {
         const msg = err instanceof Error ? err.message : fallbackMsg;
         if (options?.onError) {
           options.onError(msg);
           if (err instanceof ApiError && err.status === 409) {
-            const routeToRecurring =
-              source === 'recurring' || tabRef.current === 'recurring';
+            const routeToRecurring = source === 'recurring' || tabRef.current === 'recurring';
             if (routeToRecurring) {
               preserveRecurringErrorRef.current = true;
             } else {
@@ -170,8 +146,7 @@ export function useGroupActions({
             bumpMutationRefresh();
           }
         } else {
-          const routeToRecurring =
-            source === 'recurring' || tabRef.current === 'recurring';
+          const routeToRecurring = source === 'recurring' || tabRef.current === 'recurring';
           if (routeToRecurring) {
             setRecurringError(msg);
             if (err instanceof ApiError && err.status === 409) {
@@ -190,19 +165,13 @@ export function useGroupActions({
       return false;
     } finally {
       busyRecurringIdsRef.current.delete(ruleId);
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === startSeq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === startSeq) {
         setBusyRecurringIds(new Set(busyRecurringIdsRef.current));
       }
     }
   };
 
-  const handleConfirmRecurring = (
-    rule: RecurringRuleDTO,
-    amountMinor: number,
-  ): Promise<boolean> =>
+  const handleConfirmRecurring = (rule: RecurringRuleDTO, amountMinor: number): Promise<boolean> =>
     runRecurringAction(
       rule.id,
       'recurring',
@@ -273,10 +242,7 @@ export function useGroupActions({
     } else {
       await api.restoreExpense(targetGroupId, activity.entity_id);
     }
-    if (
-      activeGroupIdRef.current !== targetGroupId ||
-      switchSeqRef.current !== startSeq
-    ) {
+    if (activeGroupIdRef.current !== targetGroupId || switchSeqRef.current !== startSeq) {
       return;
     }
     bumpMutationRefresh();

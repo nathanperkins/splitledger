@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from 'react';
 import {
   api,
   type GroupMemberDTO,
@@ -20,10 +27,7 @@ import {
   type SplitMode,
 } from '../expenses/SplitEditor';
 import { parseTagsText } from '../expenses/TagsAutocompleteInput';
-import {
-  createSplitDraftFromRule,
-  serializeRecurringEditForm,
-} from './recurringDetailHelpers';
+import { createSplitDraftFromRule, serializeRecurringEditForm } from './recurringDetailHelpers';
 
 interface UseRecurringEditStateArgs {
   groupId: string;
@@ -211,7 +215,13 @@ export function useRecurringEditState({
     if (editUseDefaultSplit) {
       body.split_mode = 'default';
     } else {
-      const compiled = compileSplitDraft(editSplitDraft, members, amountMinor, currency, editPaidBy);
+      const compiled = compileSplitDraft(
+        editSplitDraft,
+        members,
+        amountMinor,
+        currency,
+        editPaidBy,
+      );
       if (compiled.error || !compiled.payload) {
         setSaveError(compiled.error ?? 'Invalid split configuration.');
         return;
@@ -233,9 +243,7 @@ export function useRecurringEditState({
       onMutated();
       triggerReload();
     } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : 'Failed to update recurring bill.',
-      );
+      setSaveError(err instanceof Error ? err.message : 'Failed to update recurring bill.');
     } finally {
       setSaving(false);
     }

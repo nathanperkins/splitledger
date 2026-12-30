@@ -3,10 +3,7 @@ import type { GroupMemberDTO, RecurringRuleDTO } from '../../api/client';
 import { resolveItemIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
 import { formatMinor } from '../../lib/money';
-import {
-  formatFrequencyBadge,
-  formatFrequencyRepeatDetail,
-} from '../../lib/recurring';
+import { formatFrequencyBadge, formatFrequencyRepeatDetail } from '../../lib/recurring';
 import { UserAvatar } from '../ui/UserAvatar';
 import { summarizeRuleSplit } from './recurringDetailHelpers';
 
@@ -85,9 +82,7 @@ export function RecurringDetailHeader({
             </span>
             {rule.is_due && <span className="badge badge-accent">Due now</span>}
             <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
-            {rule.category && (
-              <span className="badge badge-category">{rule.category}</span>
-            )}
+            {rule.category && <span className="badge badge-category">{rule.category}</span>}
             {rule.tags.map((t) => (
               <span key={t} className="badge">
                 #{t}
@@ -159,9 +154,7 @@ export function RecurringDetailHeader({
               <div className="recurring-due-title">
                 Occurrence due {formatDateWithYear(rule.next_run_date)}
               </div>
-              <div className="card-meta tabular">
-                {zeroStr} impact until confirmed
-              </div>
+              <div className="card-meta tabular">{zeroStr} impact until confirmed</div>
             </div>
           </div>
 

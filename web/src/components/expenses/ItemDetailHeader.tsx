@@ -103,9 +103,7 @@ export function ItemDetailHeader({
           const titleParts = splitExpenseDisplay(detail.payee, detail.description);
           return (
             <>
-              {titleParts.secondary && (
-                <div className="detail-payee">{titleParts.secondary}</div>
-              )}
+              {titleParts.secondary && <div className="detail-payee">{titleParts.secondary}</div>}
               <div className="flex-wrap">
                 <h2 className="detail-title">
                   <span aria-hidden="true">
@@ -114,15 +112,10 @@ export function ItemDetailHeader({
                   {titleParts.primary}
                 </h2>
                 {isDeleted && <span className="badge badge-danger">Deleted</span>}
-                {detail.split_mode === 'personal' && (
-                  <span className="badge">Personal</span>
-                )}
+                {detail.split_mode === 'personal' && <span className="badge">Personal</span>}
                 {detail.category_breakdown && detail.category_breakdown.length > 1 ? (
                   detail.category_breakdown.map((sl) => (
-                    <span
-                      key={sl.category}
-                      className="badge badge-category tabular"
-                    >
+                    <span key={sl.category} className="badge badge-category tabular">
                       {resolveItemIcon('', sl.category, groupCategoryIcons)} {sl.category}{' '}
                       {formatMinor(sl.amount_minor, detail.currency || groupCurrency)}
                     </span>
@@ -225,78 +218,78 @@ export function ItemDetailHeader({
                 )}
               </>
             ) : !linkedRuleId && !recurringPickerOpen ? (
-                <>
-                  {recurringRules.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={offline}
-                      title={offline ? 'Requires an internet connection' : undefined}
-                      onClick={() => onOpenRecurringPicker(recurringRules[0]?.id ?? '')}
-                    >
-                      <span aria-hidden="true">🔁</span> Link to recurring bill
-                    </button>
-                  )}
+              <>
+                {recurringRules.length > 0 && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     disabled={offline}
                     title={offline ? 'Requires an internet connection' : undefined}
-                    onClick={onOpenCreateRecurring}
+                    onClick={() => onOpenRecurringPicker(recurringRules[0]?.id ?? '')}
                   >
-                    <span aria-hidden="true">🔁</span> Make recurring
+                    <span aria-hidden="true">🔁</span> Link to recurring bill
                   </button>
-                  {detail.refunds.length === 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={offline}
-                      title={offline ? 'Requires an internet connection' : undefined}
-                      onClick={onOpenConvertToRefund}
-                    >
-                      <span aria-hidden="true">↩</span> Convert to refund
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="item-recurring-picker">
-                  <label htmlFor="item-recurring-select" className="visually-hidden">
-                    Select recurring bill
-                  </label>
-                  <select
-                    id="item-recurring-select"
-                    className="input input-compact"
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={offline}
+                  title={offline ? 'Requires an internet connection' : undefined}
+                  onClick={onOpenCreateRecurring}
+                >
+                  <span aria-hidden="true">🔁</span> Make recurring
+                </button>
+                {detail.refunds.length === 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
                     disabled={offline}
-                    value={selectedRuleId || recurringRules[0]?.id || ''}
-                    onChange={(e) => onSelectedRuleIdChange(e.target.value)}
-                  >
-                    {recurringRules.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {formatExpenseTitle(r.payee, r.description)} ({formatMinor(r.amount_minor, groupCurrency)})
-                        {!r.active ? ' [Stopped]' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={offline || mutatingRecurringLink}
                     title={offline ? 'Requires an internet connection' : undefined}
-                    onClick={onLinkRule}
+                    onClick={onOpenConvertToRefund}
                   >
-                    {mutatingRecurringLink ? 'Linking…' : 'Link'}
+                    <span aria-hidden="true">↩</span> Convert to refund
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={mutatingRecurringLink}
-                    onClick={onCloseRecurringPicker}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
+                )}
+              </>
+            ) : (
+              <div className="item-recurring-picker">
+                <label htmlFor="item-recurring-select" className="visually-hidden">
+                  Select recurring bill
+                </label>
+                <select
+                  id="item-recurring-select"
+                  className="input input-compact"
+                  disabled={offline}
+                  value={selectedRuleId || recurringRules[0]?.id || ''}
+                  onChange={(e) => onSelectedRuleIdChange(e.target.value)}
+                >
+                  {recurringRules.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {formatExpenseTitle(r.payee, r.description)} (
+                      {formatMinor(r.amount_minor, groupCurrency)}){!r.active ? ' [Stopped]' : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={offline || mutatingRecurringLink}
+                  title={offline ? 'Requires an internet connection' : undefined}
+                  onClick={onLinkRule}
+                >
+                  {mutatingRecurringLink ? 'Linking…' : 'Link'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={mutatingRecurringLink}
+                  onClick={onCloseRecurringPicker}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -335,11 +328,7 @@ export function ItemDetailHeader({
               </button>
             )}
             {!isDeleted && onDuplicate && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => onDuplicate(detail)}
-              >
+              <button type="button" className="btn btn-sm" onClick={() => onDuplicate(detail)}>
                 Duplicate
               </button>
             )}
@@ -367,11 +356,7 @@ export function ItemDetailHeader({
                 }
               }}
             >
-              {mutatingDelete
-                ? 'Working…'
-                : isDeleted
-                  ? 'Restore'
-                  : 'Delete'}
+              {mutatingDelete ? 'Working…' : isDeleted ? 'Restore' : 'Delete'}
             </button>
           </div>
         )}

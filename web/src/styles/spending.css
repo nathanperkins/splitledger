@@ -45,7 +45,10 @@
   min-block-size: 2rem;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
 }
 
 .spending-segmented-btn:hover {
@@ -437,7 +440,9 @@
   border-radius: var(--radius-sm);
   background-color: transparent;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .spending-trends-chart-dynamic .spending-trend-col {
@@ -511,7 +516,9 @@
 .spending-trend-bar {
   display: block;
   inline-size: min(100%, 2.5rem);
-  transition: block-size 180ms ease, background-color 120ms ease;
+  transition:
+    block-size 180ms ease,
+    background-color 120ms ease;
 }
 
 .spending-trend-bar-pos {
@@ -634,4 +641,3 @@
     font-size: 0.7rem;
   }
 }
-

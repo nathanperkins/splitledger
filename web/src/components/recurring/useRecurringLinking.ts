@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  api,
-  type LinkableExpenseDTO,
-  type RecurringRuleDetailDTO,
-} from '../../api/client';
+import { api, type LinkableExpenseDTO, type RecurringRuleDetailDTO } from '../../api/client';
 import { scoreLinkCandidateMatch } from './recurringDetailHelpers';
 
 type RecurringInstance = RecurringRuleDetailDTO['instances'][number];
@@ -76,9 +72,7 @@ export function useRecurringLinking({
         })
         .catch((err) => {
           if (!controller.signal.aborted && seq === linkSeqRef.current) {
-            setLinkError(
-              err instanceof Error ? err.message : 'Failed to load linkable expenses.',
-            );
+            setLinkError(err instanceof Error ? err.message : 'Failed to load linkable expenses.');
             setLinkLoading(false);
           }
         });
@@ -236,9 +230,7 @@ export function useRecurringLinking({
       onMutated();
       triggerReload();
     } catch (err) {
-      setLinkError(
-        err instanceof Error ? err.message : 'Failed to link selected expenses.',
-      );
+      setLinkError(err instanceof Error ? err.message : 'Failed to link selected expenses.');
     } finally {
       setLinking(false);
     }
@@ -271,9 +263,7 @@ export function useRecurringLinking({
       triggerReload();
     } catch (err) {
       if (activeRuleKeyRef.current === keyAtStart) {
-        setUnlinkError(
-          err instanceof Error ? err.message : 'Failed to unlink expense.',
-        );
+        setUnlinkError(err instanceof Error ? err.message : 'Failed to unlink expense.');
       }
     } finally {
       if (activeRuleKeyRef.current === keyAtStart) {

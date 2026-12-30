@@ -57,7 +57,8 @@ export function RecurringUnlinkDialogs({
       >
         <div className="stack-md">
           <p className="hint" style={{ margin: 0 }}>
-            Unlinking never deletes expenses or changes balances and checkpoints. You can re-link them at any time.
+            Unlinking never deletes expenses or changes balances and checkpoints. You can re-link
+            them at any time.
           </p>
 
           {bulkUnlinkError && (
@@ -67,10 +68,7 @@ export function RecurringUnlinkDialogs({
           )}
 
           {selectedInstances.length > 0 && (
-            <ul
-              className="recurring-unlink-preview-list"
-              aria-label="Expenses to unlink"
-            >
+            <ul className="recurring-unlink-preview-list" aria-label="Expenses to unlink">
               {selectedInstances.map((inst) => {
                 const titleParts = splitExpenseDisplay(inst.payee, inst.description);
                 return (
@@ -96,7 +94,8 @@ export function RecurringUnlinkDialogs({
           <div className="recurring-link-footer">
             <div className="recurring-link-footer-meta">
               <span className="card-meta tabular">
-                {selectedInstanceCount} {selectedInstanceCount === 1 ? 'expense' : 'expenses'} selected
+                {selectedInstanceCount} {selectedInstanceCount === 1 ? 'expense' : 'expenses'}{' '}
+                selected
               </span>
             </div>
             <div className="recurring-link-footer-actions">
@@ -134,13 +133,10 @@ export function RecurringUnlinkDialogs({
           unlinkTarget ? (
             <>
               Unlink{' '}
-              <strong>
-                {formatExpenseTitle(unlinkTarget.payee, unlinkTarget.description)}
-              </strong>{' '}
-              ({formatDateWithYear(unlinkTarget.expense_date)},{' '}
-              {formatMinor(unlinkTarget.amount_minor, currency)}) from{' '}
-              <strong>{fullTitle}</strong>? The expense itself and balances are unaffected,
-              and you can re-link it later.
+              <strong>{formatExpenseTitle(unlinkTarget.payee, unlinkTarget.description)}</strong> (
+              {formatDateWithYear(unlinkTarget.expense_date)},{' '}
+              {formatMinor(unlinkTarget.amount_minor, currency)}) from <strong>{fullTitle}</strong>?
+              The expense itself and balances are unaffected, and you can re-link it later.
             </>
           ) : null
         }

@@ -1,10 +1,6 @@
 import type { DragEvent, RefObject } from 'react';
 import type { ImportDraftSummaryDTO } from '../../api/client';
-import {
-  parserModeBadgeClass,
-  SOURCE_LABELS,
-  type DiscardDraftTarget,
-} from './importRowHelpers';
+import { parserModeBadgeClass, SOURCE_LABELS, type DiscardDraftTarget } from './importRowHelpers';
 
 interface ImportUploadCardProps {
   headingId: string;
@@ -48,7 +44,8 @@ export function ImportUploadCard({
       </div>
 
       <div className="alert import-privacy-banner">
-        <strong>Privacy guarantee:</strong> Uploaded CSV/PDF statements are parsed strictly in memory and immediately discarded — raw files are never saved to disk or storage.
+        <strong>Privacy guarantee:</strong> Uploaded CSV/PDF statements are parsed strictly in
+        memory and immediately discarded — raw files are never saved to disk or storage.
       </div>
 
       {uploadError && (
@@ -70,7 +67,8 @@ export function ImportUploadCard({
           Drop a CSV, PDF, or Splitwise JSON file here, or choose a file
         </p>
         <p className="hint" style={{ margin: 0 }}>
-          Up to 10 MiB (CSV/PDF) or 20 MiB (Splitwise JSON). PDFs parse locally first and automatically fall back to Gemini if needed; raw files are never stored.
+          Up to 10 MiB (CSV/PDF) or 20 MiB (Splitwise JSON). PDFs parse locally first and
+          automatically fall back to Gemini if needed; raw files are never stored.
         </p>
         <input
           ref={fileInputRef}
@@ -139,7 +137,8 @@ export function ImportDraftsList({
         </p>
       ) : drafts.length === 0 ? (
         <div className="empty-cycle">
-          No open private drafts for {groupName}. Upload a statement above to start reviewing candidate transactions.
+          No open private drafts for {groupName}. Upload a statement above to start reviewing
+          candidate transactions.
         </div>
       ) : (
         <div className="import-draft-list">
@@ -148,24 +147,16 @@ export function ImportDraftsList({
             const isLoading = loadingDraftId === d.id;
             const label = d.filename_hint || `${SOURCE_LABELS[d.source]} statement`;
             return (
-              <article
-                key={d.id}
-                className={`import-draft-item${isActive ? ' is-active' : ''}`}
-              >
+              <article key={d.id} className={`import-draft-item${isActive ? ' is-active' : ''}`}>
                 <div className="import-draft-item-main">
                   <div className="card-title-row">
                     <span>{label}</span>
-                    <span className="badge badge-accent">
-                      {SOURCE_LABELS[d.source]}
-                    </span>
-                    <span className={parserModeBadgeClass(d.parser_mode)}>
-                      {d.parser_mode}
-                    </span>
+                    <span className="badge badge-accent">{SOURCE_LABELS[d.source]}</span>
+                    <span className={parserModeBadgeClass(d.parser_mode)}>{d.parser_mode}</span>
                     <span className="badge">🔒 Private</span>
                   </div>
                   <div className="card-meta tabular">
-                    {d.uncommitted_rows} open · {d.selected_rows} selected ·{' '}
-                    {d.duplicate_rows}{' '}
+                    {d.uncommitted_rows} open · {d.selected_rows} selected · {d.duplicate_rows}{' '}
                     {d.duplicate_rows === 1 ? 'duplicate' : 'duplicates'}
                     {d.committed_rows > 0 ? ` · ${d.committed_rows} committed` : ''}
                   </div>

@@ -14,10 +14,7 @@ import {
   buildOpenTimeline,
   groupSettledByCheckpoint,
 } from './ledgerFeedHelpers';
-import {
-  ChronologicalLedgerView,
-  LedgerViewMismatchState,
-} from './LedgerChronologicalView';
+import { ChronologicalLedgerView, LedgerViewMismatchState } from './LedgerChronologicalView';
 import { GroupedLedgerView } from './LedgerGroupedView';
 import { useLedgerBulkSelection } from './useLedgerBulkSelection';
 
@@ -102,8 +99,7 @@ export function LedgerFeed({
 }: LedgerFeedProps) {
   const effectiveGroupId = groupId ?? ledger.group_id;
   const isChronological = ledgerView === 'chronological';
-  const loadedView: LedgerViewMode =
-    ledger.view === 'chronological' ? 'chronological' : 'grouped';
+  const loadedView: LedgerViewMode = ledger.view === 'chronological' ? 'chronological' : 'grouped';
   const viewMismatch = loadedView !== ledgerView;
   const bulkEditEnabled = Boolean(effectiveGroupId && onBulkEdited);
 
@@ -140,8 +136,7 @@ export function LedgerFeed({
   const currentCycleOpenTimeline = openTimeline.filter((entry) => !entry.item.is_backdated);
   const backdatedOpenTimeline = openTimeline.filter((entry) => entry.item.is_backdated);
 
-  const hasFilter =
-    searchQuery.trim() !== '' || activeCategory !== 'all' || activeTag !== 'all';
+  const hasFilter = searchQuery.trim() !== '' || activeCategory !== 'all' || activeTag !== 'all';
 
   const settledHistory = groupSettledByCheckpoint(ledger, hasFilter);
 

@@ -119,7 +119,12 @@ export function useGroupSecondaryData({
 
   // Load spending summary and adaptive trend buckets when Spending Periods mode is active.
   useEffect(() => {
-    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending' || spendingView !== 'periods') {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      tab !== 'spending' ||
+      spendingView !== 'periods'
+    ) {
       return;
     }
     const spendingQueryKey = JSON.stringify([
@@ -156,9 +161,7 @@ export function useGroupSecondaryData({
           tag: spendingTag,
           untagged: spendingUntagged,
           involvedOnly: spendingScope === 'group' ? spendingInvolvedOnly : false,
-          includeItems: Boolean(
-            spendingCategory || spendingTag || spendingUntagged,
-          ),
+          includeItems: Boolean(spendingCategory || spendingTag || spendingUntagged),
         },
         controller.signal,
       )
@@ -170,9 +173,7 @@ export function useGroupSecondaryData({
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isSilentSpendingRefresh) {
-          setSpendingError(
-            err instanceof Error ? err.message : 'Failed to load spending summary.',
-          );
+          setSpendingError(err instanceof Error ? err.message : 'Failed to load spending summary.');
           setSpendingLoading(false);
         }
       });
@@ -230,9 +231,7 @@ export function useGroupSecondaryData({
       })
       .catch((err) => {
         if (!controller.signal.aborted && !isSilentRecurringRefresh) {
-          setRecurringError(
-            err instanceof Error ? err.message : 'Failed to load recurring bills.',
-          );
+          setRecurringError(err instanceof Error ? err.message : 'Failed to load recurring bills.');
           setRecurringLoading(false);
         }
       });

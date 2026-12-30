@@ -93,7 +93,11 @@ export function useSpendingViewState({
   const [merchantFetchRetryTick, setMerchantFetchRetryTick] = useState(0);
   const matchingSectionRef = useRef<HTMLElement | null>(null);
   const pendingScrollToMatchingRef = useRef(false);
-  const lastMerchantFetchRef = useRef<{ key: string; refreshTick: number; retryTick: number } | null>(null);
+  const lastMerchantFetchRef = useRef<{
+    key: string;
+    refreshTick: number;
+    retryTick: number;
+  } | null>(null);
 
   const activePeriodKey = getActivePeriodKey(period, month, quarter, year);
   const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
@@ -152,36 +156,28 @@ export function useSpendingViewState({
 
   const sortedCategories = sortSpendingCategories(summary?.by_category);
   const catColorInfo = buildCategoryColorMap(sortedCategories);
-  const maxCatNet = Math.max(
-    1,
-    ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)),
-  );
+  const maxCatNet = Math.max(1, ...sortedCategories.map((c) => Math.max(0, c.net_spend_minor)));
 
   const sortedTags = sortSpendingTags(summary?.by_tag);
-  const maxTagNet = Math.max(
-    1,
-    ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)),
-  );
+  const maxTagNet = Math.max(1, ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)));
 
   const hasBreakdownFilter = Boolean(
     activeCategory || activeTag || activeUntagged || activeMerchantKey || selectedDay,
   );
   const hasActiveFilter = Boolean(
     activeCategory ||
-      activeTag ||
-      activeUntagged ||
-      effectiveInvolvedOnly ||
-      activeMerchantKey ||
-      selectedDay,
+    activeTag ||
+    activeUntagged ||
+    effectiveInvolvedOnly ||
+    activeMerchantKey ||
+    selectedDay,
   );
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
   const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
   const displayedCategories =
     activeCategory &&
-    !availableCategories.some(
-      (cat) => cat.toLowerCase() === activeCategory.toLowerCase(),
-    )
+    !availableCategories.some((cat) => cat.toLowerCase() === activeCategory.toLowerCase())
       ? [activeCategory, ...availableCategories]
       : availableCategories;
   const displayedTags =
@@ -203,12 +199,11 @@ export function useSpendingViewState({
   );
   const summaryMatchesPeriod = Boolean(
     summary &&
-      summary.group_id === groupId &&
-      (summary.period ?? 'month') === period &&
-      summary.month === activePeriodKey,
+    summary.group_id === groupId &&
+    (summary.period ?? 'month') === period &&
+    summary.month === activePeriodKey,
   );
-  const summaryHasItems =
-    summaryMatchesFilters && Array.isArray(summary?.items);
+  const summaryHasItems = summaryMatchesFilters && Array.isArray(summary?.items);
   const needMerchantItemsFetch =
     viewMode === 'periods' &&
     Boolean(groupId) &&
@@ -305,8 +300,7 @@ export function useSpendingViewState({
 
   const selectedMerchantName =
     activeMerchantKey && summaryMatchesFilters
-      ? (summary?.top_merchants.find((m) => m.merchant_key === activeMerchantKey)
-          ?.display_name ??
+      ? (summary?.top_merchants.find((m) => m.merchant_key === activeMerchantKey)?.display_name ??
         (selectedMerchantLabel || activeMerchantKey))
       : selectedMerchantLabel || activeMerchantKey;
 

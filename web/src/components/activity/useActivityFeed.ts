@@ -47,7 +47,10 @@ export function useActivityFeed({
   const [retryTick, setRetryTick] = useState(0);
   const [error, setError] = useState('');
   const [hasMore, setHasMore] = useState(false);
-  const [nextCursor, setNextCursor] = useState<{ beforeCreatedAt: string; beforeId: string } | null>(null);
+  const [nextCursor, setNextCursor] = useState<{
+    beforeCreatedAt: string;
+    beforeId: string;
+  } | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [serverActorOptions, setServerActorOptions] = useState<ActivityActorOptionDTO[]>([]);
   const [serverMonthOptions, setServerMonthOptions] = useState<string[]>([]);
@@ -145,9 +148,7 @@ export function useActivityFeed({
           return;
         }
         if (!isSilentRefresh) {
-          setError(
-            err instanceof Error ? err.message : 'Failed to load activity log.',
-          );
+          setError(err instanceof Error ? err.message : 'Failed to load activity log.');
           hasLoadedOnceRef.current = true;
           setHasLoadedOnce(true);
           setLoading(false);
@@ -232,10 +233,7 @@ export function useActivityFeed({
             name: m.name.trim() || m.id,
             isHistorical: false,
           }));
-    if (
-      filters.actorId !== 'all' &&
-      !options.some((opt) => opt.id === filters.actorId)
-    ) {
+    if (filters.actorId !== 'all' && !options.some((opt) => opt.id === filters.actorId)) {
       return [
         ...options,
         {
@@ -325,9 +323,7 @@ export function useActivityFeed({
         if (controller.signal.aborted) {
           return;
         }
-        setLoadMoreError(
-          err instanceof Error ? err.message : 'Failed to load older activity.',
-        );
+        setLoadMoreError(err instanceof Error ? err.message : 'Failed to load older activity.');
         setLoadingMore(false);
       });
   };

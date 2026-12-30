@@ -46,9 +46,7 @@ export function ItemDetailLineItems({
                 ? 'Split proportionally across assigned items'
                 : 'Proportional charge'
               : detail.split_mode === 'itemized' && it.assigned_user_ids.length > 0
-                ? it.assigned_user_ids
-                    .map((id) => memberNameById[id] ?? id)
-                    .join(', ')
+                ? it.assigned_user_ids.map((id) => memberNameById[id] ?? id).join(', ')
                 : detail.split_mode === 'personal'
                   ? `Personal (${formatMinor(0, groupCurrency)} balance impact)`
                   : `Split via group rule (${detail.split_mode})`;
@@ -57,9 +55,7 @@ export function ItemDetailLineItems({
                 <td>
                   <div className="flex-wrap">
                     <span>{it.name}</span>
-                    {isProp && (
-                      <span className="badge">Proportional</span>
-                    )}
+                    {isProp && <span className="badge">Proportional</span>}
                     {it.category &&
                       (isProp ||
                         it.category.toLowerCase() !== (detail.category || '').toLowerCase()) && (
@@ -71,9 +67,7 @@ export function ItemDetailLineItems({
                   {refInfo && (anyItemRefunded || detail.refunds.length > 0) && (
                     <div style={{ marginTop: '0.2rem' }}>
                       {refInfo.remaining_quantity === 0 ? (
-                        <span className="badge badge-ok">
-                          Refunded (0 remaining)
-                        </span>
+                        <span className="badge badge-ok">Refunded (0 remaining)</span>
                       ) : refInfo.refunded_quantity > 0 ? (
                         <span className="badge badge-warn">
                           {refInfo.remaining_quantity} of {refInfo.quantity} remaining

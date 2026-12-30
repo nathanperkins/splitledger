@@ -1,14 +1,6 @@
 import type { MutableRefObject, RefObject, FormEvent } from 'react';
-import {
-  api,
-  type ExpenseDetailDTO,
-  type GroupDetailDTO,
-} from '../../api/client';
-import {
-  formatMinor,
-  parseDecimalToMinor,
-  type SupportedCurrency,
-} from '../../lib/money';
+import { api, type ExpenseDetailDTO, type GroupDetailDTO } from '../../api/client';
+import { formatMinor, parseDecimalToMinor, type SupportedCurrency } from '../../lib/money';
 import { isNetworkError } from '../../lib/offlineCache';
 import {
   enqueueExpense,
@@ -18,11 +10,7 @@ import {
 } from '../../lib/offlineQueue';
 import type { RecurringFrequency } from '../../lib/recurring';
 import { compileMetadataDraft, type MetadataPairRow } from './MetadataPairsEditor';
-import {
-  compileSplitDraft,
-  compileStoredItems,
-  type SplitDraftState,
-} from './SplitEditor';
+import { compileSplitDraft, compileStoredItems, type SplitDraftState } from './SplitEditor';
 import { parseTagsText } from './TagsAutocompleteInput';
 
 export interface UseAddExpenseSubmitParams {
@@ -183,10 +171,7 @@ export function useAddExpenseSubmit({
             body.split_mode === 'exact' &&
             Boolean(body.exact_minor && Object.keys(body.exact_minor).length > 0);
           if (isExactForeign && activeRate) {
-            queueLocally(
-              { ...body, fx_rate: activeRate, fx_rate_date: expenseDate },
-              false,
-            );
+            queueLocally({ ...body, fx_rate: activeRate, fx_rate_date: expenseDate }, false);
             return;
           }
           const fallbackFxPending = isForeign && !hasManualRate;
@@ -248,19 +233,23 @@ export function useAddExpenseSubmit({
 
     const targetGroupId = group.id;
     const fxPayload =
-      isForeign && hasManualRate
-        ? { fx_rate: manualRate.trim(), fx_rate_date: expenseDate }
-        : {};
+      isForeign && hasManualRate ? { fx_rate: manualRate.trim(), fx_rate_date: expenseDate } : {};
 
     if (isForeign && !itemized && splitDraft.includeItems) {
       setMoreOptionsOpen(true);
-      setError(`Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`);
+      setError(
+        `Clear line items before using a foreign currency (line items are only supported in ${groupCurrency}).`,
+      );
       return;
     }
 
     if (!overrideSplit) {
       let storedItemsPayload:
-        | { items: NonNullable<ReturnType<typeof compileStoredItems>['items']>; tax_minor: number; tip_minor: number }
+        | {
+            items: NonNullable<ReturnType<typeof compileStoredItems>['items']>;
+            tax_minor: number;
+            tip_minor: number;
+          }
         | undefined;
       if (splitDraft.includeItems && !isForeign) {
         const stored = compileStoredItems(splitDraft, groupCurrency);

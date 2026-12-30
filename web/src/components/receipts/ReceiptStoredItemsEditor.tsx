@@ -1,19 +1,10 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { GroupDetailDTO, ScanReceiptResponse } from '../../api/client';
-import {
-  computeDraftCategoryBreakdown,
-  resolveCategoryIcon,
-} from '../../lib/categories';
+import { computeDraftCategoryBreakdown, resolveCategoryIcon } from '../../lib/categories';
 import { formatMinor, parseSignedDecimalToMinor } from '../../lib/money';
 import type { ParsedReceiptItem } from '../../lib/receiptSplit';
-import {
-  applyItemAmountInputChange,
-  type SplitMode,
-} from '../expenses/SplitEditor';
-import {
-  splitModeLabel,
-  type DraftReceiptItem,
-} from './scanReceiptHelpers';
+import { applyItemAmountInputChange, type SplitMode } from '../expenses/SplitEditor';
+import { splitModeLabel, type DraftReceiptItem } from './scanReceiptHelpers';
 
 interface ReceiptStoredItemsEditorProps {
   group: GroupDetailDTO;
@@ -119,9 +110,7 @@ export function ReceiptStoredItemsEditor({
             const parentLabel = category || scan?.suggested_category || 'Other';
             return (
               <fieldset key={row.key} className="itemized-row-card fieldset-plain">
-                <legend className="visually-hidden">
-                  {itemLabel} details and options
-                </legend>
+                <legend className="visually-hidden">{itemLabel} details and options</legend>
                 <div className="itemized-row-top">
                   <input
                     type="text"
@@ -133,9 +122,7 @@ export function ReceiptStoredItemsEditor({
                     value={row.name}
                     onChange={(e) =>
                       setItems((prev) =>
-                        prev.map((r) =>
-                          r.key === row.key ? { ...r, name: e.target.value } : r,
-                        ),
+                        prev.map((r) => (r.key === row.key ? { ...r, name: e.target.value } : r)),
                       )
                     }
                   />
@@ -162,9 +149,7 @@ export function ReceiptStoredItemsEditor({
                           `Switched "${itemLabel}" to Proportional and cleared its category.`,
                         );
                       }
-                      setItems((prev) =>
-                        prev.map((r) => (r.key === row.key ? updated : r)),
-                      );
+                      setItems((prev) => prev.map((r) => (r.key === row.key ? updated : r)));
                     }}
                   />
                   <input
@@ -190,9 +175,7 @@ export function ReceiptStoredItemsEditor({
                     className="btn btn-sm btn-ghost"
                     aria-label={`Remove ${itemLabel}`}
                     disabled={saving || scanning}
-                    onClick={() =>
-                      setItems((prev) => prev.filter((r) => r.key !== row.key))
-                    }
+                    onClick={() => setItems((prev) => prev.filter((r) => r.key !== row.key))}
                   >
                     ×
                   </button>
@@ -213,18 +196,12 @@ export function ReceiptStoredItemsEditor({
                             if (r.key !== row.key) {
                               return r;
                             }
-                            const parsedRow = parseSignedDecimalToMinor(
-                              r.dollars,
-                              groupCurrency,
-                            );
+                            const parsedRow = parseSignedDecimalToMinor(r.dollars, groupCurrency);
                             const nextCat =
-                              nextMode === 'proportional' &&
-                              parsedRow !== null &&
-                              parsedRow < 0
+                              nextMode === 'proportional' && parsedRow !== null && parsedRow < 0
                                 ? ''
                                 : nextMode === 'assigned' &&
-                                    r.category.trim().toLowerCase() ===
-                                      parentLabel.toLowerCase()
+                                    r.category.trim().toLowerCase() === parentLabel.toLowerCase()
                                   ? ''
                                   : r.category;
                             return {
@@ -240,9 +217,7 @@ export function ReceiptStoredItemsEditor({
                       <option value="assigned">Item</option>
                       <option value="proportional">Proportional</option>
                     </select>
-                    {isProp && (
-                      <span className="hint">Discount or fee</span>
-                    )}
+                    {isProp && <span className="hint">Discount or fee</span>}
                   </div>
                   {group.categories.length > 0 && (
                     <select
@@ -259,15 +234,11 @@ export function ReceiptStoredItemsEditor({
                       }
                     >
                       <option value="">
-                        {isProp
-                          ? 'Spread proportionally'
-                          : `Same as receipt (${parentLabel})`}
+                        {isProp ? 'Spread proportionally' : `Same as receipt (${parentLabel})`}
                       </option>
                       {!isNegProp &&
                         group.categories
-                          .filter(
-                            (c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase(),
-                          )
+                          .filter((c) => isProp || c.toLowerCase() !== parentLabel.toLowerCase())
                           .map((cat) => (
                             <option key={cat} value={cat}>
                               {resolveCategoryIcon(cat, group.category_icons)} {cat}

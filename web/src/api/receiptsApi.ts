@@ -15,16 +15,13 @@ export const receiptsApi = {
     for (const f of list) {
       formData.append('file', f);
     }
-    const res = await safeFetch(
-      `/api/groups/${encodeURIComponent(groupId)}/receipts/scan`,
-      {
-        method: 'POST',
-        body: formData,
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: options?.signal,
-      },
-    );
+    const res = await safeFetch(`/api/groups/${encodeURIComponent(groupId)}/receipts/scan`, {
+      method: 'POST',
+      body: formData,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: options?.signal,
+    });
     if (!res.ok) {
       throw await readApiError(res, `Receipt scan failed (HTTP ${res.status})`);
     }

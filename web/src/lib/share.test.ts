@@ -12,10 +12,7 @@ describe('buildShareUrl', () => {
       'https://ledger.example.com/groups/g-1/expenses/e-1',
     );
     assert.equal(
-      buildShareUrl(
-        { kind: 'expense', groupId: 'g-1', expenseId: 'e-1', refundId: 'r-1' },
-        origin,
-      ),
+      buildShareUrl({ kind: 'expense', groupId: 'g-1', expenseId: 'e-1', refundId: 'r-1' }, origin),
       'https://ledger.example.com/groups/g-1/expenses/e-1?refund=r-1',
     );
     assert.equal(

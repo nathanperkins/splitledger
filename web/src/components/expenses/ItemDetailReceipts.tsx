@@ -47,12 +47,7 @@ export function ItemDetailReceipts({
           !isPdfAtt(rawAtts[0]) &&
           !failedAttachmentIds[rawAtts[0].attachment_id] &&
           !isDeleted && (
-            <a
-              href={singleUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hint"
-            >
+            <a href={singleUrl} target="_blank" rel="noopener noreferrer" className="hint">
               Open full image ↗
             </a>
           )}
@@ -84,12 +79,7 @@ export function ItemDetailReceipts({
                     </span>
                     <span className="hint">{att.attachment_id}</span>
                   </div>
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-sm"
-                  >
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
                     Download PDF ↗
                   </a>
                 </div>
@@ -119,7 +109,8 @@ export function ItemDetailReceipts({
                   />
                 </button>
                 <span className="hint">
-                  {rawAtts.length > 1 ? `Page ${idx + 1} — ` : ''}Click thumbnail to inspect full receipt photo.
+                  {rawAtts.length > 1 ? `Page ${idx + 1} — ` : ''}Click thumbnail to inspect full
+                  receipt photo.
                 </span>
               </div>
             );
@@ -193,12 +184,7 @@ export function ItemDetailReceiptLightbox({
         <div className="form-actions">
           {imageAtts.length > 1 && (
             <div className="flex-wrap" style={{ marginInlineEnd: 'auto' }}>
-              <button
-                type="button"
-                className="btn"
-                disabled={safeIdx <= 0}
-                onClick={onPrev}
-              >
+              <button type="button" className="btn" disabled={safeIdx <= 0} onClick={onPrev}>
                 ← Prev
               </button>
               <span className="hint mono" aria-live="polite">
@@ -215,20 +201,11 @@ export function ItemDetailReceiptLightbox({
             </div>
           )}
           {!activeFailed && previewUrl && (
-            <a
-              href={previewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn"
-            >
+            <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="btn">
               Open in new tab ↗
             </a>
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onClose}
-          >
+          <button type="button" className="btn btn-primary" onClick={onClose}>
             Done
           </button>
         </div>

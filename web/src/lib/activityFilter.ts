@@ -152,10 +152,7 @@ export interface IndexedActivity {
   searchText: string;
 }
 
-function appendSafeJsonSearchParts(
-  rawJson: string | undefined,
-  parts: string[],
-): void {
+function appendSafeJsonSearchParts(rawJson: string | undefined, parts: string[]): void {
   if (!rawJson || !rawJson.trim()) {
     return;
   }
@@ -213,9 +210,7 @@ function buildActivitySearchText(
   return parts.join('\n');
 }
 
-export function buildActivityFilterIndex(
-  activities: readonly ActivityLogDTO[],
-): IndexedActivity[] {
+export function buildActivityFilterIndex(activities: readonly ActivityLogDTO[]): IndexedActivity[] {
   return activities.map((activity) => ({
     activity,
     category: getActivityCategory(activity),

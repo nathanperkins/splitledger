@@ -117,7 +117,8 @@ export function RecurringEditForm({
       </div>
 
       <div className="alert alert-warn" style={{ margin: 0 }}>
-        Non-retroactive: changes apply only to future occurrences and never modify previously posted expenses.
+        Non-retroactive: changes apply only to future occurrences and never modify previously posted
+        expenses.
       </div>
 
       {saveError && (
@@ -155,10 +156,7 @@ export function RecurringEditForm({
       <div className="form-row-2">
         {(() => {
           const effectiveCat = editCategory || rule.category || 'Other';
-          const inheritedIcon = resolveCategoryIcon(
-            effectiveCat,
-            groupCategoryIcons,
-          );
+          const inheritedIcon = resolveCategoryIcon(effectiveCat, groupCategoryIcons);
           return (
             <EmojiField
               id={iconId}
@@ -320,12 +318,7 @@ export function RecurringEditForm({
       </div>
 
       <div className="flex-wrap" style={{ justifyContent: 'flex-end' }}>
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={saving}
-          onClick={onRequestCancel}
-        >
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={onRequestCancel}>
           Cancel
         </button>
         <button

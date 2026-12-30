@@ -43,8 +43,7 @@ export function useDuplicateCheck({
   const normPayee = payee.trim();
   const normDesc = description.trim();
   const normDate = expenseDate.trim();
-  const validAmount =
-    amountMinor !== null && Number.isFinite(amountMinor) && amountMinor > 0;
+  const validAmount = amountMinor !== null && Number.isFinite(amountMinor) && amountMinor > 0;
   const canCheck =
     enabled &&
     (normPayee.length >= 1 || normDesc.length >= 1) &&
@@ -375,7 +374,10 @@ export function ReplaceExpenseConfirmPanel({
   if (incoming.preservesMetadata) {
     preservedParts.push(hasMetadata ? 'existing metadata' : 'metadata');
   }
-  if (hasReceipt && (!receiptOption || (receiptOption.kind === 'keep_existing' && !receiptOption.replace))) {
+  if (
+    hasReceipt &&
+    (!receiptOption || (receiptOption.kind === 'keep_existing' && !receiptOption.replace))
+  ) {
     preservedParts.push('existing receipt photo');
   }
 
@@ -463,11 +465,7 @@ export function ReplaceExpenseConfirmPanel({
       {preview && !previewError && (
         <div
           className={`preview-box ${
-            activeAdj
-              ? 'preview-box-warn'
-              : removesAdj
-                ? 'preview-box-ok'
-                : ''
+            activeAdj ? 'preview-box-warn' : removesAdj ? 'preview-box-ok' : ''
           }`}
         >
           {activeAdj ? (
@@ -478,12 +476,14 @@ export function ReplaceExpenseConfirmPanel({
               </strong>
               <span className="tabular">
                 Already settled{' '}
-                <strong>{formatMinor(activeAdj.already_settled_total_minor, existing.currency)}</strong> → Updated to{' '}
-                <strong>{formatMinor(activeAdj.updated_total_minor, existing.currency)}</strong> → Will settle next{' '}
+                <strong>
+                  {formatMinor(activeAdj.already_settled_total_minor, existing.currency)}
+                </strong>{' '}
+                → Updated to{' '}
+                <strong>{formatMinor(activeAdj.updated_total_minor, existing.currency)}</strong> →
+                Will settle next{' '}
                 <strong
-                  className={
-                    activeAdj.will_settle_next_delta_minor >= 0 ? 'tone-pos' : 'tone-neg'
-                  }
+                  className={activeAdj.will_settle_next_delta_minor >= 0 ? 'tone-pos' : 'tone-neg'}
                 >
                   {formatSignedMinor(activeAdj.will_settle_next_delta_minor, existing.currency)}
                 </strong>
@@ -509,9 +509,9 @@ export function ReplaceExpenseConfirmPanel({
 
       {itemizedWillClear && (
         <div className="alert alert-warn" role="status">
-          <strong>Itemized split:</strong> This expense currently has{' '}
-          {existing.items.length} line {existing.items.length === 1 ? 'item' : 'items'}.
-          Replacing with a non-itemized split will clear those line items (unless blocked by active item refunds).
+          <strong>Itemized split:</strong> This expense currently has {existing.items.length} line{' '}
+          {existing.items.length === 1 ? 'item' : 'items'}. Replacing with a non-itemized split will
+          clear those line items (unless blocked by active item refunds).
         </div>
       )}
 

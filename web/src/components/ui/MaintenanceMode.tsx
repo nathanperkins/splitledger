@@ -100,7 +100,11 @@ export function getEtaStatus(
 }
 
 function computePreviewEta(startedAt: string | null | undefined, minutes: number): string | null {
-  if (!Number.isInteger(minutes) || minutes < MIN_DURATION_MINUTES || minutes > MAX_DURATION_MINUTES) {
+  if (
+    !Number.isInteger(minutes) ||
+    minutes < MIN_DURATION_MINUTES ||
+    minutes > MAX_DURATION_MINUTES
+  ) {
     return null;
   }
   const baseMs = startedAt ? Date.parse(startedAt) : Date.now();
@@ -146,7 +150,10 @@ export function MaintenanceSplash({
 
   return (
     <main className="auth-shell">
-      <article className="card auth-card maintenance-splash-card" aria-labelledby="maintenance-heading">
+      <article
+        className="card auth-card maintenance-splash-card"
+        aria-labelledby="maintenance-heading"
+      >
         <div className="brand-link">
           <img className="brand-mark" src="/icon.svg" alt="" width={32} height={32} />
           <div>
@@ -295,9 +302,7 @@ export function MaintenanceAdminBanner({
           <span className="maintenance-banner-sub">Non-admin users are blocked</span>
         </div>
 
-        {maintenance.message && (
-          <p className="maintenance-banner-note">{maintenance.message}</p>
-        )}
+        {maintenance.message && <p className="maintenance-banner-note">{maintenance.message}</p>}
 
         <div className="maintenance-banner-meta">
           {startedLabel && (
@@ -330,12 +335,7 @@ export function MaintenanceAdminBanner({
         <button type="button" className="btn btn-sm" disabled={busy} onClick={onEdit}>
           Edit
         </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-danger"
-          disabled={busy}
-          onClick={onTurnOff}
-        >
+        <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={onTurnOff}>
           {busy ? 'Turning off…' : 'Turn off'}
         </button>
       </div>
@@ -470,10 +470,7 @@ function MaintenanceControlForm({
   const messageHintId = useId();
 
   const parsedDuration = Number(durationStr);
-  const previewEta = computePreviewEta(
-    isEnabled ? maintenance?.started_at : null,
-    parsedDuration,
-  );
+  const previewEta = computePreviewEta(isEnabled ? maintenance?.started_at : null, parsedDuration);
   const startedLabel = isEnabled ? formatMaintenanceTimestamp(maintenance?.started_at) : null;
 
   const handleSave = async (e: FormEvent) => {
@@ -487,7 +484,9 @@ function MaintenanceControlForm({
       parsedDuration < MIN_DURATION_MINUTES ||
       parsedDuration > MAX_DURATION_MINUTES
     ) {
-      setError(`Expected duration must be a whole number between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES} minutes.`);
+      setError(
+        `Expected duration must be a whole number between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES} minutes.`,
+      );
       return;
     }
     const trimmedMsg = message.trim();
@@ -537,8 +536,8 @@ function MaintenanceControlForm({
 
       {isEnabled && startedLabel && (
         <div className="alert alert-warn">
-          <strong>Active since {startedLabel}.</strong> Editing duration or message keeps this
-          start time and recalculates the ETA.
+          <strong>Active since {startedLabel}.</strong> Editing duration or message keeps this start
+          time and recalculates the ETA.
         </div>
       )}
 
@@ -602,7 +601,10 @@ function MaintenanceControlForm({
         </span>
       </div>
 
-      <div className="flex-between" style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--color-border)' }}>
+      <div
+        className="flex-between"
+        style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--color-border)' }}
+      >
         {isEnabled ? (
           <button
             type="button"
@@ -620,11 +622,7 @@ function MaintenanceControlForm({
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy
-              ? 'Saving…'
-              : isEnabled
-                ? 'Save Changes'
-                : 'Turn On Maintenance'}
+            {busy ? 'Saving…' : isEnabled ? 'Save Changes' : 'Turn On Maintenance'}
           </button>
         </div>
       </div>

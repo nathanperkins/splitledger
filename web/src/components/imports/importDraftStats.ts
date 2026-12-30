@@ -1,8 +1,4 @@
-import type {
-  GroupMemberDTO,
-  ImportDraftDTO,
-  ImportDraftRowDTO,
-} from '../../api/client';
+import type { GroupMemberDTO, ImportDraftDTO, ImportDraftRowDTO } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import {
   isRowDirty,
@@ -44,7 +40,8 @@ export function computeDraftStats(
     const isSelected = local ? local.selected : row.selected;
     const isRefund = local ? local.isRefund : row.is_refund;
     const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
-    const isReplace = !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
+    const isReplace =
+      !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
     if (isSettlement) {
       settlementsTotal += 1;
     } else if (isRefund) {
@@ -104,9 +101,7 @@ export function computeDraftStats(
             (local ? formatExpenseTitle(local.payee, local.description) : '') ||
             formatExpenseTitle(row.payee, row.description),
           targetTitle:
-            row.replace_expense_description ||
-            row.duplicate_of_description ||
-            'existing expense',
+            row.replace_expense_description || row.duplicate_of_description || 'existing expense',
         });
       } else {
         selectedNewExpenses += 1;
@@ -122,7 +117,8 @@ export function computeDraftStats(
     selectedReplacements,
     selectedRefunds,
     selectedSettlements,
-    selectedTotal: selectedNewExpenses + selectedReplacements + selectedRefunds + selectedSettlements,
+    selectedTotal:
+      selectedNewExpenses + selectedReplacements + selectedRefunds + selectedSettlements,
     selectedStubIds,
     replacementTargets,
     expensesTotal,
@@ -146,7 +142,8 @@ export function filterDraftRows(
     const local = rowForms[row.id];
     const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
     const isRefund = local ? local.isRefund : row.is_refund;
-    const isDup = Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
+    const isDup =
+      Boolean(row.duplicate_of_expense_id) || row.duplicate_reason === 'existing_settlement';
     if (filterMode === 'settlements') {
       return isSettlement;
     }

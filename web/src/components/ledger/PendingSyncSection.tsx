@@ -62,10 +62,7 @@ export function PendingSyncSection({
   const anySyncing = syncing || items.some((item) => item.status === 'syncing');
 
   return (
-    <section
-      className="card pending-sync-card"
-      aria-labelledby="pending-sync-heading"
-    >
+    <section className="card pending-sync-card" aria-labelledby="pending-sync-heading">
       <div className="pending-sync-header">
         <div>
           <h2 id="pending-sync-heading" className="pending-sync-title">
@@ -91,17 +88,12 @@ export function PendingSyncSection({
 
       <ul className="pending-sync-list">
         {items.map((item) => {
-          const title =
-            item.summary.description || item.summary.payee || 'Untitled expense';
-          const showPayeeSub =
-            Boolean(item.summary.description) && Boolean(item.summary.payee);
+          const title = item.summary.description || item.summary.payee || 'Untitled expense';
+          const showPayeeSub = Boolean(item.summary.description) && Boolean(item.summary.payee);
           const itemCurrency = normalizeCurrency(item.summary.currency);
           const formattedAmount = formatMinor(item.summary.amountMinor, itemCurrency);
-          const dateLabel = item.summary.date
-            ? formatShortDate(item.summary.date)
-            : '';
-          const splitLabel =
-            SPLIT_MODE_LABELS[item.summary.splitMode] ?? item.summary.splitMode;
+          const dateLabel = item.summary.date ? formatShortDate(item.summary.date) : '';
+          const splitLabel = SPLIT_MODE_LABELS[item.summary.splitMode] ?? item.summary.splitMode;
           const isItemSyncing = item.status === 'syncing';
 
           return (
@@ -112,12 +104,8 @@ export function PendingSyncSection({
               <div className="pending-sync-main">
                 <div className="pending-sync-topline">
                   <span className="pending-sync-item-title">{title}</span>
-                  <span className={statusBadgeClass(item.status)}>
-                    {statusLabel(item.status)}
-                  </span>
-                  {item.fxPending && (
-                    <span className="badge badge-fx">FX rate on sync</span>
-                  )}
+                  <span className={statusBadgeClass(item.status)}>{statusLabel(item.status)}</span>
+                  {item.fxPending && <span className="badge badge-fx">FX rate on sync</span>}
                 </div>
                 <div className="pending-sync-meta">
                   {showPayeeSub && <span>{item.summary.payee}</span>}
@@ -137,9 +125,7 @@ export function PendingSyncSection({
               </div>
 
               <div className="pending-sync-side">
-                <span className="pending-sync-amount mono tabular">
-                  {formattedAmount}
-                </span>
+                <span className="pending-sync-amount mono tabular">{formattedAmount}</span>
                 <div className="pending-sync-actions">
                   <button
                     type="button"
@@ -216,8 +202,8 @@ export function OfflineSignOutConfirmDialog({
           discard them before signing out.
         </p>
         <p className="hint" style={{ margin: 0 }}>
-          If a different account signs in on this browser, queued expenses from your account will
-          be cleared automatically.
+          If a different account signs in on this browser, queued expenses from your account will be
+          cleared automatically.
         </p>
         <div className="pending-sync-signout-actions">
           <button
@@ -237,12 +223,7 @@ export function OfflineSignOutConfirmDialog({
           >
             Discard &amp; sign out
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={busy}
-            onClick={onCancel}
-          >
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         </div>

@@ -137,7 +137,8 @@ export function AppMainContent({
         ) : (
           <section className="card stack-sm" style={{ textAlign: 'center', padding: '2rem 1rem' }}>
             <p className="muted" style={{ margin: 0 }}>
-              You aren&apos;t in any groups yet. Create your first group to start tracking shared expenses.
+              You aren&apos;t in any groups yet. Create your first group to start tracking shared
+              expenses.
             </p>
             <div>
               <button
@@ -169,9 +170,7 @@ export function AppMainContent({
             groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
           }
           suggestedMetadataKeys={
-            groupSuggestions?.groupId === syncedGroup.id
-              ? groupSuggestions.metadataKeys
-              : []
+            groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
           }
           recurringRules={syncedRecurringRules}
           currentUserId={user.id}
@@ -226,7 +225,12 @@ export function AppMainContent({
           onInitialEditConsumed={() => nav.setRecurringInitialEdit(false)}
           onBack={nav.handleBackFromRecurring}
           onOpenExpense={(expenseId) =>
-            nav.handleOpenExpense(expenseId, 'recurring', undefined, nav.selectedRecurringRuleId ?? undefined)
+            nav.handleOpenExpense(
+              expenseId,
+              'recurring',
+              undefined,
+              nav.selectedRecurringRuleId ?? undefined,
+            )
           }
           onConfirmRecurring={actions.handleConfirmRecurring}
           onSkipRecurring={actions.handleSkipRecurring}
@@ -387,7 +391,9 @@ export function AppMainContent({
                           ? spendingNav.spendingQuarter
                           : spendingNav.spendingYear)) &&
                   Boolean(spending.involved_only) ===
-                    (spendingNav.spendingScope === 'group' ? spendingNav.spendingInvolvedOnly : false)
+                    (spendingNav.spendingScope === 'group'
+                      ? spendingNav.spendingInvolvedOnly
+                      : false)
                     ? spending
                     : null
                 }
@@ -414,9 +420,7 @@ export function AppMainContent({
                 onOpenSettlement={(cpId) => nav.handleOpenSettlement(cpId, 'activity')}
                 onViewLedger={() => nav.switchTab('ledger')}
                 onViewRecurring={nav.handleViewRecurring}
-                onOpenRecurring={(rid) =>
-                  nav.handleOpenRecurring(rid, { origin: 'activity' })
-                }
+                onOpenRecurring={(rid) => nav.handleOpenRecurring(rid, { origin: 'activity' })}
                 offline={isOffline}
               />
             </div>
@@ -431,9 +435,7 @@ export function AppMainContent({
                   draftsLoading={importDraftsLoading}
                   draftsError={importDraftsError}
                   suggestedTags={
-                    groupSuggestions?.groupId === syncedGroup.id
-                      ? groupSuggestions.tags
-                      : knownTags
+                    groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
                   }
                   suggestedMetadataKeys={
                     groupSuggestions?.groupId === syncedGroup.id
@@ -460,9 +462,7 @@ export function AppMainContent({
                   group={syncedGroup}
                   currentUserId={user.id}
                   suggestedTags={
-                    groupSuggestions?.groupId === syncedGroup.id
-                      ? groupSuggestions.tags
-                      : knownTags
+                    groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
                   }
                   recurringRules={syncedRecurringRules}
                   recurringLoading={recurringLoading}
@@ -470,7 +470,9 @@ export function AppMainContent({
                   onOpenRecurring={(rid, opts) =>
                     nav.handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
                   }
-                  onStopRecurring={(rule) => actions.setStopConfirmTarget({ rule, source: 'recurring' })}
+                  onStopRecurring={(rule) =>
+                    actions.setStopConfirmTarget({ rule, source: 'recurring' })
+                  }
                   onRecurringCreated={onBumpMutationRefresh}
                   busyRecurringIds={actions.busyRecurringIds}
                   offline={isOffline}

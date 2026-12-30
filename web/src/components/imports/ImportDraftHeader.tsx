@@ -1,9 +1,5 @@
 import type { RefObject } from 'react';
-import type {
-  ImportDraftDTO,
-  ImportDraftRowDTO,
-  SplitwiseBalancePreview,
-} from '../../api/client';
+import type { ImportDraftDTO, ImportDraftRowDTO, SplitwiseBalancePreview } from '../../api/client';
 import { formatMinor } from '../../lib/money';
 import {
   parserModeBadgeClass,
@@ -32,8 +28,7 @@ export function ImportCommitBanner({
           <>
             Committed{' '}
             <strong>
-              {commitSuccess.expenses} new{' '}
-              {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
+              {commitSuccess.expenses} new {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
             </strong>
             ,{' '}
             <strong>
@@ -60,8 +55,7 @@ export function ImportCommitBanner({
           <>
             Committed{' '}
             <strong>
-              {commitSuccess.expenses}{' '}
-              {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
+              {commitSuccess.expenses} {commitSuccess.expenses === 1 ? 'expense' : 'expenses'}
             </strong>
             {commitSuccess.refunds > 0 || commitSuccess.settlements === 0 ? (
               <>
@@ -86,11 +80,7 @@ export function ImportCommitBanner({
         )}
         {commitSuccess.cleared ? ' Draft is now fully committed.' : ''}
       </span>
-      <button
-        type="button"
-        className="btn btn-primary btn-sm"
-        onClick={onViewLedger}
-      >
+      <button type="button" className="btn btn-primary btn-sm" onClick={onViewLedger}>
         View Ledger
       </button>
     </div>
@@ -152,9 +142,7 @@ export function ImportDraftHeader({
             >
               {activeDraft.filename_hint || `${SOURCE_LABELS[activeDraft.source]} statement`}
             </h2>
-            <span className="badge badge-accent">
-              {SOURCE_LABELS[activeDraft.source]}
-            </span>
+            <span className="badge badge-accent">{SOURCE_LABELS[activeDraft.source]}</span>
             <span className={parserModeBadgeClass(activeDraft.parser_mode)}>
               {activeDraft.parser_mode}
             </span>
@@ -162,13 +150,10 @@ export function ImportDraftHeader({
           </div>
           <div className="flex-wrap tabular">
             <span className="badge">{draftStats.total} total</span>
-            <span className="badge badge-accent">
-              {draftStats.selectedTotal} selected
-            </span>
+            <span className="badge badge-accent">{draftStats.selectedTotal} selected</span>
             {draftStats.duplicates > 0 && (
               <span className="badge badge-warn">
-                {draftStats.duplicates}{' '}
-                {draftStats.duplicates === 1 ? 'duplicate' : 'duplicates'}
+                {draftStats.duplicates} {draftStats.duplicates === 1 ? 'duplicate' : 'duplicates'}
               </span>
             )}
             {draftStats.settlementsTotal > 0 && (
@@ -179,19 +164,14 @@ export function ImportDraftHeader({
             )}
             {draftStats.refundsTotal > 0 && (
               <span className="badge badge-ok">
-                {draftStats.refundsTotal}{' '}
-                {draftStats.refundsTotal === 1 ? 'refund' : 'refunds'}
+                {draftStats.refundsTotal} {draftStats.refundsTotal === 1 ? 'refund' : 'refunds'}
               </span>
             )}
             {draftStats.committed > 0 && (
-              <span className="badge badge-ok">
-                {draftStats.committed} committed
-              </span>
+              <span className="badge badge-ok">{draftStats.committed} committed</span>
             )}
             {draftStats.dirtyCount > 0 && (
-              <span className="badge badge-warn">
-                {draftStats.dirtyCount} unsaved
-              </span>
+              <span className="badge badge-warn">{draftStats.dirtyCount} unsaved</span>
             )}
           </div>
         </div>
@@ -213,8 +193,7 @@ export function ImportDraftHeader({
               onRequestDiscardDraft({
                 id: activeDraft.id,
                 label:
-                  activeDraft.filename_hint ||
-                  `${SOURCE_LABELS[activeDraft.source]} statement`,
+                  activeDraft.filename_hint || `${SOURCE_LABELS[activeDraft.source]} statement`,
               })
             }
           >
@@ -227,7 +206,8 @@ export function ImportDraftHeader({
         <div className="import-info-note" role="status">
           <strong>Pending placeholder members:</strong>{' '}
           {activeDraft.pending_stubs.map((s) => s.name).join(', ')} will be added to{' '}
-          <strong>{groupName}</strong> only when you commit rows referencing them (they cannot sign in).
+          <strong>{groupName}</strong> only when you commit rows referencing them (they cannot sign
+          in).
         </div>
       )}
 
@@ -243,7 +223,8 @@ export function ImportDraftHeader({
             )}
           </div>
           <p className="hint" style={{ margin: 0 }}>
-            Snapshot of the parsed Splitwise export (excludes existing ledger balances, deselections, and edits). Sign key: <strong>+ owed / − owes</strong>.
+            Snapshot of the parsed Splitwise export (excludes existing ledger balances,
+            deselections, and edits). Sign key: <strong>+ owed / − owes</strong>.
           </p>
           <div className="import-balance-grid tabular">
             {Object.keys(balancePreview.pre_cutoff_balances).length === 0 &&
@@ -254,20 +235,30 @@ export function ImportDraftHeader({
               )}
             {Object.keys(balancePreview.pre_cutoff_balances).length > 0 && (
               <div>
-                <div className="hint" style={{ fontWeight: 650 }}>Pre-cutoff net balance</div>
+                <div className="hint" style={{ fontWeight: 650 }}>
+                  Pre-cutoff net balance
+                </div>
                 <div className="card-meta">
                   {Object.entries(balancePreview.pre_cutoff_balances)
-                    .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`)
+                    .map(
+                      ([uid, minor]) =>
+                        `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`,
+                    )
                     .join(' · ')}
                 </div>
               </div>
             )}
             {Object.keys(balancePreview.expected_post_import_balances).length > 0 && (
               <div>
-                <div className="hint" style={{ fontWeight: 650 }}>Parsed export net</div>
+                <div className="hint" style={{ fontWeight: 650 }}>
+                  Parsed export net
+                </div>
                 <div className="card-meta">
                   {Object.entries(balancePreview.expected_post_import_balances)
-                    .map(([uid, minor]) => `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`)
+                    .map(
+                      ([uid, minor]) =>
+                        `${balancePreview.member_names[uid] || draftMemberNames[uid] || uid}: ${minor >= 0 ? '+' : ''}${formatMinor(minor, balancePreview.currency || groupCurrency)}`,
+                    )
                     .join(' · ')}
                 </div>
               </div>

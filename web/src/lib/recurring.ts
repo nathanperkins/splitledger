@@ -1,9 +1,4 @@
-export type RecurringFrequency =
-  | 'weekly'
-  | 'biweekly'
-  | 'monthly'
-  | 'quarterly'
-  | 'yearly';
+export type RecurringFrequency = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';
 
 export const RECURRING_FREQUENCY_OPTIONS: ReadonlyArray<{
   value: RecurringFrequency;
@@ -120,20 +115,13 @@ export function formatWeekdayFromISO(isoDate?: string): string {
   const month = Number(match[2]);
   const day = Number(match[3]);
   const dt = new Date(Date.UTC(year, month - 1, day));
-  if (
-    dt.getUTCFullYear() !== year ||
-    dt.getUTCMonth() !== month - 1 ||
-    dt.getUTCDate() !== day
-  ) {
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
     return '';
   }
   return WEEKDAYS[dt.getUTCDay()] ?? '';
 }
 
-export function formatFrequencyWeekdayLabel(
-  raw?: string,
-  isoDate?: string,
-): string {
+export function formatFrequencyWeekdayLabel(raw?: string, isoDate?: string): string {
   const weekday = formatWeekdayFromISO(isoDate);
   switch (normalizeRecurringFrequency(raw)) {
     case 'weekly':
@@ -202,11 +190,7 @@ export function nextRecurringDueDate(
   const month = Number(match[2]);
   const day = Number(match[3]);
   const dt = new Date(Date.UTC(year, month - 1, day));
-  if (
-    dt.getUTCFullYear() !== year ||
-    dt.getUTCMonth() !== month - 1 ||
-    dt.getUTCDate() !== day
-  ) {
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
     return trimmed;
   }
 
@@ -229,4 +213,3 @@ export function nextRecurringDueDate(
       return advanceCalendarMonthsISO(year, month - 1, effectiveAnchor, 1);
   }
 }
-

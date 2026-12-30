@@ -94,12 +94,12 @@ export function GroupSettingsView({
         </div>
       )}
       <fieldset className="offline-fieldset stack-md" disabled={offline}>
-      <GeneralSettingsCard
-        key={group.id}
-        group={group}
-        hasFinancialHistory={hasFinancialHistory || recurringRules.length > 0}
-        onGroupUpdated={onGroupUpdated}
-      />
+        <GeneralSettingsCard
+          key={group.id}
+          group={group}
+          hasFinancialHistory={hasFinancialHistory || recurringRules.length > 0}
+          onGroupUpdated={onGroupUpdated}
+        />
       </fieldset>
 
       <CategoriesSettingsCard
@@ -110,92 +110,79 @@ export function GroupSettingsView({
       />
 
       <fieldset className="offline-fieldset stack-md" disabled={offline}>
-      <DefaultSplitSettingsCard
-        key={`split-${group.id}`}
-        group={group}
-        onGroupUpdated={onGroupUpdated}
-      />
+        <DefaultSplitSettingsCard
+          key={`split-${group.id}`}
+          group={group}
+          onGroupUpdated={onGroupUpdated}
+        />
 
-      <section className="card stack-md" aria-labelledby="settings-members-heading">
-        <div className="settings-card-header">
-          <div>
-            <h2 id="settings-members-heading" className="settings-heading">
-              Members &amp; Invite
-            </h2>
-            <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-              {group.members.length} {group.members.length === 1 ? 'member' : 'members'} in {group.name}
-            </p>
+        <section className="card stack-md" aria-labelledby="settings-members-heading">
+          <div className="settings-card-header">
+            <div>
+              <h2 id="settings-members-heading" className="settings-heading">
+                Members &amp; Invite
+              </h2>
+              <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+                {group.members.length} {group.members.length === 1 ? 'member' : 'members'} in{' '}
+                {group.name}
+              </p>
+            </div>
+            <div className="flex-wrap">
+              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenInvite}>
+                Invite
+              </button>
+              <button type="button" className="btn btn-sm" onClick={onOpenAddMember}>
+                + Add Member
+              </button>
+            </div>
           </div>
-          <div className="flex-wrap">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={onOpenInvite}
-            >
-              Invite
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onOpenAddMember}
-            >
-              + Add Member
-            </button>
-          </div>
-        </div>
 
-        <ul className="settings-member-list">
-          {group.members.map((m) => (
-            <li key={m.id} className="settings-member-row">
-              <div className="settings-member-identity">
-                <UserAvatar user={m} size="md" />
-                <div className="settings-member-main">
-                  <div className="settings-member-name">
-                    <span>{m.name}</span>
-                    {m.id === currentUserId && (
-                      <span className="muted" style={{ fontWeight: 500 }}>
-                        {' '}
-                        (You)
-                      </span>
-                    )}
-                    {m.is_stub && (
-                      <span
-                        className="badge badge-warn"
-                        style={{ marginInlineStart: '0.4rem' }}
-                        title="Placeholder member (cannot sign in)"
-                      >
-                        Placeholder
-                      </span>
-                    )}
-                  </div>
-                  <div className="card-meta">
-                    {m.is_stub ? 'No login account (placeholder)' : m.email}
-                    {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
+          <ul className="settings-member-list">
+            {group.members.map((m) => (
+              <li key={m.id} className="settings-member-row">
+                <div className="settings-member-identity">
+                  <UserAvatar user={m} size="md" />
+                  <div className="settings-member-main">
+                    <div className="settings-member-name">
+                      <span>{m.name}</span>
+                      {m.id === currentUserId && (
+                        <span className="muted" style={{ fontWeight: 500 }}>
+                          {' '}
+                          (You)
+                        </span>
+                      )}
+                      {m.is_stub && (
+                        <span
+                          className="badge badge-warn"
+                          style={{ marginInlineStart: '0.4rem' }}
+                          title="Placeholder member (cannot sign in)"
+                        >
+                          Placeholder
+                        </span>
+                      )}
+                    </div>
+                    <div className="card-meta">
+                      {m.is_stub ? 'No login account (placeholder)' : m.email}
+                      {m.venmo_handle ? ` · @${m.venmo_handle}` : ''}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="flex-wrap" style={{ gap: '0.4rem', alignItems: 'center' }}>
-                {m.is_stub && isOwner && realMembers.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setMergeStub(m)}
-                  >
-                    Merge…
-                  </button>
-                )}
-                <span
-                  className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}
-                >
-                  {m.role === 'owner' ? 'Owner' : 'Member'}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+                <div className="flex-wrap" style={{ gap: '0.4rem', alignItems: 'center' }}>
+                  {m.is_stub && isOwner && realMembers.length > 0 && (
+                    <button type="button" className="btn btn-sm" onClick={() => setMergeStub(m)}>
+                      Merge…
+                    </button>
+                  )}
+                  <span className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}>
+                    {m.role === 'owner' ? 'Owner' : 'Member'}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
 
-      <DataBackupsCard key={`backups-${group.id}`} group={group} />
+        <DataBackupsCard key={`backups-${group.id}`} group={group} />
       </fieldset>
 
       {mergeStub && (
@@ -248,9 +235,7 @@ function DataBackupsCard({ group }: { group: GroupDetailDTO }) {
         return;
       }
       setError(
-        err instanceof Error
-          ? err.message
-          : `Failed to export full ${format.toUpperCase()}.`,
+        err instanceof Error ? err.message : `Failed to export full ${format.toUpperCase()}.`,
       );
     } finally {
       exportingRef.current = false;
@@ -744,7 +729,8 @@ function DefaultSplitSettingsCard({
         )}
 
         <div className="alert alert-warn" style={{ margin: 0 }}>
-          Non-retroactive rule: updating the default split affects only future expenses — existing open and settled expenses are never altered.
+          Non-retroactive rule: updating the default split affects only future expenses — existing
+          open and settled expenses are never altered.
         </div>
 
         <SplitEditor
@@ -854,9 +840,7 @@ function CategoriesSettingsCard({
       if (!mountedRef.current) {
         return false;
       }
-      reportError(
-        err instanceof Error ? err.message : 'Failed to update categories.',
-      );
+      reportError(err instanceof Error ? err.message : 'Failed to update categories.');
       return false;
     } finally {
       savingRef.current = false;
@@ -999,202 +983,201 @@ function CategoriesSettingsCard({
   return (
     <section className="card stack-md" aria-labelledby="settings-categories-heading">
       <fieldset className="offline-fieldset stack-md" disabled={offline}>
-      <div className="flex-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
-        <div style={{ minWidth: 0 }}>
-          <h2 id="settings-categories-heading" className="settings-heading">
-            Categories
-          </h2>
-          <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-            Every category has a default emoji used by items without a custom override. Click any category&apos;s emoji to change it. Removing a category preserves it on older expenses.
-          </p>
+        <div className="flex-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+          <div style={{ minWidth: 0 }}>
+            <h2 id="settings-categories-heading" className="settings-heading">
+              Categories
+            </h2>
+            <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
+              Every category has a default emoji used by items without a custom override. Click any
+              category&apos;s emoji to change it. Removing a category preserves it on older
+              expenses.
+            </p>
+          </div>
+          <span className="hint tabular" style={{ flexShrink: 0 }}>
+            {categories.length}/{MAX_GROUP_CATEGORIES}
+          </span>
         </div>
-        <span className="hint tabular" style={{ flexShrink: 0 }}>
-          {categories.length}/{MAX_GROUP_CATEGORIES}
-        </span>
-      </div>
 
-      {error && (
-        <div className="alert alert-danger" role="alert">
-          {error}
-        </div>
-      )}
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {error}
+          </div>
+        )}
 
-      <ul className="settings-category-list" role="list" aria-label="Group categories">
-        {categories.map((cat) => {
-          const isOther = cat.toLowerCase() === 'other';
-          const emoji = resolveCategoryIcon(cat, categoryIcons);
-          const isEditingThis = editingCategory === cat;
-          return (
-            <li
-              key={cat}
-              className={`settings-category-chip${isEditingThis ? ' settings-category-chip-editing' : ''}`}
-            >
-              <button
-                type="button"
-                className="settings-category-emoji-btn"
-                aria-label={`Edit ${cat} emoji`}
-                aria-pressed={isEditingThis}
-                disabled={saving}
-                title={`Change emoji for ${cat}`}
-                onClick={() => {
-                  if (isEditingThis) {
+        <ul className="settings-category-list" role="list" aria-label="Group categories">
+          {categories.map((cat) => {
+            const isOther = cat.toLowerCase() === 'other';
+            const emoji = resolveCategoryIcon(cat, categoryIcons);
+            const isEditingThis = editingCategory === cat;
+            return (
+              <li
+                key={cat}
+                className={`settings-category-chip${isEditingThis ? ' settings-category-chip-editing' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="settings-category-emoji-btn"
+                  aria-label={`Edit ${cat} emoji`}
+                  aria-pressed={isEditingThis}
+                  disabled={saving}
+                  title={`Change emoji for ${cat}`}
+                  onClick={() => {
+                    if (isEditingThis) {
+                      setEditingCategory(null);
+                      setEditingIcon('');
+                      setEditIconInvalid(false);
+                    } else {
+                      handleOpenEditIcon(cat);
+                    }
+                  }}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+                <span className="settings-category-name">{cat}</span>
+                {isOther ? (
+                  <span className="settings-category-default">default</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="settings-category-remove"
+                    aria-label={`Remove ${cat} category`}
+                    disabled={saving}
+                    onClick={() => {
+                      setRemoveCategoryError('');
+                      setPendingRemoveCategory(cat);
+                    }}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        {editingCategory && (
+          <form
+            className="form-stack settings-category-edit-panel"
+            aria-label={`Edit emoji for ${editingCategory}`}
+            noValidate
+            onSubmit={handleSaveEditIcon}
+          >
+            <div className="settings-category-add-row">
+              <div className="settings-category-add-icon" style={{ flex: '1 1 12rem' }}>
+                <EmojiField
+                  id={editIconInputId}
+                  inputRef={editIconInputRef}
+                  label={`Emoji for "${editingCategory}"`}
+                  value={editingIcon}
+                  placeholder={resolveCategoryIcon(editingCategory, categoryIcons)}
+                  maxLength={128}
+                  disabled={saving}
+                  invalid={editIconInvalid}
+                  showClear={false}
+                  mode="expense"
+                  onChange={(next) => {
+                    setEditingIcon(next);
+                    setEditIconInvalid(false);
+                    setError('');
+                    setSavedMsg('');
+                  }}
+                />
+              </div>
+              <div className="settings-category-edit-actions">
+                <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save Emoji'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={saving}
+                  onClick={() => {
                     setEditingCategory(null);
                     setEditingIcon('');
                     setEditIconInvalid(false);
-                  } else {
-                    handleOpenEditIcon(cat);
-                  }
-                }}
-              >
-                <span aria-hidden="true">{emoji}</span>
-              </button>
-              <span className="settings-category-name">{cat}</span>
-              {isOther ? (
-                <span className="settings-category-default">default</span>
-              ) : (
-                <button
-                  type="button"
-                  className="settings-category-remove"
-                  aria-label={`Remove ${cat} category`}
-                  disabled={saving}
-                  onClick={() => {
-                    setRemoveCategoryError('');
-                    setPendingRemoveCategory(cat);
+                    setError('');
                   }}
                 >
-                  <span aria-hidden="true">×</span>
+                  Cancel
                 </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+              </div>
+            </div>
+          </form>
+        )}
 
-      {editingCategory && (
         <form
-          className="form-stack settings-category-edit-panel"
-          aria-label={`Edit emoji for ${editingCategory}`}
+          className="form-stack"
+          aria-labelledby="settings-categories-heading"
           noValidate
-          onSubmit={handleSaveEditIcon}
+          onSubmit={handleAdd}
         >
           <div className="settings-category-add-row">
-            <div className="settings-category-add-icon" style={{ flex: '1 1 12rem' }}>
+            <div className="field" style={{ flex: '1 1 13rem' }}>
+              <label htmlFor={inputId}>Add Category</label>
+              <input
+                ref={inputRef}
+                id={inputId}
+                name="category"
+                type="text"
+                className="input"
+                maxLength={MAX_CATEGORY_RUNES}
+                placeholder="e.g. Pets, Childcare, Subscriptions"
+                aria-invalid={inputInvalid}
+                aria-describedby={hintId}
+                disabled={saving}
+                value={newCategory}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setNewCategory(nextVal);
+                  setInputInvalid(false);
+                  setError('');
+                  setSavedMsg('');
+                  if (!newIconTouched) {
+                    setNewCategoryIcon(matchStarterCategoryIcon(nextVal));
+                    setIconInvalid(false);
+                  }
+                }}
+              />
+              <span id={hintId} className="hint">
+                1–{MAX_CATEGORY_RUNES} characters and a required emoji. &ldquo;Other&rdquo; is
+                always kept as the fallback.
+              </span>
+            </div>
+            <div className="settings-category-add-icon">
               <EmojiField
-                id={editIconInputId}
-                inputRef={editIconInputRef}
-                label={`Emoji for "${editingCategory}"`}
-                value={editingIcon}
-                placeholder={resolveCategoryIcon(editingCategory, categoryIcons)}
+                id={iconInputId}
+                inputRef={iconInputRef}
+                label="Category Emoji"
+                value={newCategoryIcon}
+                placeholder="🐾"
                 maxLength={128}
                 disabled={saving}
-                invalid={editIconInvalid}
+                invalid={iconInvalid}
                 showClear={false}
                 mode="expense"
                 onChange={(next) => {
-                  setEditingIcon(next);
-                  setEditIconInvalid(false);
+                  setNewIconTouched(true);
+                  setNewCategoryIcon(next);
+                  setIconInvalid(false);
                   setError('');
                   setSavedMsg('');
                 }}
               />
             </div>
-            <div className="settings-category-edit-actions">
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={saving}
-              >
-                {saving ? 'Saving…' : 'Save Emoji'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={saving}
-                onClick={() => {
-                  setEditingCategory(null);
-                  setEditingIcon('');
-                  setEditIconInvalid(false);
-                  setError('');
-                }}
-              >
-                Cancel
-              </button>
-            </div>
+            <button
+              type="submit"
+              className="btn btn-primary settings-category-add-btn"
+              disabled={saving}
+            >
+              {saving ? 'Saving…' : '+ Add Category'}
+            </button>
+          </div>
+
+          <div className="settings-saved-status" role="status" aria-live="polite">
+            {savedMsg}
           </div>
         </form>
-      )}
-
-      <form
-        className="form-stack"
-        aria-labelledby="settings-categories-heading"
-        noValidate
-        onSubmit={handleAdd}
-      >
-        <div className="settings-category-add-row">
-          <div className="field" style={{ flex: '1 1 13rem' }}>
-            <label htmlFor={inputId}>Add Category</label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              name="category"
-              type="text"
-              className="input"
-              maxLength={MAX_CATEGORY_RUNES}
-              placeholder="e.g. Pets, Childcare, Subscriptions"
-              aria-invalid={inputInvalid}
-              aria-describedby={hintId}
-              disabled={saving}
-              value={newCategory}
-              onChange={(e) => {
-                const nextVal = e.target.value;
-                setNewCategory(nextVal);
-                setInputInvalid(false);
-                setError('');
-                setSavedMsg('');
-                if (!newIconTouched) {
-                  setNewCategoryIcon(matchStarterCategoryIcon(nextVal));
-                  setIconInvalid(false);
-                }
-              }}
-            />
-            <span id={hintId} className="hint">
-              1–{MAX_CATEGORY_RUNES} characters and a required emoji. &ldquo;Other&rdquo; is always kept as the fallback.
-            </span>
-          </div>
-          <div className="settings-category-add-icon">
-            <EmojiField
-              id={iconInputId}
-              inputRef={iconInputRef}
-              label="Category Emoji"
-              value={newCategoryIcon}
-              placeholder="🐾"
-              maxLength={128}
-              disabled={saving}
-              invalid={iconInvalid}
-              showClear={false}
-              mode="expense"
-              onChange={(next) => {
-                setNewIconTouched(true);
-                setNewCategoryIcon(next);
-                setIconInvalid(false);
-                setError('');
-                setSavedMsg('');
-              }}
-            />
-          </div>
-          <button
-            type="submit"
-            className="btn btn-primary settings-category-add-btn"
-            disabled={saving}
-          >
-            {saving ? 'Saving…' : '+ Add Category'}
-          </button>
-        </div>
-
-        <div className="settings-saved-status" role="status" aria-live="polite">
-          {savedMsg}
-        </div>
-      </form>
       </fieldset>
 
       <ConfirmDialog

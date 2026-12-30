@@ -59,12 +59,7 @@ export function SpendingMatchingItemRow({
   const parentOutsidePeriod =
     !isAllTime &&
     isRefund &&
-    isDateOutsidePeriod(
-      item.parent_date,
-      period,
-      summary?.from_date,
-      summary?.to_date,
-    );
+    isDateOutsidePeriod(item.parent_date, period, summary?.from_date, summary?.to_date);
   const hasExpenseConfirmedRefund = !isRefund && (item.confirmed_refunds_minor ?? 0) > 0;
   const hasExpensePendingRefund = !isRefund && (item.pending_refunds_minor ?? 0) > 0;
   const hasTotalDiff =
@@ -82,11 +77,7 @@ export function SpendingMatchingItemRow({
             : ''
       }`}
     >
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(item.expense_id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpenExpense(item.expense_id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={item.date} />
           <div className="card-left">
@@ -98,10 +89,7 @@ export function SpendingMatchingItemRow({
                 </span>
               ) : (
                 (() => {
-                  const { primary, secondary } = splitExpenseDisplay(
-                    item.payee,
-                    item.description,
-                  );
+                  const { primary, secondary } = splitExpenseDisplay(item.payee, item.description);
                   return (
                     <span>
                       <span aria-hidden="true">
@@ -110,19 +98,16 @@ export function SpendingMatchingItemRow({
                       {primary}
                       {secondary && (
                         <span className="card-meta" style={{ fontWeight: 500 }}>
-                          {' '}· {secondary}
+                          {' '}
+                          · {secondary}
                         </span>
                       )}
                     </span>
                   );
                 })()
               )}
-              {isConfirmedRefund && (
-                <span className="badge badge-ok">Confirmed refund</span>
-              )}
-              {isPendingRefund && (
-                <span className="badge badge-warn">Pending return</span>
-              )}
+              {isConfirmedRefund && <span className="badge badge-ok">Confirmed refund</span>}
+              {isPendingRefund && <span className="badge badge-warn">Pending return</span>}
               {isRefund && item.parent_deleted && (
                 <span className="badge badge-danger">Parent deleted</span>
               )}
@@ -220,11 +205,7 @@ export function SpendingMatchingItemRow({
                 <>
                   <div
                     className={`card-amount tabular${
-                      isConfirmedRefund
-                        ? ' tone-pos'
-                        : isPendingRefund
-                          ? ' tone-warn'
-                          : ''
+                      isConfirmedRefund ? ' tone-pos' : isPendingRefund ? ' tone-warn' : ''
                     }`}
                   >
                     {isConfirmedRefund
@@ -319,31 +300,19 @@ export function SpendingMatchingSection({
         </div>
         <div className="spending-slices-actions">
           {selectedDay && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onClearDay}
-            >
+            <button type="button" className="btn btn-sm" onClick={onClearDay}>
               Clear day
             </button>
           )}
           {activeMerchantKey && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onClearMerchant}
-            >
+            <button type="button" className="btn btn-sm" onClick={onClearMerchant}>
               Clear merchant
             </button>
           )}
           {matchingItems && (
             <div className="spending-matching-summary mono tabular">
-              <span className="hint">
-                {formatSpendingItemsCount(matchingItems)}
-              </span>
-              <strong>
-                Net {formatMinor(matchingNetMinor, groupCurrency)}
-              </strong>
+              <span className="hint">{formatSpendingItemsCount(matchingItems)}</span>
+              <strong>Net {formatMinor(matchingNetMinor, groupCurrency)}</strong>
             </div>
           )}
         </div>
@@ -355,16 +324,15 @@ export function SpendingMatchingSection({
             Loading matching expenses…
           </p>
         ) : merchantItemsError && !error ? (
-          <div className="spending-slices-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div
+            className="spending-slices-head"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+          >
             <p className="muted" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
               {merchantItemsError}
             </p>
             <div className="spending-slices-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onRetryMerchantItems}
-              >
+              <button type="button" className="btn btn-sm" onClick={onRetryMerchantItems}>
                 Retry
               </button>
             </div>
@@ -383,7 +351,9 @@ export function SpendingMatchingSection({
           No expenses or refunds match {activeFilterLabel} in {periodLabel}.
         </p>
       ) : (
-        <div className={`feed-list spending-match-list${loading || merchantItemsLoading ? ' is-refreshing' : ''}`}>
+        <div
+          className={`feed-list spending-match-list${loading || merchantItemsLoading ? ' is-refreshing' : ''}`}
+        >
           {matchingItems.map((item) => (
             <SpendingMatchingItemRow
               key={`${item.kind}-${item.id}`}

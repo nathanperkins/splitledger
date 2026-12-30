@@ -230,4 +230,3 @@ export function computeDraftCategoryBreakdown(
       return a.category.toLowerCase().localeCompare(b.category.toLowerCase());
     });
 }
-

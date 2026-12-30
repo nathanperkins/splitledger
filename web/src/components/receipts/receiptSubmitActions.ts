@@ -8,21 +8,12 @@ import {
   type ReceiptAttachmentDTO,
   type ScanReceiptResponse,
 } from '../../api/client';
-import {
-  applyAttachOnlyPatchGuard,
-  buildReceiptSplitPayload,
-} from '../../lib/receiptSplit';
+import { applyAttachOnlyPatchGuard, buildReceiptSplitPayload } from '../../lib/receiptSplit';
 import type { ReplacePreviewValues } from '../expenses/DuplicateWarningBanner';
-import {
-  compileMetadataDraft,
-  type MetadataPairRow,
-} from '../expenses/MetadataPairsEditor';
+import { compileMetadataDraft, type MetadataPairRow } from '../expenses/MetadataPairsEditor';
 import type { SplitDraftState } from '../expenses/SplitEditor';
 import { parseTagsText } from '../expenses/TagsAutocompleteInput';
-import type {
-  ReceiptValidationResult,
-  ReplaceState,
-} from './scanReceiptHelpers';
+import type { ReceiptValidationResult, ReplaceState } from './scanReceiptHelpers';
 
 export interface ReceiptSubmitContext {
   scan: ScanReceiptResponse | null;
@@ -118,10 +109,7 @@ export async function saveScannedExpense(ctx: ReceiptSubmitContext): Promise<voi
   ctx.setSubmitError('');
   try {
     const proceed = await ctx.confirmDuplicatesBeforeSubmit();
-    if (
-      ctx.activeGroupIdRef.current !== targetGroupId ||
-      ctx.switchSeqRef.current !== seq
-    ) {
+    if (ctx.activeGroupIdRef.current !== targetGroupId || ctx.switchSeqRef.current !== seq) {
       return;
     }
     if (!proceed) {
@@ -140,10 +128,7 @@ export async function saveScannedExpense(ctx: ReceiptSubmitContext): Promise<voi
       receipt_uris: ctx.scanAttachments.map((a) => a.receipt_uri),
       ...splitPayload,
     });
-    if (
-      ctx.activeGroupIdRef.current !== targetGroupId ||
-      ctx.switchSeqRef.current !== seq
-    ) {
+    if (ctx.activeGroupIdRef.current !== targetGroupId || ctx.switchSeqRef.current !== seq) {
       return;
     }
     if (ctx.isQueueActive) {
@@ -155,19 +140,11 @@ export async function saveScannedExpense(ctx: ReceiptSubmitContext): Promise<voi
       ctx.onCreated();
     }
   } catch (err) {
-    if (
-      ctx.activeGroupIdRef.current === targetGroupId &&
-      ctx.switchSeqRef.current === seq
-    ) {
-      ctx.setSubmitError(
-        err instanceof Error ? err.message : 'Failed to save receipt expense.',
-      );
+    if (ctx.activeGroupIdRef.current === targetGroupId && ctx.switchSeqRef.current === seq) {
+      ctx.setSubmitError(err instanceof Error ? err.message : 'Failed to save receipt expense.');
     }
   } finally {
-    if (
-      ctx.activeGroupIdRef.current === targetGroupId &&
-      ctx.switchSeqRef.current === seq
-    ) {
+    if (ctx.activeGroupIdRef.current === targetGroupId && ctx.switchSeqRef.current === seq) {
       ctx.savingRef.current = false;
       ctx.setSaving(false);
     }
@@ -295,10 +272,7 @@ export async function requestReplaceExpense(
       if (controller.signal.aborted || ctx.switchSeqRef.current !== seq) {
         return;
       }
-      previewError =
-        err instanceof Error
-          ? err.message
-          : 'Cannot preview replacing this expense.';
+      previewError = err instanceof Error ? err.message : 'Cannot preview replacing this expense.';
     }
     if (
       controller.signal.aborted ||
@@ -322,9 +296,7 @@ export async function requestReplaceExpense(
       ctx.switchSeqRef.current === seq
     ) {
       ctx.setSubmitError(
-        err instanceof Error
-          ? err.message
-          : 'Could not load existing expense details.',
+        err instanceof Error ? err.message : 'Could not load existing expense details.',
       );
     }
   } finally {
@@ -376,10 +348,7 @@ export async function confirmReplaceExpense(ctx: ReceiptSubmitContext): Promise<
         prev
           ? {
               ...prev,
-              submitError:
-                err instanceof Error
-                  ? err.message
-                  : 'Failed to replace expense.',
+              submitError: err instanceof Error ? err.message : 'Failed to replace expense.',
             }
           : prev,
       );

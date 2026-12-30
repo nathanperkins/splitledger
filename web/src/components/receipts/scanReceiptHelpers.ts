@@ -16,15 +16,9 @@ import {
   parseSignedDecimalToMinor,
   type SupportedCurrency,
 } from '../../lib/money';
-import {
-  validateNonItemizedReceiptTotal,
-  type ParsedReceiptItem,
-} from '../../lib/receiptSplit';
+import { validateNonItemizedReceiptTotal, type ParsedReceiptItem } from '../../lib/receiptSplit';
 import type { ReplacePreviewValues } from '../expenses/DuplicateWarningBanner';
-import {
-  serializeMetadataPairs,
-  type MetadataPairRow,
-} from '../expenses/MetadataPairsEditor';
+import { serializeMetadataPairs, type MetadataPairRow } from '../expenses/MetadataPairsEditor';
 import {
   compileSplitDraft,
   createInitialSplitDraft,
@@ -192,7 +186,7 @@ export function buildDraftFromScan(
 
   const suggested = res.suggested_category?.trim() ?? '';
   const matchedCat = suggested
-    ? group.categories.find((c) => c.toLowerCase() === suggested.toLowerCase()) ?? ''
+    ? (group.categories.find((c) => c.toLowerCase() === suggested.toLowerCase()) ?? '')
     : '';
   const itemSum = res.items.reduce((acc, it) => acc + it.amount_minor, 0);
   const initialTotal =
@@ -211,7 +205,7 @@ export function buildDraftFromScan(
     items: res.items.map((it) => {
       const rawItemCat = (it.category ?? '').trim();
       const matchedItemCat = rawItemCat
-        ? group.categories.find((c) => c.toLowerCase() === rawItemCat.toLowerCase()) ?? ''
+        ? (group.categories.find((c) => c.toLowerCase() === rawItemCat.toLowerCase()) ?? '')
         : '';
       const collapsedCat =
         matchedItemCat && matchedCat && matchedItemCat.toLowerCase() === matchedCat.toLowerCase()
@@ -336,7 +330,8 @@ export function computeReceiptValidation(params: {
       });
     }
     if (!itemValidationError && hasProportionalItem && assignedSubtotal <= 0) {
-      itemValidationError = 'Proportional items require regular line items with a positive subtotal.';
+      itemValidationError =
+        'Proportional items require regular line items with a positive subtotal.';
     }
   }
 
@@ -361,8 +356,7 @@ export function computeReceiptValidation(params: {
         parsedTipMinor,
       );
     } catch (err) {
-      validationError =
-        err instanceof Error ? err.message : 'Invalid itemized allocation.';
+      validationError = err instanceof Error ? err.message : 'Invalid itemized allocation.';
     }
   }
 
@@ -399,7 +393,10 @@ export function computeReceiptValidation(params: {
 
   const printedTotalMinor = scan?.total_minor ?? 0;
   const itemsComputedTotal =
-    !itemValidationError && parsedTaxMinor !== null && parsedTipMinor !== null && parsedItems.length > 0
+    !itemValidationError &&
+    parsedTaxMinor !== null &&
+    parsedTipMinor !== null &&
+    parsedItems.length > 0
       ? parsedItems.reduce((acc, it) => acc + it.amountMinor, 0) + parsedTaxMinor + parsedTipMinor
       : null;
   const mismatchDiffMinor =

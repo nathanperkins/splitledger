@@ -43,11 +43,7 @@ export function RecurringSuggestionCard({
 
   return (
     <article className="ledger-card ledger-card-recurring">
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpen(rule.id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpen(rule.id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={rule.next_run_date} />
           <div className="card-left">
@@ -59,21 +55,16 @@ export function RecurringSuggestionCard({
                 {primary}
                 {secondary && (
                   <span className="card-meta" style={{ fontWeight: 500 }}>
-                    {' '}· {secondary}
+                    {' '}
+                    · {secondary}
                   </span>
                 )}
               </span>
               <span className="badge badge-accent">Recurring due</span>
-              {rule.category && (
-                <span className="badge badge-category">{rule.category}</span>
-              )}
+              {rule.category && <span className="badge badge-category">{rule.category}</span>}
             </div>
             <div className="card-meta">
-              {formatFrequencyRepeatDetail(
-                rule.frequency,
-                rule.day_of_month,
-                rule.next_run_date,
-              )}
+              {formatFrequencyRepeatDetail(rule.frequency, rule.day_of_month, rule.next_run_date)}
             </div>
           </div>
           <div className="card-right card-right-expense">
@@ -121,11 +112,7 @@ export function AdjustmentCard({
   const badgeDate = isChronological ? adjustmentSortDate(adj) || adj.created_at : adj.created_at;
   return (
     <article className="ledger-card ledger-card-adj">
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(adj.expense_id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpenExpense(adj.expense_id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={badgeDate} />
           <div className="card-left">
@@ -218,11 +205,7 @@ export function SettledAdjustmentCard({
     : adj.settled_date || adj.created_at;
   return (
     <article className="ledger-card ledger-card-settled ledger-card-adj-settled">
-      <button
-        type="button"
-        className="card-click"
-        onClick={() => onOpenExpense(adj.expense_id)}
-      >
+      <button type="button" className="card-click" onClick={() => onOpenExpense(adj.expense_id)}>
         <div className="card-main card-main-expense">
           <DateBadge date={badgeDate} />
           <div className="card-left">
@@ -306,9 +289,7 @@ export function OpenSettlementCard({
       ? 'You'
       : st.from_name || memberNames[st.from_user_id] || 'Someone';
   const toLabel =
-    st.to_user_id === currentUserId
-      ? 'you'
-      : st.to_name || memberNames[st.to_user_id] || 'Someone';
+    st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
   const fxBadge = formatForeignBadge(
     st.original_amount_minor,
     st.original_currency,
@@ -326,9 +307,7 @@ export function OpenSettlementCard({
             <span>
               <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
             </span>
-            {isChronological && (
-              <span className="badge badge-status-open">Open</span>
-            )}
+            {isChronological && <span className="badge badge-status-open">Open</span>}
             <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
             {fxBadge && (
               <span
@@ -379,7 +358,9 @@ export function SettledSettlementCard({
 }) {
   const notInvolved = st.caller_involved === false;
   const fromLabel =
-    st.from_user_id === currentUserId ? 'You' : st.from_name || memberNames[st.from_user_id] || 'Someone';
+    st.from_user_id === currentUserId
+      ? 'You'
+      : st.from_name || memberNames[st.from_user_id] || 'Someone';
   const toLabel =
     st.to_user_id === currentUserId ? 'you' : st.to_name || memberNames[st.to_user_id] || 'Someone';
   const fxBadge = formatForeignBadge(
@@ -399,9 +380,7 @@ export function SettledSettlementCard({
             <span>
               <span aria-hidden="true">💸</span> {fromLabel} paid {toLabel}
             </span>
-            {isChronological && (
-              <span className="badge badge-status-settled">Settled</span>
-            )}
+            {isChronological && <span className="badge badge-status-settled">Settled</span>}
             <span className="badge badge-ok">{formatPaymentMethod(st.method)}</span>
             {fxBadge && (
               <span
@@ -463,7 +442,10 @@ export function SettlementLine({
       >
         <span aria-hidden="true">✓</span> Settled up · {formatShortDate(cp.settled_date)}
         {paymentSummary ? ` · ${paymentSummary}` : ''}
-        <span className="settlement-pill-chevron" aria-hidden="true"> ›</span>
+        <span className="settlement-pill-chevron" aria-hidden="true">
+          {' '}
+          ›
+        </span>
       </button>
       <div className="settlement-divider" aria-hidden="true" />
     </div>

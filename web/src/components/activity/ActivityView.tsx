@@ -1,9 +1,5 @@
 import { Fragment, useRef, useState } from 'react';
-import type {
-  ActivityLogDTO,
-  GroupMemberDTO,
-  SettlementDTO,
-} from '../../api/client';
+import type { ActivityLogDTO, GroupMemberDTO, SettlementDTO } from '../../api/client';
 import { getEventYearMonth } from '../../lib/dates';
 import { MonthDivider } from '../ui/DateBadge';
 import type { CheckpointItem } from './activityFormatters';
@@ -103,11 +99,7 @@ export function ActivityView({
   }
 
   if (!isFiltered && !lastResponseFiltered && activities.length === 0 && !loading && !error) {
-    return (
-      <div className="empty-cycle">
-        No activity recorded yet in this group.
-      </div>
-    );
+    return <div className="empty-cycle">No activity recorded yet in this group.</div>;
   }
 
   const toggleExpanded = (id: string) => {
@@ -156,9 +148,7 @@ export function ActivityView({
     try {
       await onRestore(activity);
     } catch (err) {
-      setRestoreError(
-        err instanceof Error ? err.message : 'Failed to restore item.',
-      );
+      setRestoreError(err instanceof Error ? err.message : 'Failed to restore item.');
     } finally {
       restoringIdsRef.current.delete(activity.id);
       setRestoringIds(new Set(restoringIdsRef.current));
@@ -236,11 +226,7 @@ export function ActivityView({
       ) : activities.length === 0 ? (
         <div className="empty-cycle activity-empty-filtered">
           <p style={{ margin: 0 }}>No activity matches your current filters.</p>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={resetFilters}
-          >
+          <button type="button" className="btn btn-sm" onClick={resetFilters}>
             Reset filters
           </button>
         </div>
@@ -292,9 +278,7 @@ export function ActivityView({
             disabled={loadingMore}
             onClick={handleLoadMore}
           >
-            {loadingMore
-              ? 'Loading older activity…'
-              : 'Load older activity'}
+            {loadingMore ? 'Loading older activity…' : 'Load older activity'}
           </button>
         </div>
       )}

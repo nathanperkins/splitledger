@@ -49,14 +49,38 @@ describe('category icon helpers', () => {
     assert.equal(validateCategoryIcon('👨‍👩‍👧‍👦'), null);
     assert.equal(validateCategoryIcon('🏳️‍🌈'), null);
     assert.equal(validateCategoryIcon('🍽️'), null);
-    assert.equal(validateCategoryIcon('🐾\x00'), 'Category icon must not contain control characters.');
-    assert.equal(validateCategoryIcon('\t🥕'), 'Category icon must not contain control characters.');
-    assert.equal(validateCategoryIcon('🥕\n'), 'Category icon must not contain control characters.');
-    assert.equal(validateCategoryIcon('\u0600'), 'Category icon must not contain unsupported format characters.');
-    assert.equal(validateCategoryIcon('\u06DD'), 'Category icon must not contain unsupported format characters.');
-    assert.equal(validateCategoryIcon('\u200D\uFE0F'), 'Category icon must contain a visible emoji character.');
-    assert.equal(validateCategoryIcon('🥕\u2028'), 'Category icon must not contain line or paragraph separators.');
-    assert.equal(validateCategoryIcon('a'.repeat(33)), 'Category icon must be at most 32 characters.');
+    assert.equal(
+      validateCategoryIcon('🐾\x00'),
+      'Category icon must not contain control characters.',
+    );
+    assert.equal(
+      validateCategoryIcon('\t🥕'),
+      'Category icon must not contain control characters.',
+    );
+    assert.equal(
+      validateCategoryIcon('🥕\n'),
+      'Category icon must not contain control characters.',
+    );
+    assert.equal(
+      validateCategoryIcon('\u0600'),
+      'Category icon must not contain unsupported format characters.',
+    );
+    assert.equal(
+      validateCategoryIcon('\u06DD'),
+      'Category icon must not contain unsupported format characters.',
+    );
+    assert.equal(
+      validateCategoryIcon('\u200D\uFE0F'),
+      'Category icon must contain a visible emoji character.',
+    );
+    assert.equal(
+      validateCategoryIcon('🥕\u2028'),
+      'Category icon must not contain line or paragraph separators.',
+    );
+    assert.equal(
+      validateCategoryIcon('a'.repeat(33)),
+      'Category icon must be at most 32 characters.',
+    );
   });
 
   it('builds a complete category_icons map covering every category', () => {
@@ -91,7 +115,10 @@ describe('category icon helpers', () => {
       'Groceries',
     );
     assert.equal(mixed.length, 3);
-    assert.equal(mixed.reduce((acc, s) => acc + s.amount_minor, 0), 3101);
+    assert.equal(
+      mixed.reduce((acc, s) => acc + s.amount_minor, 0),
+      3101,
+    );
     assert.deepEqual(mixed[0], { category: 'Gaming', amount_minor: 1034 });
     assert.deepEqual(mixed[1], { category: 'Groceries', amount_minor: 1034 });
     assert.deepEqual(mixed[2], { category: 'Household', amount_minor: 1033 });
@@ -173,7 +200,10 @@ describe('category icon helpers', () => {
       'Groceries',
     );
     assert.equal(zeroSub.length, 2);
-    assert.equal(zeroSub.reduce((acc, s) => acc + s.amount_minor, 0), 101);
+    assert.equal(
+      zeroSub.reduce((acc, s) => acc + s.amount_minor, 0),
+      101,
+    );
 
     // Case-insensitive duplicate categories collapse cleanly into one slice.
     const dupMerged = computeDraftCategoryBreakdown(
@@ -226,5 +256,3 @@ describe('category icon helpers', () => {
     );
   });
 });
-
-

@@ -76,13 +76,7 @@ export function SpendingExportDialog({
 
   const effectiveFormat = format ?? 'csv';
   const effectiveInvolvedOnly = scope === 'group' && involvedOnly;
-  const periodSummary = formatPeriodSummary(
-    period,
-    periodLabel,
-    periodSubLabel,
-    fromDate,
-    toDate,
-  );
+  const periodSummary = formatPeriodSummary(period, periodLabel, periodSubLabel, fromDate, toDate);
 
   const handleClose = () => {
     if (!busyRef.current) {
@@ -125,11 +119,7 @@ export function SpendingExportDialog({
       if (!mountedRef.current) {
         return;
       }
-      setError(
-        err instanceof Error
-          ? err.message
-          : `Failed to export ${format.toUpperCase()}.`,
-      );
+      setError(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}.`);
     } finally {
       busyRef.current = false;
       if (mountedRef.current) {

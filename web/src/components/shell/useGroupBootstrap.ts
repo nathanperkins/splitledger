@@ -8,18 +8,14 @@ import {
   type MaintenanceState,
   type UserDTO,
 } from '../../api/client';
-import {
-  currentYear,
-  currentYearMonth,
-  currentYearQuarter,
-} from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
 import { clearAllExpenseDrafts } from '../../lib/expenseDraft';
+import { clearOfflineSnapshot, isNetworkError, loadOfflineSnapshot } from '../../lib/offlineCache';
 import {
-  clearOfflineSnapshot,
-  isNetworkError,
-  loadOfflineSnapshot,
-} from '../../lib/offlineCache';
-import { clearUserOfflineQueue, countOfflineQueue, type QueuedExpenseItem } from '../../lib/offlineQueue';
+  clearUserOfflineQueue,
+  countOfflineQueue,
+  type QueuedExpenseItem,
+} from '../../lib/offlineQueue';
 import {
   buildRoutePath,
   clearPendingRoute,
@@ -154,9 +150,7 @@ export function useGroupBootstrap({
     let cancelled = false;
 
     async function bootstrap() {
-      const maintenancePromise = api
-        .getMaintenanceStatus(controller.signal)
-        .catch(() => null);
+      const maintenancePromise = api.getMaintenanceStatus(controller.signal).catch(() => null);
       try {
         const [session, maintStatus] = await Promise.all([
           api.getSession(controller.signal),
@@ -230,9 +224,7 @@ export function useGroupBootstrap({
             return;
           }
         }
-        setAuthError(
-          err instanceof Error ? err.message : 'Unable to reach backend server.',
-        );
+        setAuthError(err instanceof Error ? err.message : 'Unable to reach backend server.');
         setAuth({ kind: 'signed_out', devUsers: [], devAuthEnabled: false });
       }
     }
@@ -315,9 +307,7 @@ export function useGroupBootstrap({
           return;
         }
         setGroupsError('');
-        const sorted = [...res.groups].sort((a, b) =>
-          a.created_at.localeCompare(b.created_at),
-        );
+        const sorted = [...res.groups].sort((a, b) => a.created_at.localeCompare(b.created_at));
         setGroups(sorted);
 
         const currentRoute = parseLocation(window.location);
@@ -366,10 +356,7 @@ export function useGroupBootstrap({
         let preserveTabOnSameExpense = false;
 
         if (currentRoute.kind === 'legacy-deep-link') {
-          if (
-            currentRoute.groupId &&
-            sorted.some((g) => g.id === currentRoute.groupId)
-          ) {
+          if (currentRoute.groupId && sorted.some((g) => g.id === currentRoute.groupId)) {
             targetGroupId = currentRoute.groupId;
             targetExpenseId = currentRoute.expenseId;
             canonicalRoute = targetExpenseId
@@ -405,9 +392,7 @@ export function useGroupBootstrap({
                   : 'periods'
                 : undefined;
             targetPeriod =
-              currentRoute.tab === 'spending'
-                ? (currentRoute.period ?? 'month')
-                : undefined;
+              currentRoute.tab === 'spending' ? (currentRoute.period ?? 'month') : undefined;
             targetMonth =
               currentRoute.tab === 'spending'
                 ? (currentRoute.month ?? currentYearMonth())
@@ -417,9 +402,7 @@ export function useGroupBootstrap({
                 ? (currentRoute.quarter ?? currentYearQuarter())
                 : undefined;
             targetYear =
-              currentRoute.tab === 'spending'
-                ? (currentRoute.year ?? currentYear())
-                : undefined;
+              currentRoute.tab === 'spending' ? (currentRoute.year ?? currentYear()) : undefined;
             targetScope =
               currentRoute.tab === 'spending'
                 ? currentRoute.scope === 'my_share'
@@ -427,13 +410,9 @@ export function useGroupBootstrap({
                   : 'group'
                 : undefined;
             targetSpendingCategory =
-              currentRoute.tab === 'spending'
-                ? (currentRoute.category ?? '')
-                : undefined;
+              currentRoute.tab === 'spending' ? (currentRoute.category ?? '') : undefined;
             targetSpendingTag =
-              currentRoute.tab === 'spending'
-                ? (currentRoute.tag ?? '')
-                : undefined;
+              currentRoute.tab === 'spending' ? (currentRoute.tag ?? '') : undefined;
             targetSpendingUntagged =
               currentRoute.tab === 'spending'
                 ? !currentRoute.tag && Boolean(currentRoute.untagged)
@@ -444,8 +423,7 @@ export function useGroupBootstrap({
                   targetScope !== 'my_share' &&
                   Boolean(currentRoute.involvedOnly)
                 : undefined;
-            targetLedgerView =
-              currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
+            targetLedgerView = currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
@@ -481,9 +459,7 @@ export function useGroupBootstrap({
           setSettlementBackLabel('Back to Ledger');
         }
         if (targetRecurringRuleId) {
-          setRecurringBackLabel(
-            computeBackLabel(window.history.state, 'Back to Recurring'),
-          );
+          setRecurringBackLabel(computeBackLabel(window.history.state, 'Back to Recurring'));
         } else {
           setRecurringRuleTitle('');
           setRecurringBackLabel('Back to Recurring');
@@ -514,9 +490,7 @@ export function useGroupBootstrap({
         if (!controller.signal.aborted) {
           setGroups([]);
           setActiveGroupId(null);
-          setGroupsError(
-            err instanceof Error ? err.message : 'Failed to load groups.',
-          );
+          setGroupsError(err instanceof Error ? err.message : 'Failed to load groups.');
         }
       });
     return () => controller.abort();

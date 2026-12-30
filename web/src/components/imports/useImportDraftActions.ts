@@ -1,10 +1,4 @@
-import type {
-  Dispatch,
-  DragEvent,
-  MutableRefObject,
-  RefObject,
-  SetStateAction,
-} from 'react';
+import type { Dispatch, DragEvent, MutableRefObject, RefObject, SetStateAction } from 'react';
 import {
   api,
   type GroupDetailDTO,
@@ -61,10 +55,7 @@ interface UseImportDraftActionsOptions {
   globalBusy: boolean;
   offline: boolean;
   refs: ImportDraftActionRefs;
-  applyNewActiveDraft: (
-    draft: ImportDraftDTO,
-    preview?: SplitwiseBalancePreview | null,
-  ) => void;
+  applyNewActiveDraft: (draft: ImportDraftDTO, preview?: SplitwiseBalancePreview | null) => void;
   syncRowFormsFromDraft: (
     draft: ImportDraftDTO,
     options?: { resetRowIds?: Set<string>; preserveDirty?: boolean },
@@ -161,9 +152,7 @@ export function useImportDraftActions({
     rowFormsRef,
   } = refs;
 
-  const handleParseFile = async (
-    file: File | null | undefined,
-  ) => {
+  const handleParseFile = async (file: File | null | undefined) => {
     if (
       !file ||
       busyParseRef.current ||
@@ -201,11 +190,7 @@ export function useImportDraftActions({
     setStatusMessage('');
     try {
       if (isSWJson) {
-        const inspected = await api.inspectSplitwiseJSON(
-          targetGroupId,
-          file,
-          controller.signal,
-        );
+        const inspected = await api.inspectSplitwiseJSON(targetGroupId, file, controller.signal);
         if (
           controller.signal.aborted ||
           activeGroupIdRef.current !== targetGroupId ||
@@ -222,11 +207,7 @@ export function useImportDraftActions({
       }
 
       setSplitwiseInspectState(null);
-      const draft = await api.parseStatement(
-        targetGroupId,
-        file,
-        controller.signal,
-      );
+      const draft = await api.parseStatement(targetGroupId, file, controller.signal);
       if (
         controller.signal.aborted ||
         activeGroupIdRef.current !== targetGroupId ||
@@ -247,9 +228,7 @@ export function useImportDraftActions({
       ) {
         return;
       }
-      setUploadError(
-        err instanceof Error ? err.message : 'Failed to parse statement.',
-      );
+      setUploadError(err instanceof Error ? err.message : 'Failed to parse statement.');
     } finally {
       if (
         parseAbortRef.current === controller &&
@@ -376,14 +355,9 @@ export function useImportDraftActions({
       ) {
         return;
       }
-      setDraftError(
-        err instanceof Error ? err.message : 'Failed to open import draft.',
-      );
+      setDraftError(err instanceof Error ? err.message : 'Failed to open import draft.');
     } finally {
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setLoadingDraftId(null);
       }
     }
@@ -439,7 +413,10 @@ export function useImportDraftActions({
       const isSelected = local ? local.selected : row.selected;
       const isRefund = local ? local.isRefund : row.is_refund;
       const isSettlement = local ? local.isSettlement : Boolean(row.is_settlement);
-      const isReplace = !isRefund && !isSettlement && (local ? local.replaceExisting : Boolean(row.replace_existing));
+      const isReplace =
+        !isRefund &&
+        !isSettlement &&
+        (local ? local.replaceExisting : Boolean(row.replace_existing));
       const dirty = isRowDirty(row, local, draftMembers, group.currency);
       if (isSelected) {
         selectedCount += 1;
@@ -448,8 +425,7 @@ export function useImportDraftActions({
         }
         if (isReplace) {
           selectedReplacements += 1;
-          const targetMissing =
-            !row.replace_expense_description && Boolean(row.replace_expense_id);
+          const targetMissing = !row.replace_expense_description && Boolean(row.replace_expense_id);
           if (targetMissing) {
             const label =
               (local ? formatExpenseTitle(local.payee, local.description) : '') ||
@@ -476,9 +452,7 @@ export function useImportDraftActions({
               ...prev,
               [row.id]: compiled.error ?? 'Invalid row fields.',
             }));
-            setDraftError(
-              `Fix validation errors on "${localTitle}" before committing.`,
-            );
+            setDraftError(`Fix validation errors on "${localTitle}" before committing.`);
             revealRowOnError(row.id);
             return;
           }
@@ -515,7 +489,12 @@ export function useImportDraftActions({
       return;
     }
 
-    if (!skipConfirm && (selectedReplacements > 0 || selectedSettlements > 0 || activeDraft.parser_mode === 'splitwise_json')) {
+    if (
+      !skipConfirm &&
+      (selectedReplacements > 0 ||
+        selectedSettlements > 0 ||
+        activeDraft.parser_mode === 'splitwise_json')
+    ) {
       setConfirmCommitOpen(true);
       return;
     }
@@ -538,18 +517,13 @@ export function useImportDraftActions({
             const label =
               (lf ? formatExpenseTitle(lf.payee, lf.description) : '') ||
               formatExpenseTitle(row.payee, row.description);
-            setDraftError(
-              `Could not save changes to "${label}" before committing.`,
-            );
+            setDraftError(`Could not save changes to "${label}" before committing.`);
           }
           return;
         }
       }
 
-      const res = await api.commitImportDraft(
-        draftId,
-        mutationAbortRef.current?.signal,
-      );
+      const res = await api.commitImportDraft(draftId, mutationAbortRef.current?.signal);
       if (
         activeGroupIdRef.current !== targetGroupId ||
         switchSeqRef.current !== seq ||
@@ -577,13 +551,19 @@ export function useImportDraftActions({
         );
       }
       if (replacedCount > 0) {
-        summaryParts.push(`${replacedCount} ${replacedCount === 1 ? 'replacement' : 'replacements'}`);
+        summaryParts.push(
+          `${replacedCount} ${replacedCount === 1 ? 'replacement' : 'replacements'}`,
+        );
       }
       if (res.committed_refunds.length > 0 || settlementCount === 0) {
-        summaryParts.push(`${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'}`);
+        summaryParts.push(
+          `${res.committed_refunds.length} linked ${res.committed_refunds.length === 1 ? 'refund' : 'refunds'}`,
+        );
       }
       if (settlementCount > 0) {
-        summaryParts.push(`${settlementCount} ${settlementCount === 1 ? 'settlement' : 'settlements'}`);
+        summaryParts.push(
+          `${settlementCount} ${settlementCount === 1 ? 'settlement' : 'settlements'}`,
+        );
       }
       setStatusMessage(`Committed ${summaryParts.join(', ')} to ${group.name}.`);
       onCommitted();
@@ -596,16 +576,11 @@ export function useImportDraftActions({
         activeDraftIdRef.current === draftId &&
         draftSeqRef.current === draftSeq
       ) {
-        setDraftError(
-          err instanceof Error ? err.message : 'Failed to commit selected rows.',
-        );
+        setDraftError(err instanceof Error ? err.message : 'Failed to commit selected rows.');
       }
     } finally {
       busyCommitRef.current = false;
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setCommitting(false);
       }
     }
@@ -632,10 +607,7 @@ export function useImportDraftActions({
     setDraftError('');
     try {
       await api.deleteImportDraft(targetId, mutationAbortRef.current?.signal);
-      if (
-        activeGroupIdRef.current !== targetGroupId ||
-        switchSeqRef.current !== seq
-      ) {
+      if (activeGroupIdRef.current !== targetGroupId || switchSeqRef.current !== seq) {
         return;
       }
       setDiscardTarget(null);
@@ -656,16 +628,11 @@ export function useImportDraftActions({
         switchSeqRef.current === seq
       ) {
         setDiscardTarget(null);
-        setDraftError(
-          err instanceof Error ? err.message : 'Failed to discard draft.',
-        );
+        setDraftError(err instanceof Error ? err.message : 'Failed to discard draft.');
       }
     } finally {
       busyDiscardRef.current = false;
-      if (
-        activeGroupIdRef.current === targetGroupId &&
-        switchSeqRef.current === seq
-      ) {
+      if (activeGroupIdRef.current === targetGroupId && switchSeqRef.current === seq) {
         setDiscarding(false);
       }
     }

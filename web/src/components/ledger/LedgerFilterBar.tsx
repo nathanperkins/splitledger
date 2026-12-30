@@ -196,10 +196,7 @@ export function LedgerFilterBar({
             <span className="bulk-action-count tabular">
               <strong>{selectedCount}</strong> selected
               {selectedSettledCount > 0 && (
-                <span className="muted">
-                  {' '}
-                  (incl. {selectedSettledCount} settled)
-                </span>
+                <span className="muted"> (incl. {selectedSettledCount} settled)</span>
               )}
             </span>
             {capWarning && (
@@ -236,11 +233,7 @@ export function LedgerFilterBar({
             >
               Bulk edit
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={onToggleSelectionMode}
-            >
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onToggleSelectionMode}>
               Cancel
             </button>
           </div>
