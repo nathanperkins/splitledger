@@ -274,7 +274,7 @@ func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscripti
 				mu.Lock()
 				res.Gone++
 				mu.Unlock()
-				delCtx, delCancel := context.WithTimeout(context.Background(), deleteTimeout)
+				delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), deleteTimeout)
 				delErr := s.store.DeleteSubscription(delCtx, target.ID)
 				delCancel()
 				if delErr != nil {

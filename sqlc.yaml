@@ -3,6 +3,10 @@ sql:
   - engine: "sqlite"
     queries: "internal/db/queries"
     schema: "internal/db/migrations"
+    database:
+      uri: ":memory:"
+    rules:
+      - sqlc/db-prepare
     gen:
       go:
         package: "sqlc"

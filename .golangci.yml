@@ -10,9 +10,16 @@ linters:
     - errorlint
     - nilerr
     - exhaustive
+    - gosec
   settings:
     exhaustive:
       default-signifies-exhaustive: true
+    gosec:
+      excludes:
+        # Every production cookie sets HttpOnly: true, SameSite: Lax, and Secure: isProd; literal Secure: true breaks local HTTP dev.
+        - G124
+        # Gosec v2.22+ taint analysis flags %d integers and startup env logs; request-derived fields use %q and truncateForLog escapes CR/LF.
+        - G706
   exclusions:
     generated: lax
     paths:
@@ -27,3 +34,7 @@ linters:
         text: "non-wrapping format verb for fmt\\.Errorf"
         linters:
           - errorlint
+      # Tests intentionally use weak PRNGs, synthetic fixtures, migration file reads, and httptest servers/cookies.
+      - path: _test\.go$
+        linters:
+          - gosec

@@ -288,14 +288,14 @@ func csrfOriginMiddlewareWithOptions(mcpEnabled bool) func(http.Handler) http.Ha
 				secFetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
 				origin := strings.TrimSpace(r.Header.Get("Origin"))
 				if strings.EqualFold(secFetchSite, "cross-site") {
-					log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=cross_site", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
+					log.Printf("csrf rejected: method=%q path=%q host=%q origin=%q sec_fetch_site=%q reason=cross_site", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
 					http.Error(w, "cross-site request forbidden", http.StatusForbidden)
 					return
 				}
 				if origin != "" {
 					u, err := url.Parse(origin)
 					if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
-						log.Printf("csrf rejected: method=%s path=%s host=%q origin=%q sec_fetch_site=%q reason=origin_mismatch", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
+						log.Printf("csrf rejected: method=%q path=%q host=%q origin=%q sec_fetch_site=%q reason=origin_mismatch", r.Method, r.URL.Path, r.Host, origin, secFetchSite)
 						http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
 						return
 					}

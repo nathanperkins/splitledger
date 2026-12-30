@@ -144,11 +144,12 @@ jobs:
           args: --timeout=5m
           skip-save-cache: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
-      - name: Check sqlc generated code freshness
+      - name: Check sqlc generated code freshness and vet queries
         run: |
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
           gopath="$(go env GOPATH)"
           export PATH="${gopath}/bin:$PATH"
+          sqlc vet
           sqlc diff
 
       - name: Check OpenAPI spec freshness
