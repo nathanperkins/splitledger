@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 46,
-      "reason": "Extracted focused ledger_loader.go, ledger_loader_items.go, and expense_detail_loader.go helpers to decompose loadLedgerTx (1056L) and loadExpenseDetailTx (806L)"
+      "limit": 52,
+      "reason": "Split 3291-line internal/api/imports.go into 7 cohesive files (imports.go, imports_upload.go, imports_rows.go, imports_dto.go, imports_commit.go, imports_commit_rows.go, imports_batch.go)"
     },
     "internal_api_prod_lines": {
-      "limit": 49475,
-      "reason": "+67 lines for package headers, phase state structs, and helper signatures across 3 new loader files decomposing loadLedgerTx (1056L -> 113L) and loadExpenseDetailTx (806L -> 118L)"
+      "limit": 49570,
+      "reason": "+95 lines for package headers and import blocks across 6 new files splitting internal/api/imports.go (3291L -> 305L..583L)"
     },
     "internal_api_raw_sql_calls": 26,
     "internal_api_status_err_blocks": 33,
@@ -21,7 +21,6 @@
     "internal/api/expenses.go": 2818,
     "internal/api/export.go": 1566,
     "internal/api/groups.go": 1296,
-    "internal/api/imports.go": 3291,
     "internal/api/imports_test.go": 2048,
     "internal/api/ledger_tx.go": 1914,
     "internal/api/mcp_extra_read_tools.go": 1634,
