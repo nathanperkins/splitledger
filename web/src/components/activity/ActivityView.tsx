@@ -68,6 +68,7 @@ export function ActivityView({
     monthOptions,
     feedEntries,
     isFiltered,
+    isUpdating,
     liveStatusMessage,
     resetFilters,
     handleLoadMore,
@@ -207,81 +208,83 @@ export function ActivityView({
           {restoreError}
         </div>
       )}
-      {loading && activities.length === 0 ? (
-        <section className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            Loading activity log…
-          </p>
-        </section>
-      ) : error && activities.length === 0 ? (
-        <div className="empty-cycle activity-empty-filtered">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setRetryTick((prev) => prev + 1)}
-          >
-            Retry
-          </button>
-        </div>
-      ) : activities.length === 0 ? (
-        <div className="empty-cycle activity-empty-filtered">
-          <p style={{ margin: 0 }}>No activity matches your current filters.</p>
-          <button type="button" className="btn btn-sm" onClick={resetFilters}>
-            Reset filters
-          </button>
-        </div>
-      ) : (
-        (() => {
-          let prevYearMonth = '';
-          return feedEntries.map((entry) => {
-            const entryDate =
-              entry.kind === 'group' ? entry.newest_created_at : entry.item.created_at;
-            const ym = getEventYearMonth(entryDate);
-            const showMonthDivider = ym !== '' && ym !== prevYearMonth;
-            if (ym) {
-              prevYearMonth = ym;
-            }
+      <div className="stack-sm" aria-busy={isUpdating}>
+        {loading && activities.length === 0 ? (
+          <section className="card">
+            <p className="muted" style={{ margin: 0 }}>
+              Loading activity log…
+            </p>
+          </section>
+        ) : error && activities.length === 0 ? (
+          <div className="empty-cycle activity-empty-filtered">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setRetryTick((prev) => prev + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : activities.length === 0 ? (
+          <div className="empty-cycle activity-empty-filtered">
+            <p style={{ margin: 0 }}>No activity matches your current filters.</p>
+            <button type="button" className="btn btn-sm" onClick={resetFilters}>
+              Reset filters
+            </button>
+          </div>
+        ) : (
+          (() => {
+            let prevYearMonth = '';
+            return feedEntries.map((entry) => {
+              const entryDate =
+                entry.kind === 'group' ? entry.newest_created_at : entry.item.created_at;
+              const ym = getEventYearMonth(entryDate);
+              const showMonthDivider = ym !== '' && ym !== prevYearMonth;
+              if (ym) {
+                prevYearMonth = ym;
+              }
 
-            if (entry.kind === 'single') {
+              if (entry.kind === 'single') {
+                return (
+                  <Fragment key={entry.key}>
+                    {showMonthDivider && <MonthDivider yearMonth={ym} />}
+                    <ActivityRow {...rowProps} activity={entry.item} />
+                  </Fragment>
+                );
+              }
+
               return (
                 <Fragment key={entry.key}>
                   {showMonthDivider && <MonthDivider yearMonth={ym} />}
-                  <ActivityRow {...rowProps} activity={entry.item} />
+                  <ActivityGroupCard
+                    {...rowProps}
+                    entry={entry}
+                    isGroupExpanded={expandedGroupKeys.has(entry.key)}
+                    onToggleGroupExpanded={toggleGroupExpanded}
+                  />
                 </Fragment>
               );
-            }
-
-            return (
-              <Fragment key={entry.key}>
-                {showMonthDivider && <MonthDivider yearMonth={ym} />}
-                <ActivityGroupCard
-                  {...rowProps}
-                  entry={entry}
-                  isGroupExpanded={expandedGroupKeys.has(entry.key)}
-                  onToggleGroupExpanded={toggleGroupExpanded}
-                />
-              </Fragment>
-            );
-          });
-        })()
-      )}
-      {hasMore && !loading && (
-        <div className="activity-load-more-wrap">
-          {loadMoreError && (
-            <div className="alert alert-danger" role="alert">
-              {loadMoreError}
-            </div>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={loadingMore}
-            onClick={handleLoadMore}
-          >
-            {loadingMore ? 'Loading older activity…' : 'Load older activity'}
-          </button>
-        </div>
-      )}
+            });
+          })()
+        )}
+        {hasMore && !loading && (
+          <div className="activity-load-more-wrap">
+            {loadMoreError && (
+              <div className="alert alert-danger" role="alert">
+                {loadMoreError}
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={loadingMore}
+              onClick={handleLoadMore}
+            >
+              {loadingMore ? 'Loading older activity…' : 'Load older activity'}
+            </button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

@@ -10,6 +10,8 @@ import { currentTimeZoneId } from '../../lib/dates';
 import {
   ACTIVITY_CATEGORY_OPTIONS,
   DEFAULT_ACTIVITY_FILTERS,
+  buildActivityQueryKey,
+  formatActivityLiveStatus,
   hasActiveActivityFilters,
   type ActivityFilterState,
 } from '../../lib/activityFilter';
@@ -41,7 +43,8 @@ export function useActivityFeed({
   const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const hasLoadedOnceRef = useRef(false);
-  const lastActivityQueryKeyRef = useRef('');
+  const [loadedQueryKey, setLoadedQueryKey] = useState('');
+  const lastRequestedQueryKeyRef = useRef('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState('');
   const [retryTick, setRetryTick] = useState(0);
@@ -89,17 +92,16 @@ export function useActivityFeed({
       filters.month !== 'all' ||
       filters.source !== 'all';
 
-    const requestKey = JSON.stringify([
-      groupId,
-      debouncedQuery,
-      filters.category,
-      filters.actorId,
-      filters.month,
-      filters.source,
-    ]);
+    const requestKey = buildActivityQueryKey(groupId, {
+      query: debouncedQuery,
+      category: filters.category,
+      actorId: filters.actorId,
+      month: filters.month,
+      source: filters.source,
+    });
     const isSilentRefresh =
-      hasLoadedOnceRef.current && lastActivityQueryKeyRef.current === requestKey;
-    lastActivityQueryKeyRef.current = requestKey;
+      hasLoadedOnceRef.current && lastRequestedQueryKeyRef.current === requestKey;
+    lastRequestedQueryKeyRef.current = requestKey;
 
     const controller = new AbortController();
     if (!isSilentRefresh) {
@@ -139,6 +141,8 @@ export function useActivityFeed({
         setServerMonthOptions(res.month_options);
         setHasOtherCategory(res.has_other_category);
         setLastResponseFiltered(requestIsFiltered);
+        setLoadedQueryKey(requestKey);
+        setError('');
         hasLoadedOnceRef.current = true;
         setHasLoadedOnce(true);
         setLoading(false);
@@ -148,6 +152,7 @@ export function useActivityFeed({
           return;
         }
         if (!isSilentRefresh) {
+          lastRequestedQueryKeyRef.current = '';
           setError(err instanceof Error ? err.message : 'Failed to load activity log.');
           hasLoadedOnceRef.current = true;
           setHasLoadedOnce(true);
@@ -263,6 +268,9 @@ export function useActivityFeed({
   );
 
   const isFiltered = hasActiveActivityFilters(filters);
+  const currentQueryKey = buildActivityQueryKey(groupId, filters);
+  const isQueryPending = Boolean(groupId) && currentQueryKey !== loadedQueryKey;
+  const isUpdating = loading || (isQueryPending && !error);
 
   const resetFilters = () => {
     setFilters(DEFAULT_ACTIVITY_FILTERS);
@@ -271,7 +279,7 @@ export function useActivityFeed({
   };
 
   const handleLoadMore = () => {
-    if (!nextCursor || loadingMore || loading) {
+    if (!nextCursor || loadingMore || loading || isQueryPending) {
       return;
     }
     loadMoreAbortRef.current?.abort();
@@ -328,11 +336,15 @@ export function useActivityFeed({
       });
   };
 
-  const liveStatusMessage = loading
-    ? 'Updating activity log…'
-    : isFiltered || hasMore
-      ? `Showing ${activities.length} of ${totalCount} ${totalCount === 1 ? 'activity' : 'activities'}`
-      : `Showing all ${totalCount} ${totalCount === 1 ? 'activity' : 'activities'}`;
+  const liveStatusMessage = formatActivityLiveStatus({
+    loading,
+    isQueryPending,
+    error,
+    isFiltered,
+    hasMore,
+    activitiesLength: activities.length,
+    totalCount,
+  });
 
   return {
     filters,
@@ -357,6 +369,7 @@ export function useActivityFeed({
     monthOptions,
     feedEntries,
     isFiltered,
+    isUpdating,
     liveStatusMessage,
     resetFilters,
     handleLoadMore,
