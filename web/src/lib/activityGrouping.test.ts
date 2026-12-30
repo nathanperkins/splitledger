@@ -8,29 +8,8 @@ import {
   getGroupableActionBucket,
   groupActivities,
   parseActivityTimestampMs,
-  type GroupableActivity,
 } from './activityGrouping.ts';
-
-const BASE_TIME = Date.parse('2026-12-20T18:00:00.000Z');
-
-function isoMinutesAgo(minutesAgo: number): string {
-  return new Date(BASE_TIME - minutesAgo * 60 * 1000).toISOString();
-}
-
-function makeActivity(overrides: Partial<GroupableActivity> & { id: string }): GroupableActivity {
-  return {
-    group_id: 'grp-1',
-    entity_type: 'expense',
-    entity_id: `exp-${overrides.id}`,
-    action: 'edited',
-    actor_user_id: 'user-nathan',
-    actor_name: 'Nathan Perkins',
-    summary: `Nathan Perkins edited Expense ${overrides.id}`,
-    can_restore: false,
-    created_at: isoMinutesAgo(0),
-    ...overrides,
-  };
-}
+import { isoMinutesAgo, makeActivity } from './activityGroupingTestHelpers.ts';
 
 describe('activityGrouping', () => {
   it('collapses 5 consecutive category edits within 5 minutes with shared highlight even when prior categories differ', () => {
@@ -153,8 +132,18 @@ describe('activityGrouping', () => {
   it('breaks groups on different actor, different group_id, different action bucket, or month boundary', () => {
     // Different actor
     const diffActor = groupActivities([
-      makeActivity({ id: 'a1', actor_user_id: 'u1', actor_name: 'Alice', created_at: isoMinutesAgo(0) }),
-      makeActivity({ id: 'a2', actor_user_id: 'u2', actor_name: 'Bob', created_at: isoMinutesAgo(1) }),
+      makeActivity({
+        id: 'a1',
+        actor_user_id: 'u1',
+        actor_name: 'Alice',
+        created_at: isoMinutesAgo(0),
+      }),
+      makeActivity({
+        id: 'a2',
+        actor_user_id: 'u2',
+        actor_name: 'Bob',
+        created_at: isoMinutesAgo(1),
+      }),
     ]);
     assert.equal(diffActor.length, 2);
 
@@ -325,10 +314,30 @@ describe('activityGrouping', () => {
     const feed = groupActivities([
       makeActivity({ id: 'web-1', source: 'web', created_at: isoMinutesAgo(0) }),
       makeActivity({ id: 'web-2', source: 'web', created_at: isoMinutesAgo(1) }),
-      makeActivity({ id: 'mcp-1', source: 'mcp', oauth_client_name: 'Gemini', created_at: isoMinutesAgo(2) }),
-      makeActivity({ id: 'mcp-2', source: 'mcp', oauth_client_name: 'Gemini', created_at: isoMinutesAgo(3) }),
-      makeActivity({ id: 'mcp-3', source: 'mcp', oauth_client_name: 'Claude', created_at: isoMinutesAgo(4) }),
-      makeActivity({ id: 'mcp-4', source: 'mcp', oauth_client_name: '', created_at: isoMinutesAgo(5) }),
+      makeActivity({
+        id: 'mcp-1',
+        source: 'mcp',
+        oauth_client_name: 'Gemini',
+        created_at: isoMinutesAgo(2),
+      }),
+      makeActivity({
+        id: 'mcp-2',
+        source: 'mcp',
+        oauth_client_name: 'Gemini',
+        created_at: isoMinutesAgo(3),
+      }),
+      makeActivity({
+        id: 'mcp-3',
+        source: 'mcp',
+        oauth_client_name: 'Claude',
+        created_at: isoMinutesAgo(4),
+      }),
+      makeActivity({
+        id: 'mcp-4',
+        source: 'mcp',
+        oauth_client_name: '',
+        created_at: isoMinutesAgo(5),
+      }),
     ]);
     assert.equal(feed.length, 4);
     assert.equal(feed[0].kind, 'group');
@@ -354,16 +363,56 @@ describe('activityGrouping', () => {
       action: string;
       expectedSummary: string;
     }> = [
-      { entity_type: 'expense', action: 'created', expectedSummary: 'Nathan Perkins added 2 expenses' },
-      { entity_type: 'expense', action: 'edited', expectedSummary: 'Nathan Perkins edited 2 expenses' },
-      { entity_type: 'expense', action: 'deleted', expectedSummary: 'Nathan Perkins deleted 2 expenses' },
-      { entity_type: 'expense', action: 'restored', expectedSummary: 'Nathan Perkins restored 2 expenses' },
-      { entity_type: 'expense', action: 'refund_created', expectedSummary: 'Nathan Perkins added 2 refunds' },
-      { entity_type: 'expense', action: 'refund_updated', expectedSummary: 'Nathan Perkins updated 2 refunds' },
-      { entity_type: 'expense', action: 'refund_deleted', expectedSummary: 'Nathan Perkins deleted 2 refunds' },
-      { entity_type: 'expense', action: 'refund_restored', expectedSummary: 'Nathan Perkins restored 2 refunds' },
-      { entity_type: 'expense', action: 'refund_converted', expectedSummary: 'Nathan Perkins converted 2 expenses to refunds' },
-      { entity_type: 'expense', action: 'comment', expectedSummary: 'Nathan Perkins commented on 2 expenses' },
+      {
+        entity_type: 'expense',
+        action: 'created',
+        expectedSummary: 'Nathan Perkins added 2 expenses',
+      },
+      {
+        entity_type: 'expense',
+        action: 'edited',
+        expectedSummary: 'Nathan Perkins edited 2 expenses',
+      },
+      {
+        entity_type: 'expense',
+        action: 'deleted',
+        expectedSummary: 'Nathan Perkins deleted 2 expenses',
+      },
+      {
+        entity_type: 'expense',
+        action: 'restored',
+        expectedSummary: 'Nathan Perkins restored 2 expenses',
+      },
+      {
+        entity_type: 'expense',
+        action: 'refund_created',
+        expectedSummary: 'Nathan Perkins added 2 refunds',
+      },
+      {
+        entity_type: 'expense',
+        action: 'refund_updated',
+        expectedSummary: 'Nathan Perkins updated 2 refunds',
+      },
+      {
+        entity_type: 'expense',
+        action: 'refund_deleted',
+        expectedSummary: 'Nathan Perkins deleted 2 refunds',
+      },
+      {
+        entity_type: 'expense',
+        action: 'refund_restored',
+        expectedSummary: 'Nathan Perkins restored 2 refunds',
+      },
+      {
+        entity_type: 'expense',
+        action: 'refund_converted',
+        expectedSummary: 'Nathan Perkins converted 2 expenses to refunds',
+      },
+      {
+        entity_type: 'expense',
+        action: 'comment',
+        expectedSummary: 'Nathan Perkins commented on 2 expenses',
+      },
     ];
 
     for (const testCase of cases) {
@@ -408,304 +457,5 @@ describe('activityGrouping', () => {
     assert.equal(groupedRefund[0].badge_class, 'badge-accent');
     assert.equal(groupedRefund[1].kind, 'single');
     assert.equal(groupedRefund[1].item.action, 'refund_created');
-  });
-
-  it('groups pure recurring_created bursts and preserves MCP provenance', () => {
-    const items = [0, 1, 2, 3].map((idx) =>
-      makeActivity({
-        id: `rc-${idx}`,
-        entity_type: 'recurring',
-        entity_id: `rule-${idx}`,
-        action: 'recurring_created',
-        source: 'mcp',
-        oauth_client_name: 'Gemini',
-        created_at: isoMinutesAgo(idx * 0.25),
-      }),
-    );
-
-    const feed = groupActivities(items);
-    assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
-    assert.equal(entry.action_bucket, 'recurring_created');
-    assert.equal(entry.action_label, 'recurring created');
-    assert.equal(entry.badge_class, 'badge-ok');
-    assert.equal(entry.count, 4);
-    assert.equal(entry.source, 'mcp');
-    assert.equal(entry.oauth_client_name, 'Gemini');
-    assert.equal(formatActivityAgentLabel(entry), 'via Gemini');
-    assert.equal(formatActivityGroupSummary(entry), 'Nathan Perkins created 4 recurring bills');
-  });
-
-  it('groups pure recurring_linked bursts mixing expense and recurring rows with accurate counts', () => {
-    const items = [
-      makeActivity({
-        id: 'rl-bulk',
-        entity_type: 'recurring',
-        entity_id: 'rule-apple',
-        action: 'recurring_linked',
-        after_json: JSON.stringify({ recurring_rule_id: 'rule-apple', count: 2 }),
-        created_at: isoMinutesAgo(0),
-      }),
-      makeActivity({
-        id: 'rl-single',
-        entity_type: 'expense',
-        entity_id: 'exp-spotify',
-        action: 'recurring_linked',
-        after_json: JSON.stringify({ expense_id: 'exp-spotify', recurring_rule_id: 'rule-spotify' }),
-        created_at: isoMinutesAgo(0.5),
-      }),
-    ];
-
-    const feed = groupActivities(items);
-    assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
-    assert.equal(entry.action_bucket, 'recurring_linked');
-    assert.equal(entry.action_label, 'recurring linked');
-    assert.equal(entry.badge_class, 'badge-ok');
-    assert.equal(entry.count, 2);
-    assert.equal(
-      formatActivityGroupSummary(entry),
-      'Nathan Perkins linked 3 expenses to recurring bills',
-    );
-
-    // Falls back without miscounting when a bulk row lacks a valid count.
-    const unknownCountFeed = groupActivities([
-      makeActivity({
-        id: 'rl-bulk-missing',
-        entity_type: 'recurring',
-        entity_id: 'rule-a',
-        action: 'recurring_linked',
-        after_json: '{}',
-        created_at: isoMinutesAgo(0),
-      }),
-      makeActivity({
-        id: 'rl-single-2',
-        entity_type: 'expense',
-        entity_id: 'exp-b',
-        action: 'recurring_linked',
-        created_at: isoMinutesAgo(0.5),
-      }),
-    ]);
-    assert.equal(unknownCountFeed.length, 1);
-    assert.equal(unknownCountFeed[0].kind, 'group');
-    assert.equal(
-      formatActivityGroupSummary(unknownCountFeed[0]),
-      'Nathan Perkins linked expenses to recurring bills',
-    );
-  });
-
-  it('coalesces interleaved recurring_created and recurring_linked bursts into a single card', () => {
-    const items: GroupableActivity[] = [];
-    for (let i = 4; i >= 1; i -= 1) {
-      items.push(
-        makeActivity({
-          id: `link-${i}`,
-          entity_type: 'expense',
-          entity_id: `exp-${i}`,
-          action: 'recurring_linked',
-          source: 'mcp',
-          oauth_client_name: 'Gemini',
-          created_at: isoMinutesAgo((4 - i) * 0.2),
-        }),
-        makeActivity({
-          id: `create-${i}`,
-          entity_type: 'recurring',
-          entity_id: `rule-${i}`,
-          action: 'recurring_created',
-          source: 'mcp',
-          oauth_client_name: 'Gemini',
-          created_at: isoMinutesAgo((4 - i) * 0.2),
-        }),
-      );
-    }
-
-    const feed = groupActivities(items);
-    assert.equal(feed.length, 1);
-    const entry = feed[0];
-    assert.equal(entry.kind, 'group');
-    assert.equal(entry.action_bucket, 'recurring_created_and_linked');
-    assert.equal(entry.action_label, 'recurring');
-    assert.equal(entry.badge_class, 'badge-ok');
-    assert.equal(entry.count, 8);
-    assert.equal(entry.source, 'mcp');
-    assert.equal(entry.oauth_client_name, 'Gemini');
-    assert.equal(formatActivityAgentLabel(entry), 'via Gemini');
-    assert.equal(
-      formatActivityGroupSummary(entry),
-      'Nathan Perkins created 4 recurring bills and linked 4 expenses',
-    );
-
-    // Mixed singular created + bulk linked (count: 3)
-    const mixedFeed = groupActivities([
-      makeActivity({
-        id: 'mix-link',
-        entity_type: 'recurring',
-        entity_id: 'rule-cloud',
-        action: 'recurring_linked',
-        after_json: JSON.stringify({ count: 3 }),
-        created_at: isoMinutesAgo(0),
-      }),
-      makeActivity({
-        id: 'mix-create',
-        entity_type: 'recurring',
-        entity_id: 'rule-cloud',
-        action: 'recurring_created',
-        created_at: isoMinutesAgo(0),
-      }),
-    ]);
-    assert.equal(mixedFeed.length, 1);
-    assert.equal(mixedFeed[0].kind, 'group');
-    assert.equal(mixedFeed[0].action_bucket, 'recurring_created_and_linked');
-    assert.equal(
-      formatActivityGroupSummary(mixedFeed[0]),
-      'Nathan Perkins created 1 recurring bill and linked 3 expenses',
-    );
-
-    // Fallback when items omitted
-    assert.equal(
-      formatActivityGroupSummary({
-        actor_name: 'Nathan Perkins',
-        action_bucket: 'recurring_created_and_linked',
-        count: 4,
-      }),
-      'Nathan Perkins created and linked 4 recurring items',
-    );
-  });
-
-  it('groups recurring_updated, recurring_stopped, recurring_unlinked, and recurring_skipped with matching badges', () => {
-    const cases: Array<{
-      items: GroupableActivity[];
-      expectedBucket: string;
-      expectedLabel: string;
-      expectedBadge: string;
-      expectedSummary: string;
-    }> = [
-      {
-        items: [
-          makeActivity({ id: 'ru-1', entity_type: 'recurring', action: 'recurring_updated', created_at: isoMinutesAgo(0) }),
-          makeActivity({ id: 'ru-2', entity_type: 'recurring', action: 'recurring_updated', created_at: isoMinutesAgo(1) }),
-        ],
-        expectedBucket: 'recurring_updated',
-        expectedLabel: 'recurring updated',
-        expectedBadge: 'badge-warn',
-        expectedSummary: 'Nathan Perkins updated 2 recurring bills',
-      },
-      {
-        items: [
-          makeActivity({ id: 'rs-1', entity_type: 'recurring', action: 'recurring_stopped', created_at: isoMinutesAgo(0) }),
-          makeActivity({ id: 'rs-2', entity_type: 'recurring', action: 'recurring_stopped', created_at: isoMinutesAgo(1) }),
-        ],
-        expectedBucket: 'recurring_stopped',
-        expectedLabel: 'recurring stopped',
-        expectedBadge: 'badge-danger',
-        expectedSummary: 'Nathan Perkins stopped 2 recurring bills',
-      },
-      {
-        items: [
-          makeActivity({
-            id: 'rul-1',
-            entity_type: 'recurring',
-            action: 'recurring_unlinked',
-            after_json: JSON.stringify({ count: 2 }),
-            created_at: isoMinutesAgo(0),
-          }),
-          makeActivity({
-            id: 'rul-2',
-            entity_type: 'expense',
-            action: 'recurring_unlinked',
-            created_at: isoMinutesAgo(1),
-          }),
-        ],
-        expectedBucket: 'recurring_unlinked',
-        expectedLabel: 'recurring unlinked',
-        expectedBadge: 'badge-warn',
-        expectedSummary: 'Nathan Perkins unlinked 3 expenses from recurring bills',
-      },
-      {
-        items: [
-          makeActivity({ id: 'rsk-1', entity_type: 'recurring', action: 'recurring_skipped', created_at: isoMinutesAgo(0) }),
-          makeActivity({ id: 'rsk-2', entity_type: 'recurring', action: 'recurring_skipped', created_at: isoMinutesAgo(1) }),
-        ],
-        expectedBucket: 'recurring_skipped',
-        expectedLabel: 'recurring skipped',
-        expectedBadge: 'badge-warn',
-        expectedSummary: 'Nathan Perkins skipped 2 recurring bills',
-      },
-    ];
-
-    for (const tc of cases) {
-      const feed = groupActivities(tc.items);
-      assert.equal(feed.length, 1);
-      const entry = feed[0];
-      assert.equal(entry.kind, 'group');
-      assert.equal(entry.action_bucket, tc.expectedBucket);
-      assert.equal(entry.action_label, tc.expectedLabel);
-      assert.equal(entry.badge_class, tc.expectedBadge);
-      assert.equal(formatActivityGroupSummary(entry), tc.expectedSummary);
-    }
-  });
-
-  it('keeps recurring bursts separated when source or oauth_client_name differs', () => {
-    const feed = groupActivities([
-      makeActivity({
-        id: 'rec-mcp-link',
-        entity_type: 'expense',
-        action: 'recurring_linked',
-        source: 'mcp',
-        oauth_client_name: 'Gemini',
-        created_at: isoMinutesAgo(0),
-      }),
-      makeActivity({
-        id: 'rec-mcp-create',
-        entity_type: 'recurring',
-        action: 'recurring_created',
-        source: 'mcp',
-        oauth_client_name: 'Gemini',
-        created_at: isoMinutesAgo(0.1),
-      }),
-      makeActivity({
-        id: 'rec-web-link',
-        entity_type: 'expense',
-        action: 'recurring_linked',
-        source: 'web',
-        created_at: isoMinutesAgo(0.2),
-      }),
-      makeActivity({
-        id: 'rec-web-create',
-        entity_type: 'recurring',
-        action: 'recurring_created',
-        source: 'web',
-        created_at: isoMinutesAgo(0.3),
-      }),
-      makeActivity({
-        id: 'rec-mcp-anon-1',
-        entity_type: 'recurring',
-        action: 'recurring_created',
-        source: 'mcp',
-        oauth_client_name: '',
-        created_at: isoMinutesAgo(0.4),
-      }),
-      makeActivity({
-        id: 'rec-mcp-anon-2',
-        entity_type: 'recurring',
-        action: 'recurring_created',
-        source: 'mcp',
-        oauth_client_name: '',
-        created_at: isoMinutesAgo(0.5),
-      }),
-    ]);
-
-    assert.equal(feed.length, 3);
-    assert.equal(feed[0].kind, 'group');
-    assert.equal(feed[0].action_bucket, 'recurring_created_and_linked');
-    assert.equal(formatActivityAgentLabel(feed[0]), 'via Gemini');
-    assert.equal(feed[1].kind, 'group');
-    assert.equal(feed[1].action_bucket, 'recurring_created_and_linked');
-    assert.equal(formatActivityAgentLabel(feed[1]), null);
-    assert.equal(feed[2].kind, 'group');
-    assert.equal(feed[2].action_bucket, 'recurring_created');
-    assert.equal(formatActivityAgentLabel(feed[2]), 'via AI');
   });
 });
