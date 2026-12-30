@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type {
   GroupDetailDTO,
   GroupSummaryDTO,
@@ -11,17 +11,35 @@ import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor } from '../../lib/money';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import { formatFrequencyAdjective, formatFrequencyPerUnit } from '../../lib/recurring';
-import { AddExpenseDialog } from '../expenses/AddExpenseDialog';
-import { ConnectedAppsDialog } from '../groups/ConnectedAppsDialog';
 import { AddMemberDialog, CreateGroupDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
-import { ProfileSettingsDialog } from '../groups/ProfileSettingsDialog';
-import { SettleUpDialog } from '../ledger/SettleUpDialog';
-import { ScanReceiptDialog } from '../receipts/ScanReceiptDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ModalDialog } from '../ui/ModalDialog';
 import type { useGroupActions } from './useGroupActions';
 import type { useShellDialogs } from './useShellDialogs';
+
+const scanReceiptDialogLazy = createLazyModule(() =>
+  import('../receipts/ScanReceiptDialog').then((m) => ({ default: m.ScanReceiptDialog })),
+);
+const addExpenseDialogLazy = createLazyModule(() =>
+  import('../expenses/AddExpenseDialog').then((m) => ({ default: m.AddExpenseDialog })),
+);
+const settleUpDialogLazy = createLazyModule(() =>
+  import('../ledger/SettleUpDialog').then((m) => ({ default: m.SettleUpDialog })),
+);
+const profileSettingsDialogLazy = createLazyModule(() =>
+  import('../groups/ProfileSettingsDialog').then((m) => ({ default: m.ProfileSettingsDialog })),
+);
+const connectedAppsDialogLazy = createLazyModule(() =>
+  import('../groups/ConnectedAppsDialog').then((m) => ({ default: m.ConnectedAppsDialog })),
+);
+
+const ScanReceiptDialog = scanReceiptDialogLazy.Component;
+const AddExpenseDialog = addExpenseDialogLazy.Component;
+const SettleUpDialog = settleUpDialogLazy.Component;
+const ProfileSettingsDialog = profileSettingsDialogLazy.Component;
+const ConnectedAppsDialog = connectedAppsDialogLazy.Component;
 
 interface AppDialogsProps {
   user: UserDTO;
@@ -124,60 +142,104 @@ export function AppDialogs({
   const scanGroupSwitching = Boolean(
     scanReceiptOpen && scanDialogGroup && activeGroupId && scanDialogGroup.id !== activeGroupId,
   );
+  const hasSyncedGroup = Boolean(syncedGroup);
+
+  // Warm AddExpenseDialog on idle while online so offline expense queuing works
+  // even if the user goes offline before ever opening the dialog.
+  useEffect(() => {
+    if (!hasSyncedGroup || isOffline) {
+      return;
+    }
+    const prefetch = () => {
+      addExpenseDialogLazy.prefetch();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetch, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetch, 1500);
+    return () => window.clearTimeout(timer);
+  }, [hasSyncedGroup, isOffline]);
 
   return (
     <>
-      {scanDialogGroup && (
-        <ScanReceiptDialog
-          open={scanReceiptOpen}
-          onClose={onCloseScanReceipt}
-          group={scanDialogGroup}
-          selectedGroupId={activeGroupId ?? scanDialogGroup.id}
-          groupSwitching={scanGroupSwitching}
-          groups={groups}
-          onSelectGroup={onSelectGroupInScanDialog}
-          currentUserId={user.id}
-          suggestedTags={
-            groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.tags : knownTags
-          }
-          suggestedMetadataKeys={
-            groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.metadataKeys : []
-          }
-          initialFiles={sharedReceiptFiles}
-          onCreated={onReceiptCreated}
-        />
+      {scanReceiptOpen && scanDialogGroup && (
+        <LazyBoundary
+          dialogTitle="Scan Receipt"
+          loadingLabel="Loading receipt scanner…"
+          errorLabel="the receipt scanner"
+          onReset={scanReceiptDialogLazy.reset}
+          onCloseDialog={onCloseScanReceipt}
+        >
+          <ScanReceiptDialog
+            open={scanReceiptOpen}
+            onClose={onCloseScanReceipt}
+            group={scanDialogGroup}
+            selectedGroupId={activeGroupId ?? scanDialogGroup.id}
+            groupSwitching={scanGroupSwitching}
+            groups={groups}
+            onSelectGroup={onSelectGroupInScanDialog}
+            currentUserId={user.id}
+            suggestedTags={
+              groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.tags : knownTags
+            }
+            suggestedMetadataKeys={
+              groupSuggestions?.groupId === scanDialogGroup.id ? groupSuggestions.metadataKeys : []
+            }
+            initialFiles={sharedReceiptFiles}
+            onCreated={onReceiptCreated}
+          />
+        </LazyBoundary>
       )}
 
       {syncedGroup && (
         <>
-          <AddExpenseDialog
-            open={addExpenseOpen}
-            onClose={onCloseAddExpense}
-            group={syncedGroup}
-            currentUserId={user.id}
-            suggestedTags={
-              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
-            }
-            suggestedMetadataKeys={
-              groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
-            }
-            duplicateExpense={duplicateExpense}
-            editingQueuedItem={editingQueuedItem}
-            sessionKey={addExpenseSession}
-            readOnlyOffline={isOffline}
-            onCreated={onExpenseCreated}
-            onQueued={onExpenseQueued}
-          />
+          {addExpenseOpen && (
+            <LazyBoundary
+              dialogTitle="Add Expense"
+              loadingLabel="Loading expense form…"
+              errorLabel="the expense form"
+              onReset={addExpenseDialogLazy.reset}
+              onCloseDialog={onCloseAddExpense}
+            >
+              <AddExpenseDialog
+                open={addExpenseOpen}
+                onClose={onCloseAddExpense}
+                group={syncedGroup}
+                currentUserId={user.id}
+                suggestedTags={
+                  groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.tags : knownTags
+                }
+                suggestedMetadataKeys={
+                  groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
+                }
+                duplicateExpense={duplicateExpense}
+                editingQueuedItem={editingQueuedItem}
+                sessionKey={addExpenseSession}
+                readOnlyOffline={isOffline}
+                onCreated={onExpenseCreated}
+                onQueued={onExpenseQueued}
+              />
+            </LazyBoundary>
+          )}
 
-          {syncedLedger && (
-            <SettleUpDialog
-              open={settleUpOpen}
-              onClose={() => setSettleUpOpen(false)}
-              group={syncedGroup}
-              ledger={syncedLedger}
-              currentUserId={user.id}
-              onSettled={onSettled}
-            />
+          {settleUpOpen && syncedLedger && (
+            <LazyBoundary
+              dialogTitle="Settle Up"
+              loadingLabel="Loading settlement form…"
+              errorLabel="the settlement dialog"
+              onReset={settleUpDialogLazy.reset}
+              onCloseDialog={() => setSettleUpOpen(false)}
+            >
+              <SettleUpDialog
+                open={settleUpOpen}
+                onClose={() => setSettleUpOpen(false)}
+                group={syncedGroup}
+                ledger={syncedLedger}
+                currentUserId={user.id}
+                onSettled={onSettled}
+              />
+            </LazyBoundary>
           )}
 
           <InvitePartnerDialog
@@ -287,23 +349,41 @@ export function AppDialogs({
         onCreated={onGroupCreated}
       />
 
-      <ProfileSettingsDialog
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-        user={user}
-        onSynced={onUserSynced}
-        onUpdated={onUserUpdated}
-        onLogout={onLogout}
-        maintenanceEnabled={Boolean(maintenance?.enabled)}
-        onOpenMaintenance={onOpenMaintenanceFromProfile}
-      />
-      {mcpConfig.enabled && (
-        <ConnectedAppsDialog
-          key={user.id}
-          open={connectedAppsOpen}
-          onClose={() => setConnectedAppsOpen(false)}
-          mcpUrl={mcpConfig.url}
-        />
+      {profileOpen && (
+        <LazyBoundary
+          dialogTitle="Profile & Avatar"
+          loadingLabel="Loading profile settings…"
+          errorLabel="profile settings"
+          onReset={profileSettingsDialogLazy.reset}
+          onCloseDialog={() => setProfileOpen(false)}
+        >
+          <ProfileSettingsDialog
+            open={profileOpen}
+            onClose={() => setProfileOpen(false)}
+            user={user}
+            onSynced={onUserSynced}
+            onUpdated={onUserUpdated}
+            onLogout={onLogout}
+            maintenanceEnabled={Boolean(maintenance?.enabled)}
+            onOpenMaintenance={onOpenMaintenanceFromProfile}
+          />
+        </LazyBoundary>
+      )}
+      {mcpConfig.enabled && connectedAppsOpen && (
+        <LazyBoundary
+          dialogTitle="Connected AI Apps"
+          loadingLabel="Loading connected apps…"
+          errorLabel="connected apps"
+          onReset={connectedAppsDialogLazy.reset}
+          onCloseDialog={() => setConnectedAppsOpen(false)}
+        >
+          <ConnectedAppsDialog
+            key={user.id}
+            open={connectedAppsOpen}
+            onClose={() => setConnectedAppsOpen(false)}
+            mcpUrl={mcpConfig.url}
+          />
+        </LazyBoundary>
       )}
       {adminMaintenanceDialog}
       {signOutConfirmDialog}

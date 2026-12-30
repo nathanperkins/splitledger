@@ -525,6 +525,30 @@ export function useAppNavigation({
     return () => window.cancelAnimationFrame(frame);
   }, [tab, hasSyncedGroup, activeGroupId, scrollAndFocusSettingsBackups]);
 
+  const flushPendingRecurringScroll = useCallback(() => {
+    if (!pendingScrollToRecurringRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (pendingScrollToRecurringRef.current && scrollAndFocusRecurringSection()) {
+        pendingScrollToRecurringRef.current = false;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollAndFocusRecurringSection]);
+
+  const flushPendingBackupsScroll = useCallback(() => {
+    if (!pendingScrollToBackupsRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (pendingScrollToBackupsRef.current && scrollAndFocusSettingsBackups()) {
+        pendingScrollToBackupsRef.current = false;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollAndFocusSettingsBackups]);
+
   const resetDetailNavigationState = useCallback(() => {
     setSelectedExpenseId(null);
     setSelectedRefundId(null);
@@ -579,6 +603,8 @@ export function useAppNavigation({
     handleChangeLedgerView,
     handleViewRecurring,
     handleOpenSettingsBackups,
+    flushPendingRecurringScroll,
+    flushPendingBackupsScroll,
     resetDetailNavigationState,
   };
 }

@@ -10,7 +10,13 @@ import {
   isDayOfMonthAnchored,
 } from '../../lib/recurring';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
-import { CreateRecurringDialog } from './CreateRecurringDialog';
+import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
+
+const createRecurringDialogLazy = createLazyModule(() =>
+  import('./CreateRecurringDialog').then((m) => ({ default: m.CreateRecurringDialog })),
+);
+
+const CreateRecurringDialog = createRecurringDialogLazy.Component;
 
 interface RecurringViewProps {
   group: GroupDetailDTO;
@@ -220,22 +226,32 @@ export function RecurringView({
         </div>
       )}
 
-      <CreateRecurringDialog
-        open={createRecurringOpen}
-        onClose={() => setCreateRecurringOpen(false)}
-        groupId={group.id}
-        groupCurrency={groupCurrency}
-        defaultSplitLabel={defaultSplitRatioLabel(group)}
-        members={group.members}
-        groupCategories={group.categories}
-        groupCategoryIcons={group.category_icons}
-        suggestedTags={suggestedTags}
-        currentUserId={currentUserId}
-        onCreated={() => {
-          setCreateRecurringOpen(false);
-          onRecurringCreated();
-        }}
-      />
+      {createRecurringOpen && (
+        <LazyBoundary
+          dialogTitle="New Recurring Bill"
+          loadingLabel="Loading recurring bill form…"
+          errorLabel="the recurring bill dialog"
+          onReset={createRecurringDialogLazy.reset}
+          onCloseDialog={() => setCreateRecurringOpen(false)}
+        >
+          <CreateRecurringDialog
+            open={createRecurringOpen}
+            onClose={() => setCreateRecurringOpen(false)}
+            groupId={group.id}
+            groupCurrency={groupCurrency}
+            defaultSplitLabel={defaultSplitRatioLabel(group)}
+            members={group.members}
+            groupCategories={group.categories}
+            groupCategoryIcons={group.category_icons}
+            suggestedTags={suggestedTags}
+            currentUserId={currentUserId}
+            onCreated={() => {
+              setCreateRecurringOpen(false);
+              onRecurringCreated();
+            }}
+          />
+        </LazyBoundary>
+      )}
     </section>
   );
 }

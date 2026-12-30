@@ -6,8 +6,14 @@ import type {
 } from '../../api/client';
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
-import { BulkEditDialog } from '../expenses/BulkEditDialog';
+import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import type { LedgerEntryCardContext } from './LedgerEntryCards';
+
+const bulkEditDialogLazy = createLazyModule(() =>
+  import('../expenses/BulkEditDialog').then((m) => ({ default: m.BulkEditDialog })),
+);
+
+const BulkEditDialog = bulkEditDialogLazy.Component;
 import { LedgerFilterBar } from './LedgerFilterBar';
 import {
   buildChronologicalTimeline,
@@ -260,19 +266,27 @@ export function LedgerFeed({
         />
       )}
 
-      {bulkEditEnabled && effectiveGroupId && (
-        <BulkEditDialog
-          open={bulk.bulkEditOpen}
-          onClose={() => bulk.setBulkEditOpen(false)}
-          groupId={effectiveGroupId}
-          selectedExpenseIds={bulk.selectedExpenseIds}
-          settledCount={bulk.selectedSettledCount}
-          availableCategories={availableCategories}
-          availableTags={availableTags}
-          existingMetadataKeys={availableMetadataKeys}
-          recurringRules={recurringRules}
-          onApplied={bulk.handleBulkApplied}
-        />
+      {bulkEditEnabled && effectiveGroupId && bulk.bulkEditOpen && (
+        <LazyBoundary
+          dialogTitle="Bulk Edit Expenses"
+          loadingLabel="Loading bulk edit form…"
+          errorLabel="the bulk edit dialog"
+          onReset={bulkEditDialogLazy.reset}
+          onCloseDialog={() => bulk.setBulkEditOpen(false)}
+        >
+          <BulkEditDialog
+            open={bulk.bulkEditOpen}
+            onClose={() => bulk.setBulkEditOpen(false)}
+            groupId={effectiveGroupId}
+            selectedExpenseIds={bulk.selectedExpenseIds}
+            settledCount={bulk.selectedSettledCount}
+            availableCategories={availableCategories}
+            availableTags={availableTags}
+            existingMetadataKeys={availableMetadataKeys}
+            recurringRules={recurringRules}
+            onApplied={bulk.handleBulkApplied}
+          />
+        </LazyBoundary>
       )}
     </div>
   );
