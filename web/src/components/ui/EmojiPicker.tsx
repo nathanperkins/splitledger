@@ -195,7 +195,7 @@ export function EmojiPickerPopover({
         // Ignore if already hidden.
       }
     }
-  }, [open, useNativePopover, updatePosition]);
+  }, [open, useNativePopover, updatePosition, isMobile]);
 
   // Keep React open state in sync with native popover light-dismiss / Esc.
   useEffect(() => {

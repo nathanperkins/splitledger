@@ -197,7 +197,7 @@ export function useAppNavigation({
         );
       }
     },
-    [activeGroupIdRef, navigate],
+    [activeGroupIdRef, navigate, setSelectedExpenseId, setSelectedRecurringRuleId],
   );
 
   const handleBackFromExpense = useCallback(() => {
@@ -247,7 +247,15 @@ export function useAppNavigation({
             },
       );
     }
-  }, [activeGroupIdRef, applyTabState, buildSpendingRoute, navDepthRef, navigate]);
+  }, [
+    activeGroupIdRef,
+    applyTabState,
+    buildSpendingRoute,
+    navDepthRef,
+    navigate,
+    setSelectedExpenseId,
+    setSelectedRecurringRuleId,
+  ]);
 
   const handleOpenRecurring = useCallback(
     (
@@ -288,6 +296,8 @@ export function useAppNavigation({
       preserveRecurringErrorRef,
       setRecurringError,
       setRecurringStatus,
+      setSelectedExpenseId,
+      setSelectedRecurringRuleId,
       tabRef,
     ],
   );
@@ -325,7 +335,15 @@ export function useAppNavigation({
     if (gid) {
       navigate({ kind: 'tab', groupId: gid, tab: fallbackTab });
     }
-  }, [activeGroupIdRef, applyTabState, navDepthRef, navigate, setRecurringStatus]);
+  }, [
+    activeGroupIdRef,
+    applyTabState,
+    navDepthRef,
+    navigate,
+    setRecurringStatus,
+    setSelectedExpenseId,
+    setSelectedRecurringRuleId,
+  ]);
 
   const handleOpenSettlement = useCallback(
     (checkpointId: string, origin: 'ledger' | 'activity') => {
@@ -344,7 +362,7 @@ export function useAppNavigation({
         );
       }
     },
-    [activeGroupIdRef, navigate],
+    [activeGroupIdRef, navigate, setSelectedExpenseId, setSelectedRecurringRuleId],
   );
 
   const handleNavigateSettlementCheckpoint = useCallback(
@@ -363,7 +381,7 @@ export function useAppNavigation({
         );
       }
     },
-    [activeGroupIdRef, navigate],
+    [activeGroupIdRef, navigate, setSelectedExpenseId, setSelectedRecurringRuleId],
   );
 
   const handleBackFromSettlement = useCallback(() => {
@@ -452,7 +470,12 @@ export function useAppNavigation({
     window.requestAnimationFrame(() => {
       scrollAndFocusRecurringSection();
     });
-  }, [switchTab, scrollAndFocusRecurringSection]);
+  }, [
+    switchTab,
+    scrollAndFocusRecurringSection,
+    setSelectedExpenseId,
+    setSelectedRecurringRuleId,
+  ]);
 
   useEffect(() => {
     if (

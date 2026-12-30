@@ -202,13 +202,16 @@ export function RecurringDetailView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupId, ruleId, reloadTick, refreshTick]);
 
+  const ruleIdFromDetail = detail?.rule.id;
+  const ruleNextRunDate = detail?.rule.next_run_date;
+  const ruleAmountMinor = detail?.rule.amount_minor;
   useEffect(() => {
-    if (!detail?.rule) {
+    if (ruleIdFromDetail === undefined || ruleAmountMinor === undefined) {
       return;
     }
-    setDueAmountInput(minorToInputValue(detail.rule.amount_minor, currency));
+    setDueAmountInput(minorToInputValue(ruleAmountMinor, currency));
     setDueError('');
-  }, [detail?.rule.id, detail?.rule.next_run_date, detail?.rule.amount_minor, currency]);
+  }, [ruleIdFromDetail, ruleNextRunDate, ruleAmountMinor, currency]);
 
   useEffect(() => {
     setConfirmedRunDate((prev) =>
