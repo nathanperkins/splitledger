@@ -54,7 +54,6 @@
     "web/src/components/expenses/SplitEditor.tsx": 1289,
     "web/src/components/groups/GroupDialogs.tsx": 1120,
     "web/src/components/groups/GroupSettingsView.tsx": 1413,
-    "web/src/components/ledger/LedgerFeed.tsx": 2206,
     "web/src/components/ledger/SettlementDetailView.tsx": 836,
     "web/src/components/recurring/CreateRecurringDialog.tsx": 910,
     "web/src/components/recurring/RecurringDetailView.tsx": 2017,
