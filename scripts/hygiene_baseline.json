@@ -48,7 +48,6 @@
     "internal/statement/pdf.go": 836,
     "internal/statement/splitwise_fx_test.go": 1625,
     "internal/statement/splitwise_json.go": 1883,
-    "web/src/components/expenses/AddExpenseDialog.tsx": 2068,
     "web/src/components/expenses/AddRefundDialog.tsx": 990,
     "web/src/components/expenses/SplitEditor.tsx": 1289,
     "web/src/components/groups/GroupDialogs.tsx": 1120,
