@@ -57,6 +57,7 @@ export type RawActivityOutputBody = components['schemas']['ActivityOutputBody'];
 export type RawDefaultSplitConfigDTO = components['schemas']['DefaultSplitConfigDTO'];
 export type RawSpendingWrappedDTO = components['schemas']['SpendingWrappedDTO'];
 export type RawSpendingInsightsDTO = components['schemas']['SpendingInsightsDTO'];
+export type RawScanReceiptResponse = components['schemas']['ScanReceiptResponse'];
 
 export type SettledCyclePageInfoDTO = components['schemas']['SettledCyclePageInfoDTO'];
 export type ActivityActorOptionDTO = components['schemas']['ActivityActorOptionDTO'];
@@ -137,14 +138,7 @@ export type SubscribePushInput = components['schemas']['SubscribePushInputBody']
 export type GroupInviteCreatedDTO = components['schemas']['GroupInviteCreatedDTO'];
 export type InvitePreviewDTO = components['schemas']['InvitePreviewDTO'];
 
-export interface OAuthAppDTO {
-  id: string;
-  client_name: string;
-  scope: string;
-  created_at: string;
-  last_used_at: string | null;
-  refresh_expires_at: string;
-}
+export type OAuthAppDTO = components['schemas']['OAuthAppDTO'];
 
 export type ErrorModel = components['schemas']['ErrorModel'];
 
@@ -437,42 +431,16 @@ export interface MaintenanceState {
 
 export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];
 
-export interface ScanReceiptLineItem {
-  name: string;
-  amount_minor: number;
-  quantity: number;
-  category?: string;
-}
-
-export interface ReceiptAttachmentDTO {
-  attachment_id: string;
-  receipt_uri: string;
-  preview_url: string;
-  content_type: string;
-  size_bytes: number;
-}
-
-export interface ScanReceiptResponse {
-  attachment_id: string;
-  receipt_uri: string;
-  preview_url: string;
-  content_type: string;
-  size_bytes: number;
-  attachments?: ReceiptAttachmentDTO[];
-  merchant: string;
-  suggested_payee?: string;
-  suggested_description?: string;
-  date: string;
-  icon: string;
-  suggested_category?: string;
-  suggested_tags: string[];
+export type ScanReceiptLineItem = components['schemas']['LineItem'];
+export type ReceiptAttachmentDTO = components['schemas']['ReceiptAttachmentDTO'];
+export type ScanReceiptResponse = Omit<
+  RawScanReceiptResponse,
+  'items' | 'suggested_tags' | 'warnings'
+> & {
   items: ScanReceiptLineItem[];
-  tax_minor: number;
-  tip_minor: number;
-  total_minor: number;
-  parser_mode: 'attach_only' | 'gemini' | 'mock';
+  suggested_tags: string[];
   warnings: string[];
-}
+};
 
 export interface SpendingExportFilters {
   period: 'month' | 'quarter' | 'year' | 'all_time';

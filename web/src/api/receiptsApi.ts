@@ -1,5 +1,5 @@
 import { readApiError, request, safeFetch } from './http.ts';
-import type { ReceiptConfigDTO, ScanReceiptResponse } from './types.ts';
+import type { RawScanReceiptResponse, ReceiptConfigDTO, ScanReceiptResponse } from './types.ts';
 
 export const receiptsApi = {
   getReceiptConfig: (signal?: AbortSignal): Promise<ReceiptConfigDTO> =>
@@ -25,7 +25,7 @@ export const receiptsApi = {
     if (!res.ok) {
       throw await readApiError(res, `Receipt scan failed (HTTP ${res.status})`);
     }
-    const raw = (await res.json()) as ScanReceiptResponse;
+    const raw = (await res.json()) as RawScanReceiptResponse;
     const safePreviewUrl =
       typeof raw.preview_url === 'string' && raw.preview_url.startsWith('/api/attachments/')
         ? raw.preview_url
