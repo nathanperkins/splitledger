@@ -1,0 +1,520 @@
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { api, type GroupDetailDTO, type LedgerResponse } from '../../api/client';
+import { isNetworkError, loadOfflineSnapshot } from '../../lib/offlineCache';
+import type { LedgerViewMode } from '../../lib/router';
+
+interface UseLedgerDataParams {
+  activeGroupAuthorized: boolean;
+  activeGroupId: string | null;
+  currentUserId: string | null;
+  offlineSnapshotSavedAt: string | null;
+  setOfflineSnapshotSavedAt: (ts: string | null) => void;
+  setGroupDetail: React.Dispatch<React.SetStateAction<GroupDetailDTO | null>>;
+  ledger: LedgerResponse | null;
+  setLedger: React.Dispatch<React.SetStateAction<LedgerResponse | null>>;
+  ledgerError: string;
+  setLedgerError: (msg: string) => void;
+  ledgerView: LedgerViewMode;
+  setLedgerView: (view: LedgerViewMode) => void;
+  preserveLedgerErrorRef: MutableRefObject<boolean>;
+  refreshTick: number;
+}
+
+export function useLedgerData({
+  activeGroupAuthorized,
+  activeGroupId,
+  currentUserId,
+  offlineSnapshotSavedAt,
+  setOfflineSnapshotSavedAt,
+  setGroupDetail,
+  ledger,
+  setLedger,
+  setLedgerError,
+  ledgerView,
+  setLedgerView,
+  preserveLedgerErrorRef,
+  refreshTick,
+}: UseLedgerDataParams) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [knownCategories, setKnownCategories] = useState<string[]>([]);
+  const [activeTag, setActiveTag] = useState('all');
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [chronologicalLoading, setChronologicalLoading] = useState(false);
+  const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
+  const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
+  const [showSettled, setShowSettled] = useState(false);
+  const [settledLoading, setSettledLoading] = useState(false);
+  const [settledLoadingMore, setSettledLoadingMore] = useState(false);
+  const [settledLoadMoreError, setSettledLoadMoreError] = useState('');
+  const settledLoadMoreAbortRef = useRef<AbortController | null>(null);
+  const lastGroupDetailIdRef = useRef('');
+  const lastLedgerQueryKeyRef = useRef('');
+
+  // Load active group detail.
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
+      return;
+    }
+    const isSilentGroupRefresh = lastGroupDetailIdRef.current === activeGroupId;
+    const controller = new AbortController();
+    api
+      .getGroup(activeGroupId, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          lastGroupDetailIdRef.current = activeGroupId;
+          setGroupDetail(detail);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && !isSilentGroupRefresh) {
+          setLedgerError(
+            err instanceof Error ? err.message : 'Failed to load group details.',
+          );
+        }
+      });
+    return () => controller.abort();
+  }, [activeGroupAuthorized, activeGroupId, offlineSnapshotSavedAt, refreshTick, setGroupDetail, setLedgerError]);
+
+  // Load ledger feed (with optional search/category/tag/view/include_settled).
+  useEffect(() => {
+    if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    settledLoadMoreAbortRef.current = null;
+    setSettledLoadingMore(false);
+    setSettledLoadMoreError('');
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
+    const ledgerQueryKey = JSON.stringify([
+      activeGroupId,
+      searchQuery,
+      activeCategory,
+      activeTag,
+      ledgerView,
+      showSettled,
+    ]);
+    const isSilentRefresh = lastLedgerQueryKeyRef.current === ledgerQueryKey;
+    lastLedgerQueryKeyRef.current = ledgerQueryKey;
+    const controller = new AbortController();
+    const isChrono = ledgerView === 'chronological';
+    if (!isSilentRefresh) {
+      if (isChrono) {
+        setChronologicalLoading(true);
+      } else if (showSettled) {
+        setSettledLoading(true);
+      }
+    }
+    const timer = window.setTimeout(() => {
+      settledLoadMoreAbortRef.current?.abort();
+      settledLoadMoreAbortRef.current = null;
+      api
+        .getLedger(
+          activeGroupId,
+          {
+            q: searchQuery,
+            category: activeCategory,
+            tag: activeTag,
+            view: isChrono ? 'chronological' : undefined,
+            includeSettled: isChrono ? true : showSettled,
+          },
+          controller.signal,
+        )
+        .then((res) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          setLedger(res);
+          if (preserveLedgerErrorRef.current) {
+            preserveLedgerErrorRef.current = false;
+          } else {
+            setLedgerError('');
+          }
+          setSettledLoading(false);
+          setChronologicalLoading(false);
+          setKnownTags((prev) => {
+            const set = new Set(prev);
+            for (const r of res.due_recurring) {
+              for (const t of r.tags) set.add(t);
+            }
+            for (const e of res.open_expenses) {
+              for (const t of e.tags) set.add(t);
+            }
+            for (const s of res.settled_items) {
+              for (const t of s.tags) set.add(t);
+            }
+            return Array.from(set).sort();
+          });
+          setKnownCategories((prev) => {
+            const map = new Map<string, string>();
+            for (const c of prev) {
+              map.set(c.toLowerCase(), c);
+            }
+            for (const r of res.due_recurring) {
+              if (r.category) map.set(r.category.toLowerCase(), r.category);
+            }
+            for (const e of res.open_expenses) {
+              if (e.category) map.set(e.category.toLowerCase(), e.category);
+            }
+            for (const s of res.settled_items) {
+              if (s.category) map.set(s.category.toLowerCase(), s.category);
+            }
+            return Array.from(map.values());
+          });
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          if (isNetworkError(err)) {
+            const snapshot = loadOfflineSnapshot(currentUserId);
+            if (snapshot && snapshot.group.id === activeGroupId) {
+              setOfflineSnapshotSavedAt(snapshot.savedAt);
+              setGroupDetail(snapshot.group);
+              setLedger(snapshot.ledger);
+              setSearchQuery('');
+              setActiveCategory('all');
+              setActiveTag('all');
+              setLedgerView('grouped');
+              setLedgerError('');
+              setSettledLoading(false);
+              setChronologicalLoading(false);
+              return;
+            }
+          }
+          setLedgerError(
+            err instanceof Error ? err.message : 'Failed to load ledger.',
+          );
+          setSettledLoading(false);
+          setChronologicalLoading(false);
+        });
+    }, searchQuery ? 180 : 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    currentUserId,
+    offlineSnapshotSavedAt,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    ledgerView,
+    showSettled,
+    refreshTick,
+    preserveLedgerErrorRef,
+    setGroupDetail,
+    setLedger,
+    setLedgerError,
+    setLedgerView,
+    setOfflineSnapshotSavedAt,
+  ]);
+
+  const handleLoadMoreSettled = useCallback(() => {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      !showSettled ||
+      settledLoading ||
+      !ledger ||
+      ledger.group_id !== activeGroupId ||
+      !ledger.settled_has_more ||
+      !ledger.settled_next_cursor ||
+      settledLoadingMore
+    ) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    settledLoadMoreAbortRef.current = controller;
+    setSettledLoadingMore(true);
+    setSettledLoadMoreError('');
+    const cursor = ledger.settled_next_cursor;
+    const targetGroupId = activeGroupId;
+    api
+      .getLedger(
+        targetGroupId,
+        {
+          q: searchQuery,
+          category: activeCategory,
+          tag: activeTag,
+          includeSettled: true,
+          settledCursor: cursor,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLedger((prev) => {
+          if (!prev || prev.group_id !== targetGroupId) {
+            return prev;
+          }
+          const seenItemIds = new Set(prev.settled_items.map((it) => it.snapshot_id));
+          const seenRefundIds = new Set(prev.settled_refunds.map((rf) => rf.snapshot_id));
+          const seenStKeys = new Set(
+            prev.settled_settlements.map((st) => `${st.id}:${st.checkpoint_id || 'other'}`),
+          );
+          const seenAdjIds = new Set(prev.settled_adjustments.map((adj) => adj.id));
+
+          const cycleMap = new Map(prev.settled_cycles.map((c) => [c.checkpoint_id, c]));
+          for (const c of res.settled_cycles) {
+            cycleMap.set(c.checkpoint_id, c);
+          }
+
+          return {
+            ...prev,
+            settled_has_more: res.settled_has_more,
+            settled_next_cursor: res.settled_next_cursor,
+            settled_cycles: Array.from(cycleMap.values()).sort(
+              (a, b) => b.checkpoint_seq - a.checkpoint_seq,
+            ),
+            settled_items: [
+              ...prev.settled_items,
+              ...res.settled_items.filter((it) => !seenItemIds.has(it.snapshot_id)),
+            ],
+            settled_refunds: [
+              ...prev.settled_refunds,
+              ...res.settled_refunds.filter((rf) => !seenRefundIds.has(rf.snapshot_id)),
+            ],
+            settled_settlements: [
+              ...prev.settled_settlements,
+              ...res.settled_settlements.filter(
+                (st) => !seenStKeys.has(`${st.id}:${st.checkpoint_id || 'other'}`),
+              ),
+            ],
+            settled_adjustments: [
+              ...prev.settled_adjustments,
+              ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
+            ],
+          };
+        });
+        setKnownTags((prev) => {
+          const set = new Set(prev);
+          for (const s of res.settled_items) {
+            for (const t of s.tags) set.add(t);
+          }
+          return Array.from(set).sort();
+        });
+        setKnownCategories((prev) => {
+          const map = new Map<string, string>();
+          for (const c of prev) {
+            map.set(c.toLowerCase(), c);
+          }
+          for (const s of res.settled_items) {
+            if (s.category) map.set(s.category.toLowerCase(), s.category);
+          }
+          return Array.from(map.values());
+        });
+        setSettledLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setSettledLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older settled items.',
+        );
+        setSettledLoadingMore(false);
+      });
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    showSettled,
+    settledLoading,
+    ledger,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    settledLoadingMore,
+    setLedger,
+  ]);
+
+  const handleLoadMoreChronological = useCallback(() => {
+    if (
+      !activeGroupAuthorized ||
+      !activeGroupId ||
+      ledgerView !== 'chronological' ||
+      chronologicalLoading ||
+      !ledger ||
+      ledger.group_id !== activeGroupId ||
+      !ledger.chronological_has_more ||
+      !ledger.chronological_next_cursor ||
+      chronologicalLoadingMore
+    ) {
+      return;
+    }
+    settledLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    settledLoadMoreAbortRef.current = controller;
+    setChronologicalLoadingMore(true);
+    setChronologicalLoadMoreError('');
+    const cursor = ledger.chronological_next_cursor;
+    const targetGroupId = activeGroupId;
+    api
+      .getLedger(
+        targetGroupId,
+        {
+          q: searchQuery,
+          category: activeCategory,
+          tag: activeTag,
+          view: 'chronological',
+          cursor,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setLedger((prev) => {
+          if (!prev || prev.group_id !== targetGroupId) {
+            return prev;
+          }
+          const seenOpenExp = new Set(prev.open_expenses.map((e) => e.id));
+          const seenOpenRef = new Set(prev.open_refunds.map((r) => r.id));
+          const seenOpenAdj = new Set(prev.open_adjustments.map((a) => a.id));
+          const seenOpenSt = new Set(prev.open_settlements.map((s) => s.id));
+          const seenItemIds = new Set(prev.settled_items.map((it) => it.snapshot_id));
+          const seenRefundIds = new Set(prev.settled_refunds.map((rf) => rf.snapshot_id));
+          const seenStKeys = new Set(
+            prev.settled_settlements.map((st) => `${st.id}:${st.checkpoint_id || ''}`),
+          );
+          const seenAdjIds = new Set(prev.settled_adjustments.map((adj) => adj.id));
+
+          return {
+            ...prev,
+            chronological_total_count:
+              res.chronological_total_count ?? prev.chronological_total_count,
+            chronological_has_more: res.chronological_has_more,
+            chronological_next_cursor: res.chronological_next_cursor,
+            open_expenses: [
+              ...prev.open_expenses,
+              ...res.open_expenses.filter((e) => !seenOpenExp.has(e.id)),
+            ],
+            open_refunds: [
+              ...prev.open_refunds,
+              ...res.open_refunds.filter((r) => !seenOpenRef.has(r.id)),
+            ],
+            open_adjustments: [
+              ...prev.open_adjustments,
+              ...res.open_adjustments.filter((a) => !seenOpenAdj.has(a.id)),
+            ],
+            open_settlements: [
+              ...prev.open_settlements,
+              ...res.open_settlements.filter((s) => !seenOpenSt.has(s.id)),
+            ],
+            settled_items: [
+              ...prev.settled_items,
+              ...res.settled_items.filter((it) => !seenItemIds.has(it.snapshot_id)),
+            ],
+            settled_refunds: [
+              ...prev.settled_refunds,
+              ...res.settled_refunds.filter((rf) => !seenRefundIds.has(rf.snapshot_id)),
+            ],
+            settled_settlements: [
+              ...prev.settled_settlements,
+              ...res.settled_settlements.filter(
+                (st) => !seenStKeys.has(`${st.id}:${st.checkpoint_id || ''}`),
+              ),
+            ],
+            settled_adjustments: [
+              ...prev.settled_adjustments,
+              ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
+            ],
+          };
+        });
+        setKnownTags((prev) => {
+          const set = new Set(prev);
+          for (const e of res.open_expenses) {
+            for (const t of e.tags) set.add(t);
+          }
+          for (const s of res.settled_items) {
+            for (const t of s.tags) set.add(t);
+          }
+          return Array.from(set).sort();
+        });
+        setKnownCategories((prev) => {
+          const map = new Map<string, string>();
+          for (const c of prev) {
+            map.set(c.toLowerCase(), c);
+          }
+          for (const e of res.open_expenses) {
+            if (e.category) map.set(e.category.toLowerCase(), e.category);
+          }
+          for (const s of res.settled_items) {
+            if (s.category) map.set(s.category.toLowerCase(), s.category);
+          }
+          return Array.from(map.values());
+        });
+        setChronologicalLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setChronologicalLoadMoreError(
+          err instanceof Error ? err.message : 'Failed to load older items.',
+        );
+        setChronologicalLoadingMore(false);
+      });
+  }, [
+    activeGroupAuthorized,
+    activeGroupId,
+    ledgerView,
+    chronologicalLoading,
+    ledger,
+    searchQuery,
+    activeCategory,
+    activeTag,
+    chronologicalLoadingMore,
+    setLedger,
+  ]);
+
+  const resetLedgerDataState = useCallback(() => {
+    setSearchQuery('');
+    setActiveCategory('all');
+    setKnownCategories([]);
+    setActiveTag('all');
+    setKnownTags([]);
+    setChronologicalLoading(false);
+    setChronologicalLoadingMore(false);
+    setChronologicalLoadMoreError('');
+    setShowSettled(false);
+    settledLoadMoreAbortRef.current?.abort();
+    settledLoadMoreAbortRef.current = null;
+    setSettledLoadingMore(false);
+    setSettledLoadMoreError('');
+    preserveLedgerErrorRef.current = false;
+    setLedgerError('');
+    lastGroupDetailIdRef.current = '';
+    lastLedgerQueryKeyRef.current = '';
+  }, [preserveLedgerErrorRef, setLedgerError]);
+
+  return {
+    searchQuery,
+    setSearchQuery,
+    activeCategory,
+    setActiveCategory,
+    knownCategories,
+    activeTag,
+    setActiveTag,
+    knownTags,
+    chronologicalLoading,
+    chronologicalLoadingMore,
+    chronologicalLoadMoreError,
+    showSettled,
+    setShowSettled,
+    settledLoading,
+    settledLoadingMore,
+    settledLoadMoreError,
+    handleLoadMoreSettled,
+    handleLoadMoreChronological,
+    resetLedgerDataState,
+  };
+}
