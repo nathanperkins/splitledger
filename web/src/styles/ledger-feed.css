@@ -301,6 +301,7 @@
   min-inline-size: 0;
   flex: 1 1 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
 }
 
@@ -311,7 +312,7 @@
   gap: 0.35rem;
   font-size: 0.9375rem;
   font-weight: 650;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .card-title-row > * {
@@ -321,7 +322,7 @@
 .card-meta {
   font-size: 0.78rem;
   color: var(--color-muted);
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .card-right {
