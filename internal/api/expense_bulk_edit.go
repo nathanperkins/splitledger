@@ -188,560 +188,545 @@ func buildBulkEditChangesSummary(
 	return strings.Join(parts, " · ")
 }
 
-func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExpensesInput) (*bulkUpdateExpensesOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
-		return nil, err
-	}
+type bulkEditRequest struct {
+	expenseIDs      []string
+	hasCategory     bool
+	rawCategory     string
+	tagsAdd         []string
+	tagsRemove      []string
+	tagsReplace     *[]string
+	hasTagOp        bool
+	removeTagSet    map[string]struct{}
+	metadataSet     map[string]string
+	metadataRemove  []string
+	hasMetaOp       bool
+	removeMetaSet   map[string]struct{}
+	recurringAction string
+	recurringRuleID string
+	hasRecurringOp  bool
+}
 
+type bulkPendingUpdate struct {
+	exp              sqlc.Expense
+	existingCategory string
+	existingTags     []string
+	existingMeta     map[string]string
+	nextCategory     string
+	nextTags         []string
+	nextMeta         map[string]string
+	nextRecurring    sql.NullString
+	catChanged       bool
+	tagsChanged      bool
+	metaChanged      bool
+	metaFieldsChange bool
+	recurringChanged bool
+}
+
+func toStringSet(items []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(items))
+	for _, s := range items {
+		set[s] = struct{}{}
+	}
+	return set
+}
+
+func parseBulkUpdateRequest(in *bulkUpdateExpensesInput) (bulkEditRequest, error) {
 	expenseIDs, err := normalizeBulkExpenseIDs(in.Body.ExpenseIDs)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+	req := bulkEditRequest{
+		expenseIDs:  expenseIDs,
+		hasCategory: in.Body.Category != nil,
+	}
+	if req.hasCategory {
+		req.rawCategory = *in.Body.Category
 	}
 
-	hasCategory := in.Body.Category != nil
-	hasTagsReplace := in.Body.TagsReplace != nil
-	tagsAdd, err := normalizeBulkTagList(in.Body.TagsAdd, "tags_add")
+	req.tagsAdd, err = normalizeBulkTagList(in.Body.TagsAdd, "tags_add")
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
 	}
-	tagsRemove, err := normalizeBulkTagList(in.Body.TagsRemove, "tags_remove")
+	req.tagsRemove, err = normalizeBulkTagList(in.Body.TagsRemove, "tags_remove")
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
 	}
-	var tagsReplace *[]string
-	if hasTagsReplace {
+	if in.Body.TagsReplace != nil {
 		if len(in.Body.TagsAdd) > 0 || len(in.Body.TagsRemove) > 0 {
-			return nil, huma.Error422UnprocessableEntity("tags_replace cannot be combined with tags_add or tags_remove")
+			return bulkEditRequest{}, huma.Error422UnprocessableEntity("tags_replace cannot be combined with tags_add or tags_remove")
 		}
 		normRep, err := normalizeBulkTagList(*in.Body.TagsReplace, "tags_replace")
 		if err != nil {
-			return nil, huma.Error422UnprocessableEntity(err.Error())
+			return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
 		}
-		tagsReplace = &normRep
+		req.tagsReplace = &normRep
 	}
-	hasTagsAdd := len(tagsAdd) > 0
-	hasTagsRemove := len(tagsRemove) > 0
-	hasTagOp := hasTagsReplace || hasTagsAdd || hasTagsRemove
+	req.hasTagOp = req.tagsReplace != nil || len(req.tagsAdd) > 0 || len(req.tagsRemove) > 0
 
-	var metadataSet map[string]string
 	if len(in.Body.MetadataSet) > 0 {
 		validated, err := validateMetadata(in.Body.MetadataSet)
 		if err != nil {
-			return nil, huma.Error422UnprocessableEntity(err.Error())
+			return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
 		}
-		metadataSet = validated
+		req.metadataSet = validated
 	}
-	metadataRemove, err := normalizeBulkMetadataRemoveKeys(in.Body.MetadataRemove)
+	req.metadataRemove, err = normalizeBulkMetadataRemoveKeys(in.Body.MetadataRemove)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity(err.Error())
 	}
-	if len(metadataSet) > 0 && len(metadataRemove) > 0 {
+	if len(req.metadataSet) > 0 && len(req.metadataRemove) > 0 {
 		var overlap []string
-		for _, k := range metadataRemove {
-			if _, dup := metadataSet[k]; dup {
+		for _, k := range req.metadataRemove {
+			if _, dup := req.metadataSet[k]; dup {
 				overlap = append(overlap, k)
 			}
 		}
 		if len(overlap) > 0 {
 			slices.Sort(overlap)
-			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("metadata keys cannot be both set and removed: %s", strings.Join(overlap, ", ")))
+			return bulkEditRequest{}, huma.Error422UnprocessableEntity(fmt.Sprintf("metadata keys cannot be both set and removed: %s", strings.Join(overlap, ", ")))
 		}
 	}
-	hasMetaOp := len(metadataSet) > 0 || len(metadataRemove) > 0
+	req.hasMetaOp = len(req.metadataSet) > 0 || len(req.metadataRemove) > 0
 
-	var recurringAction, recurringRuleID string
 	if in.Body.RecurringAction != nil {
-		recurringAction = strings.TrimSpace(*in.Body.RecurringAction)
-		switch recurringAction {
+		req.recurringAction = strings.TrimSpace(*in.Body.RecurringAction)
+		switch req.recurringAction {
 		case "link":
 			if in.Body.RecurringRuleID == nil || strings.TrimSpace(*in.Body.RecurringRuleID) == "" {
-				return nil, huma.Error422UnprocessableEntity("recurring_rule_id is required when recurring_action is link")
+				return bulkEditRequest{}, huma.Error422UnprocessableEntity("recurring_rule_id is required when recurring_action is link")
 			}
-			recurringRuleID = strings.TrimSpace(*in.Body.RecurringRuleID)
+			req.recurringRuleID = strings.TrimSpace(*in.Body.RecurringRuleID)
 		case "unlink":
 			if in.Body.RecurringRuleID != nil && strings.TrimSpace(*in.Body.RecurringRuleID) != "" {
-				return nil, huma.Error422UnprocessableEntity("recurring_rule_id must be omitted when recurring_action is unlink")
+				return bulkEditRequest{}, huma.Error422UnprocessableEntity("recurring_rule_id must be omitted when recurring_action is unlink")
 			}
 		default:
-			return nil, huma.Error422UnprocessableEntity("recurring_action must be link or unlink")
+			return bulkEditRequest{}, huma.Error422UnprocessableEntity("recurring_action must be link or unlink")
 		}
 	} else if in.Body.RecurringRuleID != nil && strings.TrimSpace(*in.Body.RecurringRuleID) != "" {
-		return nil, huma.Error422UnprocessableEntity("recurring_action is required when recurring_rule_id is provided")
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity("recurring_action is required when recurring_rule_id is provided")
 	}
-	hasRecurringOp := recurringAction != ""
+	req.hasRecurringOp = req.recurringAction != ""
 
-	if !hasCategory && !hasTagOp && !hasMetaOp && !hasRecurringOp {
-		return nil, huma.Error422UnprocessableEntity("at least one field to update must be provided")
+	if !req.hasCategory && !req.hasTagOp && !req.hasMetaOp && !req.hasRecurringOp {
+		return bulkEditRequest{}, huma.Error422UnprocessableEntity("at least one field to update must be provided")
 	}
+	req.removeTagSet = toStringSet(req.tagsRemove)
+	req.removeMetaSet = toStringSet(req.metadataRemove)
+	return req, nil
+}
 
-	removeTagSet := make(map[string]struct{}, len(tagsRemove))
-	for _, t := range tagsRemove {
-		removeTagSet[t] = struct{}{}
-	}
-	removeMetaSet := make(map[string]struct{}, len(metadataRemove))
-	for _, k := range metadataRemove {
-		removeMetaSet[k] = struct{}{}
+func resolveBulkEditTargetsTx(ctx context.Context, q *sqlc.Queries, group sqlc.Group, req bulkEditRequest) (string, string, map[string]string, error) {
+	var resolvedCategory string
+	if req.hasCategory {
+		if containsControlChar(req.rawCategory) {
+			return "", "", nil, huma.Error422UnprocessableEntity("category must not contain control characters")
+		}
+		cat, err := ledger.ResolveCategory(req.rawCategory, parseGroupCategoriesJSON(group.CategoriesJson))
+		if err != nil {
+			return "", "", nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		resolvedCategory = cat
 	}
 
 	var (
-		actorID   string
-		groupName string
-		pushBody  string
+		targetRuleTitle string
+		ruleTitles      map[string]string
+	)
+	if req.hasRecurringOp {
+		if req.recurringAction == "link" {
+			rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+				ID:      req.recurringRuleID,
+				GroupID: group.ID,
+			})
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return "", "", nil, huma.Error404NotFound("recurring bill not found")
+				}
+				return "", "", nil, err
+			}
+			targetRuleTitle = expenseDisplayTitle(rule.Payee, rule.Description)
+		}
+		rules, err := q.ListGroupRecurringRules(ctx, group.ID)
+		if err != nil {
+			return "", "", nil, err
+		}
+		ruleTitles = make(map[string]string, len(rules))
+		for _, r := range rules {
+			ruleTitles[r.ID] = expenseDisplayTitle(r.Payee, r.Description)
+		}
+	}
+	return resolvedCategory, targetRuleTitle, ruleTitles, nil
+}
+
+// buildBulkPendingUpdatesTx validates every requested expense exists in this group,
+// is non-deleted, and obeys limits before mutating any row.
+func buildBulkPendingUpdatesTx(ctx context.Context, q *sqlc.Queries, groupID string, req bulkEditRequest, resolvedCategory string) ([]bulkPendingUpdate, int, error) {
+	pending := make([]bulkPendingUpdate, 0, len(req.expenseIDs))
+	skippedCount := 0
+	for _, expID := range req.expenseIDs {
+		exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{ID: expID, GroupID: groupID})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, 0, huma.Error404NotFound("one or more expenses were not found")
+			}
+			return nil, 0, err
+		}
+		if exp.DeletedAt.Valid {
+			return nil, 0, huma.Error409Conflict("cannot edit a deleted expense")
+		}
+
+		existingCategory := strings.TrimSpace(exp.Category)
+		if existingCategory == "" {
+			existingCategory = ledger.DefaultFallbackCategory
+		}
+		existingTags := parseTagsJSON(exp.TagsJson)
+		existingMeta := parseMetadataJSON(exp.MetadataJson)
+
+		nextCategory := existingCategory
+		if req.hasCategory {
+			nextCategory = resolvedCategory
+		}
+
+		nextTags := existingTags
+		if req.hasCategory || req.hasTagOp {
+			if req.tagsReplace != nil {
+				nextTags = slices.Clone(*req.tagsReplace)
+			} else {
+				nextTags = ledger.NormalizeTags(existingTags)
+				if len(req.tagsRemove) > 0 {
+					filtered := make([]string, 0, len(nextTags))
+					for _, t := range nextTags {
+						if _, rm := req.removeTagSet[t]; !rm {
+							filtered = append(filtered, t)
+						}
+					}
+					nextTags = filtered
+				}
+				if len(req.tagsAdd) > 0 {
+					nextTags = append(nextTags, req.tagsAdd...)
+				}
+			}
+			nextTags = ledger.FilterCategoryDuplicateTags(ledger.NormalizeTags(nextTags), nextCategory)
+			if nextTags == nil {
+				nextTags = []string{}
+			}
+		}
+
+		nextMeta := existingMeta
+		if req.hasMetaOp {
+			cloned := make(map[string]string, len(existingMeta)+len(req.metadataSet))
+			maps.Copy(cloned, existingMeta)
+			for k := range req.removeMetaSet {
+				delete(cloned, k)
+			}
+			maps.Copy(cloned, req.metadataSet)
+			if len(cloned) > maxMetadataEntries {
+				return nil, 0, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d metadata entries are allowed per expense", maxMetadataEntries))
+			}
+			nextMeta = cloned
+		}
+
+		nextRecurring := exp.RecurringRuleID
+		switch req.recurringAction {
+		case "link":
+			nextRecurring = sql.NullString{String: req.recurringRuleID, Valid: true}
+		case "unlink":
+			nextRecurring = sql.NullString{}
+		}
+
+		catChanged := nextCategory != existingCategory
+		tagsChanged := (req.hasCategory || req.hasTagOp) && !stringSetsEqual(existingTags, nextTags)
+		metaChanged := req.hasMetaOp && !maps.Equal(existingMeta, nextMeta)
+		recurringChanged := req.hasRecurringOp && !nullStringEqual(exp.RecurringRuleID, nextRecurring)
+		if !catChanged && !tagsChanged && !metaChanged && !recurringChanged {
+			skippedCount++
+			continue
+		}
+		if tagsChanged && len(nextTags) > maxTagsPerExpense {
+			return nil, 0, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d tags are allowed per expense", maxTagsPerExpense))
+		}
+		// Keep existing tag order and metadata untouched when unchanged.
+		if !tagsChanged {
+			nextTags = existingTags
+		}
+		if !metaChanged {
+			nextMeta = existingMeta
+		}
+
+		pending = append(pending, bulkPendingUpdate{
+			exp:              exp,
+			existingCategory: existingCategory,
+			existingTags:     existingTags,
+			existingMeta:     existingMeta,
+			nextCategory:     nextCategory,
+			nextTags:         nextTags,
+			nextMeta:         nextMeta,
+			nextRecurring:    nextRecurring,
+			catChanged:       catChanged,
+			tagsChanged:      tagsChanged,
+			metaChanged:      metaChanged,
+			metaFieldsChange: catChanged || tagsChanged || metaChanged,
+			recurringChanged: recurringChanged,
+		})
+	}
+	return pending, skippedCount, nil
+}
+
+func applyBulkPendingUpdatesTx(ctx context.Context, q *sqlc.Queries, groupID string, pending []bulkPendingUpdate, now string) ([]string, []bulkEditExpenseItem, error) {
+	updatedIDs := make([]string, 0, len(pending))
+	bulkItems := make([]bulkEditExpenseItem, 0, len(pending))
+	for _, p := range pending {
+		if _, err := q.BulkUpdateExpenseMetadata(ctx, sqlc.BulkUpdateExpenseMetadataParams{
+			Category:        p.nextCategory,
+			TagsJson:        marshalJSONString(p.nextTags, "[]"),
+			MetadataJson:    marshalJSONString(p.nextMeta, "{}"),
+			RecurringRuleID: p.nextRecurring,
+			UpdatedAt:       now,
+			ID:              p.exp.ID,
+			GroupID:         groupID,
+		}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil, huma.Error409Conflict("cannot edit a deleted expense")
+			}
+			return nil, nil, err
+		}
+		updatedIDs = append(updatedIDs, p.exp.ID)
+		bulkItems = append(bulkItems, bulkEditExpenseItem{
+			ExpenseID:   p.exp.ID,
+			Title:       expenseDisplayTitle(p.exp.Payee, p.exp.Description),
+			ExpenseDate: p.exp.ExpenseDate,
+			AmountMinor: p.exp.AmountMinor,
+			Currency:    p.exp.Currency,
+		})
+	}
+	return updatedIDs, bulkItems, nil
+}
+
+func recordSingleBulkEditAuditTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	groupID string,
+	p bulkPendingUpdate,
+	req bulkEditRequest,
+	targetRuleTitle string,
+	ruleTitles map[string]string,
+	now string,
+) (string, error) {
+	expTitle := expenseDisplayTitle(p.exp.Payee, p.exp.Description)
+	if p.metaFieldsChange {
+		existingSplits, err := q.ListExpenseSplits(ctx, p.exp.ID)
+		if err != nil {
+			return "", err
+		}
+		owed := make(map[string]int64, len(existingSplits))
+		for _, sp := range existingSplits {
+			owed[sp.UserID] = sp.OwedMinor
+		}
+		origAmt, origCurr, fxRate, fxDate, fxSrc := fxFieldsFromSQL(
+			p.exp.OriginalAmountMinor, p.exp.OriginalCurrency, p.exp.FxRate, p.exp.FxRateDate, p.exp.FxSource,
+		)
+		beforeState := expenseAuditState{
+			Payee: p.exp.Payee, Description: p.exp.Description, Icon: p.exp.Icon,
+			ExpenseDate: p.exp.ExpenseDate, AmountMinor: p.exp.AmountMinor, Currency: p.exp.Currency,
+			OriginalAmountMinor: origAmt, OriginalCurrency: origCurr,
+			FXRate: fxRate, FXRateDate: fxDate, FXSource: fxSrc,
+			PaidByUserID: p.exp.PaidByUserID, SplitMode: p.exp.SplitMode, Splits: owed,
+			Category: p.existingCategory, Tags: p.existingTags, Metadata: p.existingMeta,
+			ReceiptURI: p.exp.ReceiptUri.String,
+		}
+		afterState := beforeState
+		afterState.Category, afterState.Tags, afterState.Metadata = p.nextCategory, p.nextTags, p.nextMeta
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+			ID: db.NewID(), GroupID: groupID, EntityType: "expense", EntityID: p.exp.ID,
+			Action: "edited", ActorUserID: caller.ID, Summary: fmt.Sprintf("%s edited %s", caller.Name, expTitle),
+			BeforeJson: sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:  sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+			CreatedAt:  now,
+		}); err != nil {
+			return "", err
+		}
+	}
+
+	var recurringSummary string
+	if p.recurringChanged {
+		var prevRuleID, prevRuleTitle string
+		if p.exp.RecurringRuleID.Valid && p.exp.RecurringRuleID.String != "" {
+			prevRuleID = p.exp.RecurringRuleID.String
+			prevRuleTitle = ruleTitles[prevRuleID]
+		}
+		beforeAudit := recurringLinkAuditState{ExpenseID: p.exp.ID, RecurringRuleID: prevRuleID, RecurringRuleTitle: prevRuleTitle}
+		afterAudit := recurringLinkAuditState{ExpenseID: p.exp.ID, PreviousRecurringRule: prevRuleID}
+		action := "recurring_unlinked"
+		if p.nextRecurring.Valid && p.nextRecurring.String != "" {
+			action = "recurring_linked"
+			afterAudit.RecurringRuleID = p.nextRecurring.String
+			afterAudit.RecurringRuleTitle = targetRuleTitle
+			recurringSummary = fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expTitle, targetRuleTitle)
+		} else {
+			recurringSummary = fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expTitle, firstNonEmpty(prevRuleTitle, "recurring bill"))
+		}
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+			ID: db.NewID(), GroupID: groupID, EntityType: "expense", EntityID: p.exp.ID,
+			Action: action, ActorUserID: caller.ID, Summary: recurringSummary,
+			BeforeJson: sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
+			AfterJson:  sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
+			CreatedAt:  now,
+		}); err != nil {
+			return "", err
+		}
+	}
+
+	if !p.metaFieldsChange {
+		return recurringSummary, nil
+	}
+	var (
+		singleTagsReplace *[]string
+		singleTagsAdd     []string
+		singleTagsRemove  []string
+		singleMetaSet     map[string]string
+		singleMetaRemove  []string
+		singleRecAction   string
+	)
+	if p.tagsChanged {
+		if req.tagsReplace != nil {
+			rep := slices.Clone(p.nextTags)
+			singleTagsReplace = &rep
+		} else {
+			singleTagsAdd, singleTagsRemove = diffStringSlices(p.existingTags, p.nextTags)
+		}
+	}
+	if p.metaChanged {
+		for k, v := range p.nextMeta {
+			if prev, ok := p.existingMeta[k]; !ok || prev != v {
+				if singleMetaSet == nil {
+					singleMetaSet = make(map[string]string)
+				}
+				singleMetaSet[k] = v
+			}
+		}
+		for k := range p.existingMeta {
+			if _, ok := p.nextMeta[k]; !ok {
+				singleMetaRemove = append(singleMetaRemove, k)
+			}
+		}
+	}
+	if p.recurringChanged {
+		singleRecAction = req.recurringAction
+	}
+	singleChanges := buildBulkEditChangesSummary(
+		p.catChanged, p.nextCategory, singleTagsReplace, singleTagsRemove, singleTagsAdd,
+		singleMetaRemove, singleMetaSet, singleRecAction, targetRuleTitle,
+	)
+	if singleChanges != "" {
+		return fmt.Sprintf("%s edited %s (%s)", caller.Name, expTitle, singleChanges), nil
+	}
+	return fmt.Sprintf("%s edited %s", caller.Name, expTitle), nil
+}
+
+func recordBatchBulkEditAuditTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	caller *sqlc.User,
+	groupID string,
+	bulkItems []bulkEditExpenseItem,
+	req bulkEditRequest,
+	resolvedCategory string,
+	targetRuleTitle string,
+	now string,
+) (string, error) {
+	var auditTagsReplace *[]string
+	if req.tagsReplace != nil {
+		filteredRep := *req.tagsReplace
+		if req.hasCategory {
+			filteredRep = ledger.FilterCategoryDuplicateTags(filteredRep, resolvedCategory)
+			if filteredRep == nil {
+				filteredRep = []string{}
+			}
+		}
+		auditTagsReplace = &filteredRep
+	}
+	var auditTagsAdd []string
+	if len(req.tagsAdd) > 0 {
+		auditTagsAdd = req.tagsAdd
+		if req.hasCategory {
+			auditTagsAdd = ledger.FilterCategoryDuplicateTags(req.tagsAdd, resolvedCategory)
+		}
+	}
+	changesSummary := buildBulkEditChangesSummary(
+		req.hasCategory, resolvedCategory, auditTagsReplace, req.tagsRemove, auditTagsAdd,
+		req.metadataRemove, req.metadataSet, req.recurringAction, targetRuleTitle,
+	)
+	if changesSummary == "" {
+		changesSummary = "updated metadata"
+	}
+	summary := fmt.Sprintf("%s bulk-edited %d expenses (%s)", caller.Name, len(bulkItems), changesSummary)
+	batchAudit := bulkEditAuditState{
+		Count: len(bulkItems), ChangesSummary: changesSummary, Category: resolvedCategory,
+		TagsAdd: auditTagsAdd, TagsRemove: req.tagsRemove, TagsReplace: auditTagsReplace,
+		MetadataSet: req.metadataSet, MetadataRemove: req.metadataRemove,
+		RecurringAction: req.recurringAction, RecurringRuleID: req.recurringRuleID,
+		RecurringRuleTitle: targetRuleTitle, Expenses: bulkItems,
+	}
+	if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+		ID: db.NewID(), GroupID: groupID, EntityType: "expense", EntityID: groupID,
+		Action: "bulk_edited", ActorUserID: caller.ID, Summary: summary,
+		BeforeJson: sql.NullString{}, AfterJson: sql.NullString{String: marshalJSONString(batchAudit, "{}"), Valid: true},
+		CreatedAt: now,
+	}); err != nil {
+		return "", err
+	}
+	return summary, nil
+}
+
+func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExpensesInput) (*bulkUpdateExpensesOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	req, err := parseBulkUpdateRequest(in)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		actorID, groupName, pushBody string
+		skippedCount                 int
 	)
 	updatedIDs := []string{}
-	skippedCount := 0
 
 	err = s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
 		if err != nil {
 			return err
 		}
-		actorID = caller.ID
-		groupName = group.Name
+		actorID, groupName = caller.ID, group.Name
 
-		var resolvedCategory string
-		if hasCategory {
-			if containsControlChar(*in.Body.Category) {
-				return huma.Error422UnprocessableEntity("category must not contain control characters")
-			}
-			cat, err := ledger.ResolveCategory(*in.Body.Category, parseGroupCategoriesJSON(group.CategoriesJson))
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
-			resolvedCategory = cat
+		resolvedCategory, targetRuleTitle, ruleTitles, err := resolveBulkEditTargetsTx(ctx, q, group, req)
+		if err != nil {
+			return err
 		}
-
-		var (
-			targetRuleTitle string
-			ruleTitles      map[string]string
-		)
-		if hasRecurringOp {
-			if recurringAction == "link" {
-				rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
-					ID:      recurringRuleID,
-					GroupID: group.ID,
-				})
-				if err != nil {
-					if errors.Is(err, sql.ErrNoRows) {
-						return huma.Error404NotFound("recurring bill not found")
-					}
-					return err
-				}
-				targetRuleTitle = expenseDisplayTitle(rule.Payee, rule.Description)
-			}
-			rules, err := q.ListGroupRecurringRules(ctx, group.ID)
-			if err != nil {
-				return err
-			}
-			ruleTitles = make(map[string]string, len(rules))
-			for _, r := range rules {
-				ruleTitles[r.ID] = expenseDisplayTitle(r.Payee, r.Description)
-			}
+		pending, skipped, err := buildBulkPendingUpdatesTx(ctx, q, group.ID, req, resolvedCategory)
+		if err != nil {
+			return err
 		}
-
-		type pendingUpdate struct {
-			exp              sqlc.Expense
-			existingCategory string
-			existingTags     []string
-			existingMeta     map[string]string
-			nextCategory     string
-			nextTags         []string
-			nextMeta         map[string]string
-			nextRecurring    sql.NullString
-			catChanged       bool
-			tagsChanged      bool
-			metaChanged      bool
-			metaFieldsChange bool
-			recurringChanged bool
-		}
-		pending := make([]pendingUpdate, 0, len(expenseIDs))
-
-		// Validate every requested expense exists in this group, is non-deleted, and obeys limits before mutating any row.
-		for _, expID := range expenseIDs {
-			exp, err := q.GetExpenseInGroup(ctx, sqlc.GetExpenseInGroupParams{
-				ID:      expID,
-				GroupID: group.ID,
-			})
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return huma.Error404NotFound("one or more expenses were not found")
-				}
-				return err
-			}
-			if exp.DeletedAt.Valid {
-				return huma.Error409Conflict("cannot edit a deleted expense")
-			}
-
-			existingCategory := strings.TrimSpace(exp.Category)
-			if existingCategory == "" {
-				existingCategory = ledger.DefaultFallbackCategory
-			}
-			existingTags := parseTagsJSON(exp.TagsJson)
-			existingMeta := parseMetadataJSON(exp.MetadataJson)
-
-			nextCategory := existingCategory
-			if hasCategory {
-				nextCategory = resolvedCategory
-			}
-
-			nextTags := existingTags
-			if hasCategory || hasTagOp {
-				if tagsReplace != nil {
-					nextTags = slices.Clone(*tagsReplace)
-				} else {
-					nextTags = ledger.NormalizeTags(existingTags)
-					if hasTagsRemove {
-						filtered := make([]string, 0, len(nextTags))
-						for _, t := range nextTags {
-							if _, rm := removeTagSet[t]; !rm {
-								filtered = append(filtered, t)
-							}
-						}
-						nextTags = filtered
-					}
-					if hasTagsAdd {
-						nextTags = append(nextTags, tagsAdd...)
-					}
-				}
-				nextTags = ledger.FilterCategoryDuplicateTags(ledger.NormalizeTags(nextTags), nextCategory)
-				if nextTags == nil {
-					nextTags = []string{}
-				}
-			}
-
-			nextMeta := existingMeta
-			if hasMetaOp {
-				cloned := make(map[string]string, len(existingMeta)+len(metadataSet))
-				maps.Copy(cloned, existingMeta)
-				for k := range removeMetaSet {
-					delete(cloned, k)
-				}
-				maps.Copy(cloned, metadataSet)
-				if len(cloned) > maxMetadataEntries {
-					return huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d metadata entries are allowed per expense", maxMetadataEntries))
-				}
-				nextMeta = cloned
-			}
-
-			nextRecurring := exp.RecurringRuleID
-			switch recurringAction {
-			case "link":
-				nextRecurring = sql.NullString{String: recurringRuleID, Valid: true}
-			case "unlink":
-				nextRecurring = sql.NullString{}
-			}
-
-			catChanged := nextCategory != existingCategory
-			tagsChanged := (hasCategory || hasTagOp) && !stringSetsEqual(existingTags, nextTags)
-			metaChanged := hasMetaOp && !maps.Equal(existingMeta, nextMeta)
-			recurringChanged := hasRecurringOp && !nullStringEqual(exp.RecurringRuleID, nextRecurring)
-
-			if !catChanged && !tagsChanged && !metaChanged && !recurringChanged {
-				skippedCount++
-				continue
-			}
-
-			if tagsChanged && len(nextTags) > maxTagsPerExpense {
-				return huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d tags are allowed per expense", maxTagsPerExpense))
-			}
-
-			// Keep existing tag order verbatim when tags did not change.
-			if !tagsChanged {
-				nextTags = existingTags
-			}
-			// Keep existing metadata untouched when metadata did not change.
-			if !metaChanged {
-				nextMeta = existingMeta
-			}
-
-			pending = append(pending, pendingUpdate{
-				exp:              exp,
-				existingCategory: existingCategory,
-				existingTags:     existingTags,
-				existingMeta:     existingMeta,
-				nextCategory:     nextCategory,
-				nextTags:         nextTags,
-				nextMeta:         nextMeta,
-				nextRecurring:    nextRecurring,
-				catChanged:       catChanged,
-				tagsChanged:      tagsChanged,
-				metaChanged:      metaChanged,
-				metaFieldsChange: catChanged || tagsChanged || metaChanged,
-				recurringChanged: recurringChanged,
-			})
-		}
+		skippedCount = skipped
 
 		now := db.NowRFC3339()
-		updatedIDs = make([]string, 0, len(pending))
-		bulkItems := make([]bulkEditExpenseItem, 0, len(pending))
-
-		for _, p := range pending {
-			if _, err := q.BulkUpdateExpenseMetadata(ctx, sqlc.BulkUpdateExpenseMetadataParams{
-				Category:        p.nextCategory,
-				TagsJson:        marshalJSONString(p.nextTags, "[]"),
-				MetadataJson:    marshalJSONString(p.nextMeta, "{}"),
-				RecurringRuleID: p.nextRecurring,
-				UpdatedAt:       now,
-				ID:              p.exp.ID,
-				GroupID:         group.ID,
-			}); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return huma.Error409Conflict("cannot edit a deleted expense")
-				}
-				return err
-			}
-			updatedIDs = append(updatedIDs, p.exp.ID)
-			bulkItems = append(bulkItems, bulkEditExpenseItem{
-				ExpenseID:   p.exp.ID,
-				Title:       expenseDisplayTitle(p.exp.Payee, p.exp.Description),
-				ExpenseDate: p.exp.ExpenseDate,
-				AmountMinor: p.exp.AmountMinor,
-				Currency:    p.exp.Currency,
-			})
+		var bulkItems []bulkEditExpenseItem
+		updatedIDs, bulkItems, err = applyBulkPendingUpdatesTx(ctx, q, group.ID, pending, now)
+		if err != nil {
+			return err
 		}
-
 		switch len(pending) {
 		case 0:
 			// All selected expenses were no-ops: emit zero activity log rows and zero pushes.
 		case 1:
-			p := pending[0]
-			expTitle := expenseDisplayTitle(p.exp.Payee, p.exp.Description)
-			var recurringSummary string
-			if p.metaFieldsChange {
-				existingSplits, err := q.ListExpenseSplits(ctx, p.exp.ID)
-				if err != nil {
-					return err
-				}
-				owed := make(map[string]int64, len(existingSplits))
-				for _, sp := range existingSplits {
-					owed[sp.UserID] = sp.OwedMinor
-				}
-				origAmt, origCurr, fxRate, fxDate, fxSrc := fxFieldsFromSQL(
-					p.exp.OriginalAmountMinor, p.exp.OriginalCurrency, p.exp.FxRate, p.exp.FxRateDate, p.exp.FxSource,
-				)
-				beforeState := expenseAuditState{
-					Payee:               p.exp.Payee,
-					Description:         p.exp.Description,
-					Icon:                p.exp.Icon,
-					ExpenseDate:         p.exp.ExpenseDate,
-					AmountMinor:         p.exp.AmountMinor,
-					Currency:            p.exp.Currency,
-					OriginalAmountMinor: origAmt,
-					OriginalCurrency:    origCurr,
-					FXRate:              fxRate,
-					FXRateDate:          fxDate,
-					FXSource:            fxSrc,
-					PaidByUserID:        p.exp.PaidByUserID,
-					SplitMode:           p.exp.SplitMode,
-					Splits:              owed,
-					Category:            p.existingCategory,
-					Tags:                p.existingTags,
-					Metadata:            p.existingMeta,
-					ReceiptURI:          p.exp.ReceiptUri.String,
-				}
-				afterState := beforeState
-				afterState.Category = p.nextCategory
-				afterState.Tags = p.nextTags
-				afterState.Metadata = p.nextMeta
-				if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-					ID:          db.NewID(),
-					GroupID:     group.ID,
-					EntityType:  "expense",
-					EntityID:    p.exp.ID,
-					Action:      "edited",
-					ActorUserID: caller.ID,
-					Summary:     fmt.Sprintf("%s edited %s", caller.Name, expTitle),
-					BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-					AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-					CreatedAt:   now,
-				}); err != nil {
-					return err
-				}
-			}
-			if p.recurringChanged {
-				var prevRuleID, prevRuleTitle string
-				if p.exp.RecurringRuleID.Valid && p.exp.RecurringRuleID.String != "" {
-					prevRuleID = p.exp.RecurringRuleID.String
-					prevRuleTitle = ruleTitles[prevRuleID]
-				}
-				if p.nextRecurring.Valid && p.nextRecurring.String != "" {
-					beforeAudit := recurringLinkAuditState{
-						ExpenseID:          p.exp.ID,
-						RecurringRuleID:    prevRuleID,
-						RecurringRuleTitle: prevRuleTitle,
-					}
-					afterAudit := recurringLinkAuditState{
-						ExpenseID:             p.exp.ID,
-						RecurringRuleID:       p.nextRecurring.String,
-						RecurringRuleTitle:    targetRuleTitle,
-						PreviousRecurringRule: prevRuleID,
-					}
-					recurringSummary = fmt.Sprintf("%s linked %s to recurring %s", caller.Name, expTitle, targetRuleTitle)
-					if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-						ID:          db.NewID(),
-						GroupID:     group.ID,
-						EntityType:  "expense",
-						EntityID:    p.exp.ID,
-						Action:      "recurring_linked",
-						ActorUserID: caller.ID,
-						Summary:     recurringSummary,
-						BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
-						AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
-						CreatedAt:   now,
-					}); err != nil {
-						return err
-					}
-				} else {
-					beforeAudit := recurringLinkAuditState{
-						ExpenseID:          p.exp.ID,
-						RecurringRuleID:    prevRuleID,
-						RecurringRuleTitle: prevRuleTitle,
-					}
-					afterAudit := recurringLinkAuditState{
-						ExpenseID:             p.exp.ID,
-						PreviousRecurringRule: prevRuleID,
-					}
-					label := prevRuleTitle
-					if label == "" {
-						label = "recurring bill"
-					}
-					recurringSummary = fmt.Sprintf("%s unlinked %s from recurring %s", caller.Name, expTitle, label)
-					if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-						ID:          db.NewID(),
-						GroupID:     group.ID,
-						EntityType:  "expense",
-						EntityID:    p.exp.ID,
-						Action:      "recurring_unlinked",
-						ActorUserID: caller.ID,
-						Summary:     recurringSummary,
-						BeforeJson:  sql.NullString{String: marshalJSONString(beforeAudit, "{}"), Valid: true},
-						AfterJson:   sql.NullString{String: marshalJSONString(afterAudit, "{}"), Valid: true},
-						CreatedAt:   now,
-					}); err != nil {
-						return err
-					}
-				}
-			}
-			if p.metaFieldsChange {
-				var (
-					singleTagsReplace *[]string
-					singleTagsAdd     []string
-					singleTagsRemove  []string
-					singleMetaSet     map[string]string
-					singleMetaRemove  []string
-					singleRecAction   string
-				)
-				if p.tagsChanged {
-					if tagsReplace != nil {
-						rep := slices.Clone(p.nextTags)
-						singleTagsReplace = &rep
-					} else {
-						singleTagsAdd, singleTagsRemove = diffStringSlices(p.existingTags, p.nextTags)
-					}
-				}
-				if p.metaChanged {
-					for k, v := range p.nextMeta {
-						if prev, ok := p.existingMeta[k]; !ok || prev != v {
-							if singleMetaSet == nil {
-								singleMetaSet = make(map[string]string)
-							}
-							singleMetaSet[k] = v
-						}
-					}
-					for k := range p.existingMeta {
-						if _, ok := p.nextMeta[k]; !ok {
-							singleMetaRemove = append(singleMetaRemove, k)
-						}
-					}
-				}
-				if p.recurringChanged {
-					singleRecAction = recurringAction
-				}
-				singleChanges := buildBulkEditChangesSummary(
-					p.catChanged,
-					p.nextCategory,
-					singleTagsReplace,
-					singleTagsRemove,
-					singleTagsAdd,
-					singleMetaRemove,
-					singleMetaSet,
-					singleRecAction,
-					targetRuleTitle,
-				)
-				if singleChanges != "" {
-					pushBody = fmt.Sprintf("%s edited %s (%s)", caller.Name, expTitle, singleChanges)
-				} else {
-					pushBody = fmt.Sprintf("%s edited %s", caller.Name, expTitle)
-				}
-			} else if recurringSummary != "" {
-				pushBody = recurringSummary
-			}
+			pushBody, err = recordSingleBulkEditAuditTx(ctx, q, caller, group.ID, pending[0], req, targetRuleTitle, ruleTitles, now)
 		default:
-			var auditTagsReplace *[]string
-			if tagsReplace != nil {
-				filteredRep := *tagsReplace
-				if hasCategory {
-					filteredRep = ledger.FilterCategoryDuplicateTags(filteredRep, resolvedCategory)
-					if filteredRep == nil {
-						filteredRep = []string{}
-					}
-				}
-				auditTagsReplace = &filteredRep
-			}
-			var auditTagsAdd []string
-			if hasTagsAdd {
-				auditTagsAdd = tagsAdd
-				if hasCategory {
-					auditTagsAdd = ledger.FilterCategoryDuplicateTags(tagsAdd, resolvedCategory)
-				}
-			}
-			changesSummary := buildBulkEditChangesSummary(
-				hasCategory,
-				resolvedCategory,
-				auditTagsReplace,
-				tagsRemove,
-				auditTagsAdd,
-				metadataRemove,
-				metadataSet,
-				recurringAction,
-				targetRuleTitle,
-			)
-			if changesSummary == "" {
-				changesSummary = "updated metadata"
-			}
-			summary := fmt.Sprintf("%s bulk-edited %d expenses (%s)", caller.Name, len(pending), changesSummary)
-			pushBody = summary
-			batchAudit := bulkEditAuditState{
-				Count:              len(pending),
-				ChangesSummary:     changesSummary,
-				Category:           resolvedCategory,
-				TagsAdd:            auditTagsAdd,
-				TagsRemove:         tagsRemove,
-				TagsReplace:        auditTagsReplace,
-				MetadataSet:        metadataSet,
-				MetadataRemove:     metadataRemove,
-				RecurringAction:    recurringAction,
-				RecurringRuleID:    recurringRuleID,
-				RecurringRuleTitle: targetRuleTitle,
-				Expenses:           bulkItems,
-			}
-			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-				ID:          db.NewID(),
-				GroupID:     group.ID,
-				EntityType:  "expense",
-				EntityID:    group.ID,
-				Action:      "bulk_edited",
-				ActorUserID: caller.ID,
-				Summary:     summary,
-				BeforeJson:  sql.NullString{},
-				AfterJson:   sql.NullString{String: marshalJSONString(batchAudit, "{}"), Valid: true},
-				CreatedAt:   now,
-			}); err != nil {
-				return err
-			}
+			pushBody, err = recordBatchBulkEditAuditTx(ctx, q, caller, group.ID, bulkItems, req, resolvedCategory, targetRuleTitle, now)
 		}
-
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, mapTxError(err, "bulk update expenses failed", "failed to bulk update expenses")
@@ -751,11 +736,9 @@ func (s *server) handleBulkUpdateExpenses(ctx context.Context, in *bulkUpdateExp
 		s.notifyGroupChanged(in.GroupID)
 	}
 	if pushBody != "" {
-		pushURL := groupActivityURL(in.GroupID)
-		pushTag := "bulk-edit-" + in.GroupID
+		pushURL, pushTag := groupActivityURL(in.GroupID), "bulk-edit-"+in.GroupID
 		if len(updatedIDs) == 1 {
-			pushURL = expenseURL(in.GroupID, updatedIDs[0])
-			pushTag = "expense-" + updatedIDs[0]
+			pushURL, pushTag = expenseURL(in.GroupID, updatedIDs[0]), "expense-"+updatedIDs[0]
 		}
 		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
 			Title: groupName,
