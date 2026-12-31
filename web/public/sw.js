@@ -249,7 +249,7 @@ self.addEventListener('message', (event) => {
     return;
   }
   if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
+    event.waitUntil(self.skipWaiting());
   }
 });
 
@@ -294,6 +294,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (STATIC_ASSET_SET.has(url.pathname)) {
+    if (event.request.cache === 'no-store') {
+      return;
+    }
     event.respondWith(networkFirstShell(event.request, url.pathname));
   }
 });

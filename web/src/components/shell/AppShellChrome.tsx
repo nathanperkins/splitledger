@@ -383,14 +383,14 @@ export function LiveRefreshPill({
       aria-live="polite"
     >
       <span className="live-refresh-pill-dot" aria-hidden="true" />
-      <span className="live-refresh-pill-text">New updates available</span>
+      <span className="live-refresh-pill-text">Ledger updated</span>
       <button type="button" className="live-refresh-pill-action" onClick={onRefresh}>
         Refresh
       </button>
       <button
         type="button"
         className="live-refresh-pill-dismiss"
-        aria-label="Dismiss update notice"
+        aria-label="Dismiss ledger update notice"
         onClick={onDismiss}
       >
         ×

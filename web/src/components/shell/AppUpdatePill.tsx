@@ -32,14 +32,14 @@ export function AppUpdatePill({
   const pill = (
     <div className={classes} role="status" aria-live="polite">
       <span className="live-refresh-pill-dot app-update-pill-dot" aria-hidden="true" />
-      <span className="live-refresh-pill-text">Update available</span>
+      <span className="live-refresh-pill-text">App update available</span>
       <button
         type="button"
         className="live-refresh-pill-action"
         disabled={isRefreshing}
         onClick={onRefresh}
       >
-        {isRefreshing ? 'Refreshing…' : 'Refresh'}
+        {isRefreshing ? 'Reloading…' : 'Reload'}
       </button>
       <button
         type="button"

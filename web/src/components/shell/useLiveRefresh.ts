@@ -13,6 +13,7 @@ import {
   shouldDeferLiveRefresh,
   shouldFlushPendingRefresh,
   shouldMaintainEventStream,
+  shouldTriggerFocusRevalidation,
   type SSETrackedState,
 } from '../../lib/liveRefresh';
 import { getTopOpenDialog } from '../ui/ModalDialog';
@@ -149,6 +150,11 @@ export function useLiveRefresh({
       ) {
         return;
       }
+      if (
+        !shouldTriggerFocusRevalidation(readTopOpenDialog() !== null, inlineEditActiveRef.current)
+      ) {
+        return;
+      }
       if (revalidateThrottleRef.current.shouldRun(Date.now())) {
         requestLiveRefresh();
       }
@@ -165,6 +171,7 @@ export function useLiveRefresh({
     isBrowserOnline,
     maintenanceBlocksCurrentUser,
     offlineSnapshotSavedAtRef,
+    readTopOpenDialog,
     requestLiveRefresh,
   ]);
 
