@@ -528,19 +528,15 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 			}
 			pushBody = summary
 		}
-		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
-		afterState := buildRefundAuditState(updated, splitRes.CreditedByUser)
+		beforeState, afterState, err := buildRefundAuditStatesWithCountTx(ctx, q, existing, parseSplitsJSON(existing.SplitsJson), updated, splitRes.CreditedByUser)
+		if err != nil {
+			return err
+		}
 		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			EntityType:  "expense",
-			EntityID:    parent.ID,
-			Action:      action,
-			ActorUserID: caller.ID,
-			Summary:     summary,
-			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-			CreatedAt:   nowTS,
+			ID: db.NewID(), GroupID: group.ID, EntityType: "expense", EntityID: parent.ID, Action: action,
+			ActorUserID: caller.ID, Summary: summary,
+			BeforeJson: sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+			AfterJson:  sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true}, CreatedAt: nowTS,
 		}); err != nil {
 			return err
 		}
@@ -549,7 +545,7 @@ func (s *server) updateMCPRefundItem(ctx context.Context, gctx mcpGroupCtx, in m
 		if err != nil {
 			return err
 		}
-		dto = refundToDTO(updated, parentTitle, itemNames, members.Names, caller.ID, latestCP, false)
+		dto = enrichRefundDTOWithAttachmentsTx(ctx, q, refundToDTO(updated, parentTitle, itemNames, members.Names, caller.ID, latestCP, false))
 		return nil
 	})
 	if err != nil {

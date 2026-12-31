@@ -43,6 +43,13 @@ SET status = ?,
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
 RETURNING *;
 
+-- name: UpdateRefundReceiptURI :one
+UPDATE refunds
+SET receipt_uri = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING *;
+
 -- name: SoftDeleteRefund :one
 UPDATE refunds
 SET deleted_at = ?,

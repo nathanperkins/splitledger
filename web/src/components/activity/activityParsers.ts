@@ -1,4 +1,5 @@
 import type { ActivityLogDTO, ImportBatchItemPageDTO } from '../../api/client';
+import { readReceiptCount } from '../../lib/refundReceiptDraft';
 import {
   formatFieldValue,
   formatHumanLabel,
@@ -219,11 +220,20 @@ export function buildGenericDetailRows(
     if (key === 'to_user_id' && nonEmptyString(record.to_name)) {
       continue;
     }
+    if (
+      key === 'receipt_uri' &&
+      (typeof record.receipt_count === 'number' || !nonEmptyString(value))
+    ) {
+      continue;
+    }
     if (value === '' || value === null || value === undefined) {
       continue;
     }
     if (
-      (key === 'deleted' || key === 'adjustment_delta_minor' || key === 'adjustment_delta_cents') &&
+      (key === 'deleted' ||
+        key === 'receipt_count' ||
+        key === 'adjustment_delta_minor' ||
+        key === 'adjustment_delta_cents') &&
       !value
     ) {
       continue;
@@ -272,8 +282,24 @@ export function buildDiffRows(
     if (key === 'to_user_id' && (nonEmptyString(before.to_name) || nonEmptyString(after.to_name))) {
       continue;
     }
-    const rawBefore = key === 'deleted' ? Boolean(before[key]) : before[key];
-    const rawAfter = key === 'deleted' ? Boolean(after[key]) : after[key];
+    if (
+      key === 'receipt_uri' &&
+      (typeof before.receipt_count === 'number' || typeof after.receipt_count === 'number')
+    ) {
+      continue;
+    }
+    const rawBefore =
+      key === 'deleted'
+        ? Boolean(before[key])
+        : key === 'receipt_count'
+          ? readReceiptCount(before)
+          : before[key];
+    const rawAfter =
+      key === 'deleted'
+        ? Boolean(after[key])
+        : key === 'receipt_count'
+          ? readReceiptCount(after)
+          : after[key];
     const bVal = formatFieldValue(
       key,
       rawBefore,
@@ -291,6 +317,18 @@ export function buildDiffRows(
       groupCurrency,
     );
     if (bVal === aVal) {
+      if (key === 'receipt_count') {
+        const bUri = nonEmptyString(before.receipt_uri);
+        const aUri = nonEmptyString(after.receipt_uri);
+        if (bUri && aUri && bUri !== aUri) {
+          diffs.push({
+            key,
+            label: formatHumanLabel(key),
+            before: bVal,
+            after: 'Replaced',
+          });
+        }
+      }
       continue;
     }
     diffs.push({

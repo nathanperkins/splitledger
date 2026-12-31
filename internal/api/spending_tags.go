@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"slices"
 	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
@@ -312,4 +315,46 @@ func aggregateSpendingTagsFromRows(
 	}
 
 	return resp
+}
+
+func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInput) (*spendingTagsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	scope, err := parseSpendingScope(in.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
+	}
+
+	_, selectedTag := normalizeSpendingFilters("", in.Tag)
+
+	var resp SpendingTagsResponseDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		callerID, group, exps, itemsByExp, refunds, owedByExp, _, err := s.loadSpendingRowsForScopeTx(ctx, q, in.GroupID, true, false)
+		if err != nil {
+			return err
+		}
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		resp = aggregateSpendingTagsFromRows(group, exps, itemsByExp, refunds, SpendingTagsAggregationOptions{
+			Scope:          scope,
+			CallerID:       callerID,
+			OwedByExp:      owedByExp,
+			MemberNames:    members.Names,
+			SelectedTag:    selectedTag,
+			SelectUntagged: in.Untagged,
+			IncludeItems:   in.IncludeItems,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, mapTxError(err, "get spending tags failed", "failed to load spending tags")
+	}
+
+	return &spendingTagsOutput{Body: resp}, nil
 }

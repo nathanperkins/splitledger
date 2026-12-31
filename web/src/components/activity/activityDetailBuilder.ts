@@ -487,6 +487,17 @@ export function buildActivityDetailModel({
           ),
         });
       }
+      const rc =
+        typeof target.receipt_count === 'number' && Number.isFinite(target.receipt_count)
+          ? target.receipt_count
+          : 0;
+      if (rc > 0 || nonEmptyString(target.receipt_uri)) {
+        rows.push({
+          key: 'receipt',
+          label: 'Receipt',
+          value: rc > 1 ? `${rc} pages` : rc === 1 ? '1 page' : 'Attached',
+        });
+      }
       if (target.deleted === true) {
         rows.push({ key: 'deleted', label: 'Deleted', value: 'Yes' });
       }

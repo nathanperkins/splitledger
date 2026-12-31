@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,29 +37,31 @@ type RefundItemDTO struct {
 
 // RefundDTO describes a linked merchant refund record returned by the API.
 type RefundDTO struct {
-	ID                 string           `json:"id"`
-	GroupID            string           `json:"group_id"`
-	ExpenseID          string           `json:"expense_id"`
-	ExpenseDescription string           `json:"expense_description"`
-	Description        string           `json:"description"`
-	RefundDate         string           `json:"refund_date"`
-	AmountMinor        int64            `json:"amount_minor"`
-	Currency           string           `json:"currency"`
-	ReceivedByUserID   string           `json:"received_by_user_id"`
-	ReceivedByName     string           `json:"received_by_name"`
-	Mode               string           `json:"mode" enum:"full,items,proportional,custom"`
-	RefundedItems      []RefundItemDTO  `json:"refunded_items"`
-	CreditedByUser     map[string]int64 `json:"credited_by_user"`
-	Status             string           `json:"status" enum:"pending,confirmed"`
-	Note               string           `json:"note"`
-	CallerInvolved     bool             `json:"caller_involved"`
-	UserNetMinor       int64            `json:"user_net_minor"`
-	IsBackdated        bool             `json:"is_backdated"`
-	IsSettled          bool             `json:"is_settled"`
-	DeletedAt          string           `json:"deleted_at,omitempty"`
-	CreatedBy          string           `json:"created_by"`
-	CreatedAt          string           `json:"created_at"`
-	UpdatedAt          string           `json:"updated_at"`
+	ID                 string                 `json:"id"`
+	GroupID            string                 `json:"group_id"`
+	ExpenseID          string                 `json:"expense_id"`
+	ExpenseDescription string                 `json:"expense_description"`
+	Description        string                 `json:"description"`
+	RefundDate         string                 `json:"refund_date"`
+	AmountMinor        int64                  `json:"amount_minor"`
+	Currency           string                 `json:"currency"`
+	ReceivedByUserID   string                 `json:"received_by_user_id"`
+	ReceivedByName     string                 `json:"received_by_name"`
+	Mode               string                 `json:"mode" enum:"full,items,proportional,custom"`
+	RefundedItems      []RefundItemDTO        `json:"refunded_items"`
+	CreditedByUser     map[string]int64       `json:"credited_by_user"`
+	Status             string                 `json:"status" enum:"pending,confirmed"`
+	Note               string                 `json:"note"`
+	ReceiptURI         string                 `json:"receipt_uri,omitempty"`
+	ReceiptAttachments []ReceiptAttachmentDTO `json:"receipt_attachments"`
+	CallerInvolved     bool                   `json:"caller_involved"`
+	UserNetMinor       int64                  `json:"user_net_minor"`
+	IsBackdated        bool                   `json:"is_backdated"`
+	IsSettled          bool                   `json:"is_settled"`
+	DeletedAt          string                 `json:"deleted_at,omitempty"`
+	CreatedBy          string                 `json:"created_by"`
+	CreatedAt          string                 `json:"created_at"`
+	UpdatedAt          string                 `json:"updated_at"`
 }
 
 // RefundableItemDTO reports remaining refundable quantities for an itemized expense line.
@@ -303,6 +305,8 @@ type refundAuditState struct {
 	Mode             string           `json:"mode"`
 	Status           string           `json:"status"`
 	CreditedByUser   map[string]int64 `json:"credited_by_user"`
+	ReceiptURI       string           `json:"receipt_uri,omitempty"`
+	ReceiptCount     int              `json:"receipt_count,omitempty"`
 	Deleted          bool             `json:"deleted,omitempty"`
 }
 
@@ -320,6 +324,8 @@ type createRefundInput struct {
 		Items            []RefundItemInputDTO `json:"items,omitempty" maxItems:"200" doc:"Selected expense line items for items mode"`
 		CustomCredits    map[string]int64     `json:"custom_credits,omitempty" doc:"Explicit per-member credit cents for custom mode"`
 		Note             string               `json:"note,omitempty" maxLength:"500" doc:"Optional note"`
+		ReceiptURI       string               `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional uploaded refund receipt URI"`
+		ReceiptURIs      []string             `json:"receipt_uris,omitempty" maxItems:"10" doc:"Optional ordered list of uploaded refund receipt URIs (max 10)"`
 	}
 }
 
@@ -332,10 +338,12 @@ type patchRefundInput struct {
 	GroupID  string `path:"groupId" doc:"Group identifier"`
 	RefundID string `path:"refundId" doc:"Refund identifier"`
 	Body     struct {
-		Status      *string `json:"status,omitempty" enum:"pending,confirmed" doc:"Updated refund status"`
-		Description *string `json:"description,omitempty" maxLength:"200" doc:"Updated refund description"`
-		RefundDate  *string `json:"refund_date,omitempty" maxLength:"10" doc:"Updated ISO refund date (YYYY-MM-DD)"`
-		Note        *string `json:"note,omitempty" maxLength:"500" doc:"Updated note"`
+		Status      *string  `json:"status,omitempty" enum:"pending,confirmed" doc:"Updated refund status"`
+		Description *string  `json:"description,omitempty" maxLength:"200" doc:"Updated refund description"`
+		RefundDate  *string  `json:"refund_date,omitempty" maxLength:"10" doc:"Updated ISO refund date (YYYY-MM-DD)"`
+		Note        *string  `json:"note,omitempty" maxLength:"500" doc:"Updated note"`
+		ReceiptURI  *string  `json:"receipt_uri,omitempty" maxLength:"256" doc:"Updated refund receipt URI (empty string clears all receipts)"`
+		ReceiptURIs []string `json:"receipt_uris,omitempty" maxItems:"10" doc:"Updated ordered list of refund receipt URIs (empty array clears all receipts)"`
 	}
 }
 
@@ -541,6 +549,10 @@ func refundToDTO(
 		r.RefundDate != "" &&
 		latestCP.SettledDate != "" &&
 		r.RefundDate < latestCP.SettledDate
+	var receiptURI string
+	if r.ReceiptUri.Valid {
+		receiptURI = strings.TrimSpace(r.ReceiptUri.String)
+	}
 	return RefundDTO{
 		ID:                 r.ID,
 		GroupID:            r.GroupID,
@@ -557,6 +569,8 @@ func refundToDTO(
 		CreditedByUser:     dom.CreditedByUser,
 		Status:             r.Status,
 		Note:               r.Note,
+		ReceiptURI:         receiptURI,
+		ReceiptAttachments: fallbackSingleAttachmentSlice(receiptURI),
 		CallerInvolved:     callerInvolved,
 		UserNetMinor:       userNet,
 		IsBackdated:        isBackdated,
@@ -626,6 +640,10 @@ func truncateRunes(s string, maxRunes int) string {
 }
 
 func buildRefundAuditState(r sqlc.Refund, credited map[string]int64) refundAuditState {
+	var receiptURI string
+	if r.ReceiptUri.Valid {
+		receiptURI = strings.TrimSpace(r.ReceiptUri.String)
+	}
 	return refundAuditState{
 		RefundID:         r.ID,
 		ExpenseID:        r.ExpenseID,
@@ -636,6 +654,7 @@ func buildRefundAuditState(r sqlc.Refund, credited map[string]int64) refundAudit
 		Mode:             r.Mode,
 		Status:           r.Status,
 		CreditedByUser:   credited,
+		ReceiptURI:       receiptURI,
 		Deleted:          r.DeletedAt.Valid,
 	}
 }
@@ -693,6 +712,10 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		return nil, huma.Error422UnprocessableEntity("invalid refund status")
 	}
 	note := strings.TrimSpace(in.Body.Note)
+	receiptURIs, err := resolveReceiptURIs(in.Body.ReceiptURI, in.Body.ReceiptURIs, in.Body.ReceiptURIs != nil, "refund")
+	if err != nil {
+		return nil, err
+	}
 
 	var requestedAmount int64
 	if in.Body.AmountMinor != nil {
@@ -734,6 +757,11 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		}
 		if parent.DeletedAt.Valid {
 			return huma.Error409Conflict("cannot refund a deleted expense")
+		}
+		for _, u := range receiptURIs {
+			if err := verifyReceiptURIForEntityTx(ctx, q, group.ID, u, "", ""); err != nil {
+				return err
+			}
 		}
 
 		members, err := loadGroupMembersData(ctx, q, group.ID)
@@ -863,6 +891,23 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		if err != nil {
 			return err
 		}
+		if len(receiptURIs) > 0 {
+			created, err = q.UpdateRefundReceiptURI(ctx, sqlc.UpdateRefundReceiptURIParams{
+				ReceiptUri: sql.NullString{String: receiptURIs[0], Valid: true},
+				UpdatedAt:  now,
+				ID:         created.ID,
+				GroupID:    group.ID,
+			})
+			if err != nil {
+				if isSQLiteUniqueConstraintError(err) {
+					return huma.Error409Conflict("receipt_uri is already attached to another refund")
+				}
+				return err
+			}
+			if err := syncRefundAttachmentsTx(ctx, q, created.ID, receiptURIs, now); err != nil {
+				return err
+			}
+		}
 
 		statusLabel := ""
 		if status == ledger.RefundPending {
@@ -875,6 +920,7 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 		}
 		pushBody = summary
 		auditAfter := buildRefundAuditState(created, splitRes.CreditedByUser)
+		auditAfter.ReceiptCount = len(receiptURIs)
 		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -895,6 +941,13 @@ func (s *server) createRefundWithGuard(ctx context.Context, in *createRefundInpu
 			return err
 		}
 		dto = refundToDTO(created, parentTitle, itemNames, members.Names, caller.ID, latestCP, false)
+		if len(receiptURIs) > 0 {
+			atts, attErr := loadRefundReceiptAttachments(ctx, q, created.ID, dto.ReceiptURI)
+			if attErr != nil {
+				return attErr
+			}
+			dto.ReceiptAttachments = atts
+		}
 		return nil
 	})
 	if err != nil {
@@ -936,6 +989,8 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		pushBody             string
 		previousRefundStatus string
 		previousRefundDate   string
+		isNoOp               bool
+		metaChanged          bool
 	)
 	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
 		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
@@ -1020,22 +1075,56 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 			note = strings.TrimSpace(*in.Body.Note)
 		}
 
-		now := db.NowRFC3339()
-		updated, err := q.UpdateRefundStatusAndMeta(ctx, sqlc.UpdateRefundStatusAndMetaParams{
-			Status:      status,
-			Description: desc,
-			RefundDate:  refundDate,
-			Note:        note,
-			UpdatedAt:   now,
-			ID:          existing.ID,
-			GroupID:     group.ID,
-		})
+		existingAttRows, err := q.ListRefundAttachments(ctx, existing.ID)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return huma.Error409Conflict("cannot edit a deleted refund")
-			}
 			return err
 		}
+		existingAttURIs := make([]string, 0, len(existingAttRows))
+		for _, r := range existingAttRows {
+			existingAttURIs = append(existingAttURIs, r.AttachmentUri)
+		}
+		if len(existingAttURIs) == 0 && existing.ReceiptUri.Valid && strings.TrimSpace(existing.ReceiptUri.String) != "" {
+			existingAttURIs = []string{strings.TrimSpace(existing.ReceiptUri.String)}
+		}
+
+		receiptURI := existing.ReceiptUri
+		nextAttURIs := existingAttURIs
+		attachmentsChanged := false
+		if in.Body.ReceiptURIs != nil {
+			resolved, err := resolveReceiptURIs("", in.Body.ReceiptURIs, true, "refund")
+			if err != nil {
+				return err
+			}
+			for _, u := range resolved {
+				if err := verifyReceiptURIForEntityTx(ctx, q, group.ID, u, "", existing.ID); err != nil {
+					return err
+				}
+			}
+			nextAttURIs = resolved
+			if len(resolved) == 0 {
+				receiptURI = sql.NullString{}
+			} else {
+				receiptURI = sql.NullString{String: resolved[0], Valid: true}
+			}
+			attachmentsChanged = !slices.Equal(existingAttURIs, nextAttURIs)
+		} else if in.Body.ReceiptURI != nil {
+			rawURI := strings.TrimSpace(*in.Body.ReceiptURI)
+			if rawURI == "" {
+				receiptURI = sql.NullString{}
+				nextAttURIs = nil
+			} else {
+				if err := verifyReceiptURIForEntityTx(ctx, q, group.ID, rawURI, "", existing.ID); err != nil {
+					return err
+				}
+				receiptURI = sql.NullString{String: rawURI, Valid: true}
+				nextAttURIs = []string{rawURI}
+			}
+			attachmentsChanged = !slices.Equal(existingAttURIs, nextAttURIs)
+		}
+
+		metaChanged = status != existing.Status || desc != existing.Description || refundDate != existing.RefundDate || note != existing.Note
+		receiptsChanged := !nullStringEqual(existing.ReceiptUri, receiptURI) || attachmentsChanged
+		isNoOp = !metaChanged && !receiptsChanged
 
 		members, err := loadGroupMembersData(ctx, q, group.ID)
 		if err != nil {
@@ -1049,33 +1138,92 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		for _, it := range itemRows {
 			itemNames[it.ID] = it.Name
 		}
-
 		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
-		action := "refund_updated"
-		summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
-		if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
-			action = "refund_confirmed"
-			summary = fmt.Sprintf("%s confirmed %s refund", caller.Name, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
-			if parentTitle != "" {
-				summary += " on " + parentTitle
+
+		updated := existing
+		if !isNoOp {
+			now := db.NowRFC3339()
+			if metaChanged {
+				updated, err = q.UpdateRefundStatusAndMeta(ctx, sqlc.UpdateRefundStatusAndMetaParams{
+					Status:      status,
+					Description: desc,
+					RefundDate:  refundDate,
+					Note:        note,
+					UpdatedAt:   now,
+					ID:          existing.ID,
+					GroupID:     group.ID,
+				})
+				if err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return huma.Error409Conflict("cannot edit a deleted refund")
+					}
+					return err
+				}
 			}
-			pushBody = summary
-		}
-		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
-		afterState := buildRefundAuditState(updated, parseSplitsJSON(updated.SplitsJson))
-		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
-			ID:          db.NewID(),
-			GroupID:     group.ID,
-			EntityType:  "expense",
-			EntityID:    parent.ID,
-			Action:      action,
-			ActorUserID: caller.ID,
-			Summary:     summary,
-			BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
-			AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
-			CreatedAt:   now,
-		}); err != nil {
-			return err
+			if receiptsChanged {
+				updated, err = q.UpdateRefundReceiptURI(ctx, sqlc.UpdateRefundReceiptURIParams{
+					ReceiptUri: receiptURI,
+					UpdatedAt:  now,
+					ID:         existing.ID,
+					GroupID:    group.ID,
+				})
+				if err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return huma.Error409Conflict("cannot edit a deleted refund")
+					}
+					if isSQLiteUniqueConstraintError(err) {
+						return huma.Error409Conflict("receipt_uri is already attached to another refund")
+					}
+					return err
+				}
+				if attachmentsChanged {
+					if err := syncRefundAttachmentsTx(ctx, q, existing.ID, nextAttURIs, now); err != nil {
+						return err
+					}
+				}
+			}
+
+			action := "refund_updated"
+			summary := fmt.Sprintf("%s updated refund %s (%s)", caller.Name, updated.Description, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
+			if existing.Status == string(ledger.RefundPending) && updated.Status == string(ledger.RefundConfirmed) {
+				action = "refund_confirmed"
+				summary = fmt.Sprintf("%s confirmed %s refund", caller.Name, ledger.FormatMinorCurrency(updated.AmountMinor, updated.Currency))
+				if parentTitle != "" {
+					summary += " on " + parentTitle
+				}
+				pushBody = summary
+			} else if !metaChanged && receiptsChanged {
+				switch {
+				case len(existingAttURIs) == 0 && len(nextAttURIs) == 1:
+					summary = fmt.Sprintf("%s attached a receipt to refund %s", caller.Name, updated.Description)
+				case len(existingAttURIs) == 0 && len(nextAttURIs) > 1:
+					summary = fmt.Sprintf("%s attached %d receipt pages to refund %s", caller.Name, len(nextAttURIs), updated.Description)
+				case len(existingAttURIs) == 1 && len(nextAttURIs) == 0:
+					summary = fmt.Sprintf("%s removed a receipt from refund %s", caller.Name, updated.Description)
+				case len(existingAttURIs) > 1 && len(nextAttURIs) == 0:
+					summary = fmt.Sprintf("%s removed receipts from refund %s", caller.Name, updated.Description)
+				default:
+					summary = fmt.Sprintf("%s updated receipts on refund %s", caller.Name, updated.Description)
+				}
+			}
+			beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
+			beforeState.ReceiptCount = len(existingAttURIs)
+			afterState := buildRefundAuditState(updated, parseSplitsJSON(updated.SplitsJson))
+			afterState.ReceiptCount = len(nextAttURIs)
+			if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+				ID:          db.NewID(),
+				GroupID:     group.ID,
+				EntityType:  "expense",
+				EntityID:    parent.ID,
+				Action:      action,
+				ActorUserID: caller.ID,
+				Summary:     summary,
+				BeforeJson:  sql.NullString{String: marshalJSONString(beforeState, "{}"), Valid: true},
+				AfterJson:   sql.NullString{String: marshalJSONString(afterState, "{}"), Valid: true},
+				CreatedAt:   now,
+			}); err != nil {
+				return err
+			}
 		}
 
 		latestCP, err := s.loadLatestCheckpointDTO(ctx, q, group.ID, caller.ID)
@@ -1083,6 +1231,11 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 			return err
 		}
 		dto = refundToDTO(updated, parentTitle, itemNames, members.Names, caller.ID, latestCP, snapCount > 0)
+		atts, attErr := loadRefundReceiptAttachments(ctx, q, updated.ID, dto.ReceiptURI)
+		if attErr != nil {
+			return attErr
+		}
+		dto.ReceiptAttachments = atts
 		return nil
 	})
 	if err != nil {
@@ -1092,17 +1245,19 @@ func (s *server) updateRefundWithGuard(ctx context.Context, in *patchRefundInput
 		return nil, mapTxError(err, "update refund failed", "failed to update refund")
 	}
 
-	s.notifyGroupChanged(in.GroupID)
-	if pushBody != "" {
-		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
-			Title: groupName,
-			Body:  pushBody,
-			URL:   expenseURL(in.GroupID, dto.ExpenseID),
-			Tag:   "refund-" + dto.ID,
-		})
-	}
-	if previousRefundStatus == string(ledger.RefundConfirmed) || dto.Status == string(ledger.RefundConfirmed) {
-		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, dto.RefundDate, previousRefundDate)
+	if !isNoOp {
+		s.notifyGroupChanged(in.GroupID)
+		if pushBody != "" {
+			s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+				Title: groupName,
+				Body:  pushBody,
+				URL:   expenseURL(in.GroupID, dto.ExpenseID),
+				Tag:   "refund-" + dto.ID,
+			})
+		}
+		if metaChanged && (previousRefundStatus == string(ledger.RefundConfirmed) || dto.Status == string(ledger.RefundConfirmed)) {
+			s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, dto.RefundDate, previousRefundDate)
+		}
 	}
 
 	return &refundOutput{Body: dto}, nil
@@ -1196,6 +1351,10 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 			itemNames[it.ID] = it.Name
 		}
 
+		atts, err := loadRefundReceiptAttachments(ctx, q, deleted.ID, strings.TrimSpace(deleted.ReceiptUri.String))
+		if err != nil {
+			return err
+		}
 		parentTitle := expenseDisplayTitle(parent.Payee, parent.Description)
 		pushBody = fmt.Sprintf("%s deleted a %s refund", caller.Name, ledger.FormatMinorCurrency(deleted.AmountMinor, deleted.Currency))
 		if parentTitle != "" {
@@ -1203,7 +1362,9 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 		}
 
 		beforeState := buildRefundAuditState(existing, parseSplitsJSON(existing.SplitsJson))
+		beforeState.ReceiptCount = len(atts)
 		afterState := buildRefundAuditState(deleted, parseSplitsJSON(deleted.SplitsJson))
+		afterState.ReceiptCount = len(atts)
 		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -1224,6 +1385,7 @@ func (s *server) deleteRefundWithGuard(ctx context.Context, in *refundPathInput,
 			return err
 		}
 		dto = refundToDTO(deleted, parentTitle, itemNames, members.Names, caller.ID, latestCP, false)
+		dto.ReceiptAttachments = atts
 		return nil
 	})
 	if err != nil {
@@ -1359,8 +1521,13 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 		if err != nil {
 			return err
 		}
+		atts, err := loadRefundReceiptAttachments(ctx, q, restored.ID, strings.TrimSpace(restored.ReceiptUri.String))
+		if err != nil {
+			return err
+		}
 
 		afterState := buildRefundAuditState(restored, parseSplitsJSON(restored.SplitsJson))
+		afterState.ReceiptCount = len(atts)
 		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID:          db.NewID(),
 			GroupID:     group.ID,
@@ -1381,6 +1548,7 @@ func (s *server) handleRestoreRefund(ctx context.Context, in *refundPathInput) (
 			return err
 		}
 		dto = refundToDTO(restored, expenseDisplayTitle(parent.Payee, parent.Description), itemNames, members.Names, caller.ID, latestCP, false)
+		dto.ReceiptAttachments = atts
 		return nil
 	})
 	if err != nil {
@@ -1574,207 +1742,6 @@ func (s *server) loadSpendingRowsTx(
 	return group, exps, itemsByExp, refunds, involvement, err
 }
 
-func extractYearMonth(isoDate string) (string, bool) {
-	if len(isoDate) < 7 || (len(isoDate) != 7 && isoDate[7] != '-') {
-		return "", false
-	}
-	return isoDate[:7], true
-}
-
-func computeSpendingTrendsFromRows(
-	group sqlc.Group,
-	exps []sqlc.Expense,
-	itemsByExp map[string][]sqlc.ExpenseItem,
-	refunds []sqlc.Refund,
-	endMonth string,
-	months int,
-	filterCategory string,
-	filterTag string,
-	filterUntagged bool,
-	involvement *spendingInvolvementFilter,
-) SpendingTrendsDTO {
-	monthList := expandTrailingMonths(endMonth, months)
-	points := make([]SpendingTrendPointDTO, len(monthList))
-	pointByMonth := make(map[string]*SpendingTrendPointDTO, len(monthList))
-	for i, ym := range monthList {
-		points[i] = SpendingTrendPointDTO{Month: ym}
-		pointByMonth[ym] = &points[i]
-	}
-
-	groupCatCanonical := make(map[string]string)
-	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
-		groupCatCanonical[strings.ToLower(c)] = c
-	}
-	canonicalCat := func(raw string) string {
-		c := strings.TrimSpace(raw)
-		if c == "" {
-			c = ledger.DefaultFallbackCategory
-		}
-		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
-			return canon
-		}
-		return c
-	}
-
-	activeCategory := filterCategory
-	lowFilterCat := strings.ToLower(filterCategory)
-	matchedCanonical := false
-	if filterCategory != "" {
-		if canon, ok := groupCatCanonical[lowFilterCat]; ok {
-			activeCategory = canon
-			matchedCanonical = true
-		}
-	}
-
-	expByID := make(map[string]sqlc.Expense, len(exps))
-	for _, exp := range exps {
-		expByID[exp.ID] = exp
-		if exp.DeletedAt.Valid {
-			continue
-		}
-		ym, ok := extractYearMonth(exp.ExpenseDate)
-		if !ok {
-			continue
-		}
-		pt := pointByMonth[ym]
-		if pt == nil {
-			continue
-		}
-		if involvement != nil && !involvement.involvesExpense(exp) {
-			continue
-		}
-		alloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
-		if filterCategory != "" && !matchedCanonical {
-			for sliceCat := range alloc {
-				if strings.ToLower(sliceCat) == lowFilterCat {
-					activeCategory = sliceCat
-					matchedCanonical = true
-					break
-				}
-			}
-		}
-		tags := parseTagsJSON(exp.TagsJson)
-		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
-			continue
-		}
-		if filterCategory != "" {
-			pt.GrossSpendMinor += matchedCategorySliceAmount(alloc, filterCategory)
-		} else {
-			pt.GrossSpendMinor += exp.AmountMinor
-		}
-	}
-
-	for _, r := range refunds {
-		if r.DeletedAt.Valid {
-			continue
-		}
-		ym, ok := extractYearMonth(r.RefundDate)
-		if !ok {
-			continue
-		}
-		pt := pointByMonth[ym]
-		if pt == nil {
-			continue
-		}
-		parent, hasParent := expByID[r.ExpenseID]
-		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
-			continue
-		}
-		parentCat := ledger.DefaultFallbackCategory
-		var tags []string
-		var parentItems []ledger.ExpenseItem
-		var parentAmount, parentTax, parentTip int64
-		if hasParent {
-			parentCat = canonicalCat(parent.Category)
-			tags = parseTagsJSON(parent.TagsJson)
-			parentItems = expenseItemsSQLToDomain(itemsByExp[r.ExpenseID])
-			parentAmount = parent.AmountMinor
-			parentTax = parent.TaxMinor
-			parentTip = parent.TipMinor
-		}
-		rAlloc := ledger.AllocateRefundCategories(
-			parentCat,
-			parentAmount,
-			parentItems,
-			parentTax,
-			parentTip,
-			refundModelToDomain(r),
-			canonicalCat,
-		)
-		if filterCategory != "" && !matchedCanonical {
-			for sliceCat := range rAlloc {
-				if strings.ToLower(sliceCat) == lowFilterCat {
-					activeCategory = sliceCat
-					matchedCanonical = true
-					break
-				}
-			}
-		}
-		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
-			continue
-		}
-		matchedMinor := r.AmountMinor
-		if filterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
-		}
-		if r.Status == string(ledger.RefundConfirmed) {
-			pt.ConfirmedRefundsMinor += matchedMinor
-		} else if r.Status == string(ledger.RefundPending) {
-			pt.PendingRefundsMinor += matchedMinor
-		}
-	}
-
-	sumNet := new(big.Int)
-	for i := range points {
-		points[i].NetSpendMinor = points[i].GrossSpendMinor - points[i].ConfirmedRefundsMinor
-		sumNet.Add(sumNet, big.NewInt(points[i].NetSpendMinor))
-	}
-
-	var avgNet int64
-	if len(points) > 0 {
-		n := big.NewInt(int64(len(points)))
-		absSum := new(big.Int).Abs(sumNet)
-		quot, rem := new(big.Int).QuoRem(absSum, n, new(big.Int))
-		if new(big.Int).Lsh(rem, 1).Cmp(n) >= 0 {
-			quot.Add(quot, big.NewInt(1))
-		}
-		if sumNet.Sign() < 0 {
-			quot.Neg(quot)
-		}
-		avgNet = quot.Int64()
-	}
-
-	var deltaMinor *int64
-	var deltaPct *float64
-	if len(points) >= 2 {
-		curr := points[len(points)-1].NetSpendMinor
-		prior := points[len(points)-2].NetSpendMinor
-		delta := curr - prior
-		deltaMinor = &delta
-		if prior > 0 {
-			pct := math.Round((float64(delta)/float64(prior))*1000) / 10
-			if pct == 0 {
-				pct = 0
-			}
-			deltaPct = &pct
-		}
-	}
-
-	return SpendingTrendsDTO{
-		GroupID:              group.ID,
-		Month:                endMonth,
-		Months:               len(points),
-		ActiveCategory:       activeCategory,
-		ActiveTag:            filterTag,
-		ActiveUntagged:       filterUntagged,
-		InvolvedOnly:         involvement != nil,
-		Points:               points,
-		AverageNetSpendMinor: avgNet,
-		DeltaVsPriorMinor:    deltaMinor,
-		DeltaVsPriorPct:      deltaPct,
-	}
-}
-
 func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spendingOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
@@ -1836,91 +1803,4 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	}
 
 	return &spendingOutput{Body: summary}, nil
-}
-
-func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrendsInput) (*spendingTrendsOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
-		return nil, err
-	}
-	month, err := validateMonth(in.Month)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-	months := in.Months
-	if months < 1 || months > maxSpendingTrendMonths {
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("months must be between 1 and %d", maxSpendingTrendMonths))
-	}
-	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
-		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
-	}
-
-	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
-
-	var trends SpendingTrendsDTO
-	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		group, exps, itemsByExp, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
-		if err != nil {
-			return err
-		}
-		trends = computeSpendingTrendsFromRows(
-			group,
-			exps,
-			itemsByExp,
-			refunds,
-			month,
-			months,
-			filterCategory,
-			filterTag,
-			in.Untagged,
-			involvement,
-		)
-		return nil
-	})
-	if err != nil {
-		return nil, mapTxError(err, "get spending trends failed", "failed to load spending trends")
-	}
-
-	return &spendingTrendsOutput{Body: trends}, nil
-}
-
-func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInput) (*spendingTagsOutput, error) {
-	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
-		return nil, err
-	}
-	scope, err := parseSpendingScope(in.Scope)
-	if err != nil {
-		return nil, err
-	}
-	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
-		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
-	}
-
-	_, selectedTag := normalizeSpendingFilters("", in.Tag)
-
-	var resp SpendingTagsResponseDTO
-	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		callerID, group, exps, itemsByExp, refunds, owedByExp, _, err := s.loadSpendingRowsForScopeTx(ctx, q, in.GroupID, true, false)
-		if err != nil {
-			return err
-		}
-		members, err := loadGroupMembersData(ctx, q, group.ID)
-		if err != nil {
-			return err
-		}
-		resp = aggregateSpendingTagsFromRows(group, exps, itemsByExp, refunds, SpendingTagsAggregationOptions{
-			Scope:          scope,
-			CallerID:       callerID,
-			OwedByExp:      owedByExp,
-			MemberNames:    members.Names,
-			SelectedTag:    selectedTag,
-			SelectUntagged: in.Untagged,
-			IncludeItems:   in.IncludeItems,
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, mapTxError(err, "get spending tags failed", "failed to load spending tags")
-	}
-
-	return &spendingTagsOutput{Body: resp}, nil
 }

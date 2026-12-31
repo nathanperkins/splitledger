@@ -171,9 +171,9 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 			}
 		}
 
-		openRefunds = append(openRefunds, refundToDTO(
+		openRefunds = append(openRefunds, withRefundAttachments(refundToDTO(
 			r, expenseDisplayTitle(parent.Payee, parent.Description), st.meta.itemNamesByExp[r.ExpenseID], st.members.Names, callerID, st.snaps.latestCP, st.snaps.settledRefundIDs[r.ID],
-		))
+		), st.meta.refundAttsByID))
 	}
 	return openRefunds, settledNonCallerRefunds
 }

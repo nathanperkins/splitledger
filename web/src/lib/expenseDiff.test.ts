@@ -414,4 +414,27 @@ describe('expenseDiff line items, tax, and tip', () => {
     assert.ok(couponLine);
     assert.match(couponLine.value, /\+Coupon \(-\$10\.00\)/);
   });
+
+  it('formats receipt_count additions, removals, multi-page attaches, and clears', () => {
+    assert.equal(diff({ receipt_count: 0 }, { receipt_count: 1 })[0]?.value, 'attached');
+    assert.equal(diff({ receipt_count: 0 }, { receipt_count: 2 })[0]?.value, 'attached 2 pages');
+    assert.equal(
+      diff({ receipt_count: 1 }, { receipt_count: 2 })[0]?.value,
+      'added 1 page (2 total)',
+    );
+    assert.equal(
+      diff({ receipt_count: 3 }, { receipt_count: 1 })[0]?.value,
+      'removed 2 pages (1 total)',
+    );
+    assert.equal(diff({ receipt_count: 2 }, { receipt_count: 0 })[0]?.value, 'removed');
+    assert.equal(
+      diff(
+        { receipt_count: 1, receipt_uri: 'local://a.jpg' },
+        { receipt_count: 1, receipt_uri: 'local://b.jpg' },
+      )[0]?.value,
+      'replaced',
+    );
+    assert.equal(diff({ receipt_uri: 'local://a.jpg' }, { receipt_count: 1 }).length, 0);
+    assert.equal(diff({}, { has_receipt: true })[0]?.value, 'attached');
+  });
 });

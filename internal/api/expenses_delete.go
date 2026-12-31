@@ -114,6 +114,10 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 		delOrigAmt, delOrigCurr, delFXRate, delFXDate, delFXSrc := fxFieldsFromSQL(
 			existing.OriginalAmountMinor, existing.OriginalCurrency, existing.FxRate, existing.FxRateDate, existing.FxSource,
 		)
+		receiptCount, err := loadExpenseReceiptCountTx(ctx, q, existing.ID, existing.ReceiptUri)
+		if err != nil {
+			return err
+		}
 		beforeState := expenseAuditState{
 			Payee:               existing.Payee,
 			Description:         existing.Description,
@@ -131,6 +135,7 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 			Splits:              owed,
 			Category:            existing.Category,
 			ReceiptURI:          existing.ReceiptUri.String,
+			ReceiptCount:        receiptCount,
 		}
 		afterState := expenseAuditState{
 			Payee:         deleted.Payee,
@@ -144,6 +149,7 @@ func (s *server) deleteExpenseWithGuard(ctx context.Context, in *expensePathInpu
 			Splits:        map[string]int64{},
 			Category:      deleted.Category,
 			ReceiptURI:    deleted.ReceiptUri.String,
+			ReceiptCount:  receiptCount,
 			Deleted:       true,
 			AdjDeltaMinor: adjDelta,
 			AdjDetail:     adjDetail,
@@ -276,6 +282,10 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 		resOrigAmt, resOrigCurr, resFXRate, resFXDate, resFXSrc := fxFieldsFromSQL(
 			restored.OriginalAmountMinor, restored.OriginalCurrency, restored.FxRate, restored.FxRateDate, restored.FxSource,
 		)
+		receiptCount, err := loadExpenseReceiptCountTx(ctx, q, restored.ID, restored.ReceiptUri)
+		if err != nil {
+			return err
+		}
 		afterState := expenseAuditState{
 			Payee:               restored.Payee,
 			Description:         restored.Description,
@@ -293,6 +303,7 @@ func (s *server) restoreExpenseWithGuard(ctx context.Context, in *expensePathInp
 			Splits:              owed,
 			Category:            restored.Category,
 			ReceiptURI:          restored.ReceiptUri.String,
+			ReceiptCount:        receiptCount,
 			AdjDeltaMinor:       adjDelta,
 			AdjDetail:           adjDetail,
 		}

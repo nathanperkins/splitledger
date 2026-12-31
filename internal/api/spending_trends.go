@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/big"
@@ -8,6 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 func makeTrendBuckets(period ResolvedSpendingPeriod, trendMonths int, minYear, maxYear int, activeYears map[int]struct{}, now time.Time) ([]SpendingTrendBucketDTO, map[string]*SpendingTrendBucketDTO) {
@@ -310,4 +316,250 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 		movers = movers[:maxCategoryMovers]
 	}
 	return movers
+}
+
+func extractYearMonth(isoDate string) (string, bool) {
+	if len(isoDate) < 7 || (len(isoDate) != 7 && isoDate[7] != '-') {
+		return "", false
+	}
+	return isoDate[:7], true
+}
+
+func computeSpendingTrendsFromRows(
+	group sqlc.Group,
+	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
+	refunds []sqlc.Refund,
+	endMonth string,
+	months int,
+	filterCategory string,
+	filterTag string,
+	filterUntagged bool,
+	involvement *spendingInvolvementFilter,
+) SpendingTrendsDTO {
+	monthList := expandTrailingMonths(endMonth, months)
+	points := make([]SpendingTrendPointDTO, len(monthList))
+	pointByMonth := make(map[string]*SpendingTrendPointDTO, len(monthList))
+	for i, ym := range monthList {
+		points[i] = SpendingTrendPointDTO{Month: ym}
+		pointByMonth[ym] = &points[i]
+	}
+
+	groupCatCanonical := make(map[string]string)
+	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
+		groupCatCanonical[strings.ToLower(c)] = c
+	}
+	canonicalCat := func(raw string) string {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			c = ledger.DefaultFallbackCategory
+		}
+		if canon, ok := groupCatCanonical[strings.ToLower(c)]; ok {
+			return canon
+		}
+		return c
+	}
+
+	activeCategory := filterCategory
+	lowFilterCat := strings.ToLower(filterCategory)
+	matchedCanonical := false
+	if filterCategory != "" {
+		if canon, ok := groupCatCanonical[lowFilterCat]; ok {
+			activeCategory = canon
+			matchedCanonical = true
+		}
+	}
+
+	expByID := make(map[string]sqlc.Expense, len(exps))
+	for _, exp := range exps {
+		expByID[exp.ID] = exp
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		ym, ok := extractYearMonth(exp.ExpenseDate)
+		if !ok {
+			continue
+		}
+		pt := pointByMonth[ym]
+		if pt == nil {
+			continue
+		}
+		if involvement != nil && !involvement.involvesExpense(exp) {
+			continue
+		}
+		alloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
+		if filterCategory != "" && !matchedCanonical {
+			for sliceCat := range alloc {
+				if strings.ToLower(sliceCat) == lowFilterCat {
+					activeCategory = sliceCat
+					matchedCanonical = true
+					break
+				}
+			}
+		}
+		tags := parseTagsJSON(exp.TagsJson)
+		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
+			continue
+		}
+		if filterCategory != "" {
+			pt.GrossSpendMinor += matchedCategorySliceAmount(alloc, filterCategory)
+		} else {
+			pt.GrossSpendMinor += exp.AmountMinor
+		}
+	}
+
+	for _, r := range refunds {
+		if r.DeletedAt.Valid {
+			continue
+		}
+		ym, ok := extractYearMonth(r.RefundDate)
+		if !ok {
+			continue
+		}
+		pt := pointByMonth[ym]
+		if pt == nil {
+			continue
+		}
+		parent, hasParent := expByID[r.ExpenseID]
+		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
+			continue
+		}
+		parentCat := ledger.DefaultFallbackCategory
+		var tags []string
+		var parentItems []ledger.ExpenseItem
+		var parentAmount, parentTax, parentTip int64
+		if hasParent {
+			parentCat = canonicalCat(parent.Category)
+			tags = parseTagsJSON(parent.TagsJson)
+			parentItems = expenseItemsSQLToDomain(itemsByExp[r.ExpenseID])
+			parentAmount = parent.AmountMinor
+			parentTax = parent.TaxMinor
+			parentTip = parent.TipMinor
+		}
+		rAlloc := ledger.AllocateRefundCategories(
+			parentCat,
+			parentAmount,
+			parentItems,
+			parentTax,
+			parentTip,
+			refundModelToDomain(r),
+			canonicalCat,
+		)
+		if filterCategory != "" && !matchedCanonical {
+			for sliceCat := range rAlloc {
+				if strings.ToLower(sliceCat) == lowFilterCat {
+					activeCategory = sliceCat
+					matchedCanonical = true
+					break
+				}
+			}
+		}
+		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
+			continue
+		}
+		matchedMinor := r.AmountMinor
+		if filterCategory != "" {
+			matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
+		}
+		if r.Status == string(ledger.RefundConfirmed) {
+			pt.ConfirmedRefundsMinor += matchedMinor
+		} else if r.Status == string(ledger.RefundPending) {
+			pt.PendingRefundsMinor += matchedMinor
+		}
+	}
+
+	sumNet := new(big.Int)
+	for i := range points {
+		points[i].NetSpendMinor = points[i].GrossSpendMinor - points[i].ConfirmedRefundsMinor
+		sumNet.Add(sumNet, big.NewInt(points[i].NetSpendMinor))
+	}
+
+	var avgNet int64
+	if len(points) > 0 {
+		n := big.NewInt(int64(len(points)))
+		absSum := new(big.Int).Abs(sumNet)
+		quot, rem := new(big.Int).QuoRem(absSum, n, new(big.Int))
+		if new(big.Int).Lsh(rem, 1).Cmp(n) >= 0 {
+			quot.Add(quot, big.NewInt(1))
+		}
+		if sumNet.Sign() < 0 {
+			quot.Neg(quot)
+		}
+		avgNet = quot.Int64()
+	}
+
+	var deltaMinor *int64
+	var deltaPct *float64
+	if len(points) >= 2 {
+		curr := points[len(points)-1].NetSpendMinor
+		prior := points[len(points)-2].NetSpendMinor
+		delta := curr - prior
+		deltaMinor = &delta
+		if prior > 0 {
+			pct := math.Round((float64(delta)/float64(prior))*1000) / 10
+			if pct == 0 {
+				pct = 0
+			}
+			deltaPct = &pct
+		}
+	}
+
+	return SpendingTrendsDTO{
+		GroupID:              group.ID,
+		Month:                endMonth,
+		Months:               len(points),
+		ActiveCategory:       activeCategory,
+		ActiveTag:            filterTag,
+		ActiveUntagged:       filterUntagged,
+		InvolvedOnly:         involvement != nil,
+		Points:               points,
+		AverageNetSpendMinor: avgNet,
+		DeltaVsPriorMinor:    deltaMinor,
+		DeltaVsPriorPct:      deltaPct,
+	}
+}
+
+func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrendsInput) (*spendingTrendsOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+	month, err := validateMonth(in.Month)
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error())
+	}
+	months := in.Months
+	if months < 1 || months > maxSpendingTrendMonths {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("months must be between 1 and %d", maxSpendingTrendMonths))
+	}
+	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
+		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
+	}
+
+	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+
+	var trends SpendingTrendsDTO
+	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		group, exps, itemsByExp, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
+		if err != nil {
+			return err
+		}
+		trends = computeSpendingTrendsFromRows(
+			group,
+			exps,
+			itemsByExp,
+			refunds,
+			month,
+			months,
+			filterCategory,
+			filterTag,
+			in.Untagged,
+			involvement,
+		)
+		return nil
+	})
+	if err != nil {
+		return nil, mapTxError(err, "get spending trends failed", "failed to load spending trends")
+	}
+
+	return &spendingTrendsOutput{Body: trends}, nil
 }

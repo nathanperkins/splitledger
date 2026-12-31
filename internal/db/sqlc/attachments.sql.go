@@ -14,6 +14,8 @@ const countAttachmentReferences = `-- name: CountAttachmentReferences :one
 SELECT CAST(
     (SELECT COUNT(*) FROM expenses WHERE receipt_uri = CAST(?1 AS TEXT)) +
     (SELECT COUNT(*) FROM expense_attachments WHERE attachment_uri = CAST(?1 AS TEXT)) +
+    (SELECT COUNT(*) FROM refunds WHERE receipt_uri = CAST(?1 AS TEXT)) +
+    (SELECT COUNT(*) FROM refund_attachments WHERE attachment_uri = CAST(?1 AS TEXT)) +
     (SELECT COUNT(*) FROM users WHERE avatar_uri = CAST(?1 AS TEXT))
     AS INTEGER
 ) AS ref_count
@@ -101,11 +103,23 @@ func (q *Queries) DeleteExpenseAttachmentsByExpense(ctx context.Context, expense
 	return err
 }
 
+const deleteRefundAttachmentsByRefund = `-- name: DeleteRefundAttachmentsByRefund :exec
+DELETE FROM refund_attachments
+WHERE refund_id = ?
+`
+
+func (q *Queries) DeleteRefundAttachmentsByRefund(ctx context.Context, refundID string) error {
+	_, err := q.db.ExecContext(ctx, deleteRefundAttachmentsByRefund, refundID)
+	return err
+}
+
 const deleteUnreferencedAttachmentIfMatch = `-- name: DeleteUnreferencedAttachmentIfMatch :execrows
 DELETE FROM attachments
 WHERE attachments.uri = ?1 AND attachments.created_at = ?2
   AND NOT EXISTS (SELECT 1 FROM expenses WHERE receipt_uri = ?1)
   AND NOT EXISTS (SELECT 1 FROM expense_attachments WHERE attachment_uri = ?1)
+  AND NOT EXISTS (SELECT 1 FROM refunds WHERE receipt_uri = ?1)
+  AND NOT EXISTS (SELECT 1 FROM refund_attachments WHERE attachment_uri = ?1)
   AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_uri = ?1)
 `
 
@@ -184,6 +198,47 @@ func (q *Queries) GetExpenseByReceiptURI(ctx context.Context, receiptUri sql.Nul
 	return i, err
 }
 
+const getRefundByAttachmentURI = `-- name: GetRefundByAttachmentURI :one
+SELECT r.id, r.group_id, r.deleted_at
+FROM refund_attachments ra
+JOIN refunds r ON r.id = ra.refund_id
+WHERE ra.attachment_uri = ?
+LIMIT 1
+`
+
+type GetRefundByAttachmentURIRow struct {
+	ID        string         `json:"id"`
+	GroupID   string         `json:"group_id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) GetRefundByAttachmentURI(ctx context.Context, attachmentUri string) (GetRefundByAttachmentURIRow, error) {
+	row := q.db.QueryRowContext(ctx, getRefundByAttachmentURI, attachmentUri)
+	var i GetRefundByAttachmentURIRow
+	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
+	return i, err
+}
+
+const getRefundByReceiptURI = `-- name: GetRefundByReceiptURI :one
+SELECT id, group_id, deleted_at
+FROM refunds
+WHERE receipt_uri = ?
+LIMIT 1
+`
+
+type GetRefundByReceiptURIRow struct {
+	ID        string         `json:"id"`
+	GroupID   string         `json:"group_id"`
+	DeletedAt sql.NullString `json:"deleted_at"`
+}
+
+func (q *Queries) GetRefundByReceiptURI(ctx context.Context, receiptUri sql.NullString) (GetRefundByReceiptURIRow, error) {
+	row := q.db.QueryRowContext(ctx, getRefundByReceiptURI, receiptUri)
+	var i GetRefundByReceiptURIRow
+	err := row.Scan(&i.ID, &i.GroupID, &i.DeletedAt)
+	return i, err
+}
+
 const insertExpenseAttachment = `-- name: InsertExpenseAttachment :exec
 INSERT INTO expense_attachments (
     expense_id, attachment_uri, position, created_at
@@ -202,6 +257,31 @@ type InsertExpenseAttachmentParams struct {
 func (q *Queries) InsertExpenseAttachment(ctx context.Context, arg InsertExpenseAttachmentParams) error {
 	_, err := q.db.ExecContext(ctx, insertExpenseAttachment,
 		arg.ExpenseID,
+		arg.AttachmentUri,
+		arg.Position,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertRefundAttachment = `-- name: InsertRefundAttachment :exec
+INSERT INTO refund_attachments (
+    refund_id, attachment_uri, position, created_at
+) VALUES (
+    ?, ?, ?, ?
+)
+`
+
+type InsertRefundAttachmentParams struct {
+	RefundID      string `json:"refund_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+}
+
+func (q *Queries) InsertRefundAttachment(ctx context.Context, arg InsertRefundAttachmentParams) error {
+	_, err := q.db.ExecContext(ctx, insertRefundAttachment,
+		arg.RefundID,
 		arg.AttachmentUri,
 		arg.Position,
 		arg.CreatedAt,
@@ -246,6 +326,64 @@ WHERE receipt_uri IS NOT NULL AND receipt_uri <> ''
 
 func (q *Queries) ListAllExpenseReceiptURIs(ctx context.Context) ([]sql.NullString, error) {
 	rows, err := q.db.QueryContext(ctx, listAllExpenseReceiptURIs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var receipt_uri sql.NullString
+		if err := rows.Scan(&receipt_uri); err != nil {
+			return nil, err
+		}
+		items = append(items, receipt_uri)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRefundAttachmentURIs = `-- name: ListAllRefundAttachmentURIs :many
+SELECT attachment_uri
+FROM refund_attachments
+WHERE attachment_uri <> ''
+`
+
+func (q *Queries) ListAllRefundAttachmentURIs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAllRefundAttachmentURIs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var attachment_uri string
+		if err := rows.Scan(&attachment_uri); err != nil {
+			return nil, err
+		}
+		items = append(items, attachment_uri)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRefundReceiptURIs = `-- name: ListAllRefundReceiptURIs :many
+SELECT receipt_uri
+FROM refunds
+WHERE receipt_uri IS NOT NULL AND receipt_uri <> ''
+`
+
+func (q *Queries) ListAllRefundReceiptURIs(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, listAllRefundReceiptURIs)
 	if err != nil {
 		return nil, err
 	}
@@ -365,6 +503,181 @@ func (q *Queries) ListExpenseAttachments(ctx context.Context, expenseID string) 
 		var i ListExpenseAttachmentsRow
 		if err := rows.Scan(
 			&i.ExpenseID,
+			&i.AttachmentUri,
+			&i.Position,
+			&i.CreatedAt,
+			&i.AttachmentID,
+			&i.ContentType,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpenseRefundAttachments = `-- name: ListExpenseRefundAttachments :many
+SELECT
+    ra.refund_id,
+    ra.attachment_uri,
+    ra.position,
+    ra.created_at,
+    COALESCE(a.id, '') AS attachment_id,
+    COALESCE(a.content_type, '') AS content_type,
+    COALESCE(a.size_bytes, 0) AS size_bytes
+FROM refund_attachments ra
+JOIN refunds r ON r.id = ra.refund_id
+LEFT JOIN attachments a ON a.uri = ra.attachment_uri
+WHERE r.group_id = ? AND r.expense_id = ?
+ORDER BY ra.refund_id ASC, ra.position ASC
+`
+
+type ListExpenseRefundAttachmentsParams struct {
+	GroupID   string `json:"group_id"`
+	ExpenseID string `json:"expense_id"`
+}
+
+type ListExpenseRefundAttachmentsRow struct {
+	RefundID      string `json:"refund_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+	AttachmentID  string `json:"attachment_id"`
+	ContentType   string `json:"content_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+func (q *Queries) ListExpenseRefundAttachments(ctx context.Context, arg ListExpenseRefundAttachmentsParams) ([]ListExpenseRefundAttachmentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listExpenseRefundAttachments, arg.GroupID, arg.ExpenseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpenseRefundAttachmentsRow{}
+	for rows.Next() {
+		var i ListExpenseRefundAttachmentsRow
+		if err := rows.Scan(
+			&i.RefundID,
+			&i.AttachmentUri,
+			&i.Position,
+			&i.CreatedAt,
+			&i.AttachmentID,
+			&i.ContentType,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupRefundAttachments = `-- name: ListGroupRefundAttachments :many
+SELECT
+    ra.refund_id,
+    ra.attachment_uri,
+    ra.position,
+    ra.created_at,
+    COALESCE(a.id, '') AS attachment_id,
+    COALESCE(a.content_type, '') AS content_type,
+    COALESCE(a.size_bytes, 0) AS size_bytes
+FROM refund_attachments ra
+JOIN refunds r ON r.id = ra.refund_id
+LEFT JOIN attachments a ON a.uri = ra.attachment_uri
+WHERE r.group_id = ?
+ORDER BY ra.refund_id ASC, ra.position ASC
+`
+
+type ListGroupRefundAttachmentsRow struct {
+	RefundID      string `json:"refund_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+	AttachmentID  string `json:"attachment_id"`
+	ContentType   string `json:"content_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+func (q *Queries) ListGroupRefundAttachments(ctx context.Context, groupID string) ([]ListGroupRefundAttachmentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupRefundAttachments, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGroupRefundAttachmentsRow{}
+	for rows.Next() {
+		var i ListGroupRefundAttachmentsRow
+		if err := rows.Scan(
+			&i.RefundID,
+			&i.AttachmentUri,
+			&i.Position,
+			&i.CreatedAt,
+			&i.AttachmentID,
+			&i.ContentType,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRefundAttachments = `-- name: ListRefundAttachments :many
+SELECT
+    ra.refund_id,
+    ra.attachment_uri,
+    ra.position,
+    ra.created_at,
+    COALESCE(a.id, '') AS attachment_id,
+    COALESCE(a.content_type, '') AS content_type,
+    COALESCE(a.size_bytes, 0) AS size_bytes
+FROM refund_attachments ra
+LEFT JOIN attachments a ON a.uri = ra.attachment_uri
+WHERE ra.refund_id = ?
+ORDER BY ra.position ASC
+`
+
+type ListRefundAttachmentsRow struct {
+	RefundID      string `json:"refund_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
+	AttachmentID  string `json:"attachment_id"`
+	ContentType   string `json:"content_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+func (q *Queries) ListRefundAttachments(ctx context.Context, refundID string) ([]ListRefundAttachmentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRefundAttachments, refundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRefundAttachmentsRow{}
+	for rows.Next() {
+		var i ListRefundAttachmentsRow
+		if err := rows.Scan(
+			&i.RefundID,
 			&i.AttachmentUri,
 			&i.Position,
 			&i.CreatedAt,

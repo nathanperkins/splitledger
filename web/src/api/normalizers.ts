@@ -81,6 +81,7 @@ export const normRefund = (raw: RawRefundDTO): RefundDTO => ({
   ...raw,
   refunded_items: raw.refunded_items ?? [],
   credited_by_user: raw.credited_by_user ?? {},
+  receipt_attachments: raw.receipt_attachments ?? [],
 });
 
 export const normRefundableItem = (raw: RawRefundableItemDTO): RefundableItemDTO => ({

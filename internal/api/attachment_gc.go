@@ -292,6 +292,26 @@ func loadProtectedStorageURIs(ctx context.Context, sqlDB *sql.DB) (map[string]st
 		protected[uri] = struct{}{}
 	}
 
+	// Protect ALL refunds.receipt_uri values (both active and soft-deleted so restore always works).
+	refURIs, err := q.ListAllRefundReceiptURIs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, uri := range refURIs {
+		if uri.Valid {
+			protected[uri.String] = struct{}{}
+		}
+	}
+
+	// Protect ALL refund_attachments.attachment_uri values (multi-page receipts on active & soft-deleted refunds).
+	raURIs, err := q.ListAllRefundAttachmentURIs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, uri := range raURIs {
+		protected[uri] = struct{}{}
+	}
+
 	// Protect ALL users.avatar_uri values (avatars share LocalStorage with receipts).
 	userURIs, err := q.ListAllUserAvatarURIs(ctx)
 	if err != nil {

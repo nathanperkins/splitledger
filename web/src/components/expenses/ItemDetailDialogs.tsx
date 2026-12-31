@@ -1,7 +1,9 @@
 import {
   type ExpenseDetailDTO,
   type GroupMemberDTO,
+  type ReceiptAttachmentDTO,
   type RecurringRuleDTO,
+  type RefundDTO,
 } from '../../api/client';
 import { formatRefundTitle } from '../../lib/expenseLabel';
 import { formatMinor, type SupportedCurrency } from '../../lib/money';
@@ -60,6 +62,16 @@ interface ItemDetailDialogsProps {
   deleteRefundError: string;
   onConfirmDeleteRefund: (refundId: string) => void;
   onCancelDeleteRefund: () => void;
+  pendingRemoveExpenseReceipt: { att: ReceiptAttachmentDTO; idx: number } | null;
+  removingExpenseReceipt: boolean;
+  removeExpenseReceiptError: string;
+  onConfirmRemoveExpenseReceipt: () => void;
+  onCancelRemoveExpenseReceipt: () => void;
+  pendingRemoveRefundReceipt: { refund: RefundDTO; att: ReceiptAttachmentDTO; idx: number } | null;
+  removingRefundReceipt: boolean;
+  removeRefundReceiptError: string;
+  onConfirmRemoveRefundReceipt: () => void;
+  onCancelRemoveRefundReceipt: () => void;
   confirmUnlinkRuleOpen: boolean;
   mutatingRecurringLink: boolean;
   unlinkRuleError: string;
@@ -105,6 +117,16 @@ export function ItemDetailDialogs({
   deleteRefundError,
   onConfirmDeleteRefund,
   onCancelDeleteRefund,
+  pendingRemoveExpenseReceipt,
+  removingExpenseReceipt,
+  removeExpenseReceiptError,
+  onConfirmRemoveExpenseReceipt,
+  onCancelRemoveExpenseReceipt,
+  pendingRemoveRefundReceipt,
+  removingRefundReceipt,
+  removeRefundReceiptError,
+  onConfirmRemoveRefundReceipt,
+  onCancelRemoveRefundReceipt,
   confirmUnlinkRuleOpen,
   mutatingRecurringLink,
   unlinkRuleError,
@@ -242,6 +264,53 @@ export function ItemDetailDialogs({
           }
         }}
         onCancel={onCancelDeleteRefund}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoveExpenseReceipt !== null && !isDeleted}
+        title="Remove receipt?"
+        description={
+          pendingRemoveExpenseReceipt ? (
+            <>
+              Remove receipt page {pendingRemoveExpenseReceipt.idx + 1} from{' '}
+              <strong>{expenseTitle}</strong>? Amounts, splits, and balances will not change.
+            </>
+          ) : null
+        }
+        confirmLabel="Remove Receipt"
+        confirmVariant="danger"
+        busy={removingExpenseReceipt}
+        busyLabel="Removing…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
+        error={removeExpenseReceiptError}
+        onConfirm={onConfirmRemoveExpenseReceipt}
+        onCancel={onCancelRemoveExpenseReceipt}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoveRefundReceipt !== null}
+        title="Remove refund receipt?"
+        description={
+          pendingRemoveRefundReceipt ? (
+            <>
+              Remove receipt page {pendingRemoveRefundReceipt.idx + 1} from{' '}
+              <strong>
+                {formatRefundTitle(pendingRemoveRefundReceipt.refund.description, expenseTitle)}
+              </strong>
+              ? Refund amounts, balances, and snapshots will not change.
+            </>
+          ) : null
+        }
+        confirmLabel="Remove Receipt"
+        confirmVariant="danger"
+        busy={removingRefundReceipt}
+        busyLabel="Removing…"
+        confirmDisabled={offline}
+        confirmDisabledTitle="Requires an internet connection"
+        error={removeRefundReceiptError}
+        onConfirm={onConfirmRemoveRefundReceipt}
+        onCancel={onCancelRemoveRefundReceipt}
       />
 
       <ConfirmDialog

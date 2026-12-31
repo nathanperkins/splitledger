@@ -5,13 +5,15 @@ import {
   type GroupDetailDTO,
   type GroupMemberDTO,
   type RecurringRuleDTO,
+  type RefundDTO,
 } from '../../api/client';
-import { formatExpenseTitle } from '../../lib/expenseLabel';
+import { formatExpenseTitle, formatRefundTitle } from '../../lib/expenseLabel';
 import { normalizeCurrency } from '../../lib/money';
 import { CopyLinkButton } from '../ui/CopyLinkButton';
 import { ItemDetailDialogs } from './ItemDetailDialogs';
 import { ItemDetailEditForm } from './ItemDetailEditForm';
 import { ItemDetailHeader } from './ItemDetailHeader';
+import { isPdfReceiptAtt, normalizeReceiptAttachments } from './itemDetailHelpers';
 import { ItemDetailLineItems } from './ItemDetailLineItems';
 import { ItemDetailReceiptLightbox, ItemDetailReceipts } from './ItemDetailReceipts';
 import { ItemDetailRefunds } from './ItemDetailRefunds';
@@ -90,7 +92,9 @@ export function ItemDetailView({
 
   const [addRefundOpen, setAddRefundOpen] = useState(false);
   const [convertToRefundOpen, setConvertToRefundOpen] = useState(false);
-  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [lightboxTarget, setLightboxTarget] = useState<
+    { kind: 'expense' } | { kind: 'refund'; refundId: string } | null
+  >(null);
   const [receiptModalIdx, setReceiptModalIdx] = useState(0);
   const [failedAttachmentIds, setFailedAttachmentIds] = useState<Record<string, boolean>>({});
   const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
@@ -170,8 +174,8 @@ export function ItemDetailView({
     setAddRefundOpen(false);
     setConvertToRefundOpen(false);
     setCreateRecurringOpen(false);
-    setReceiptModalOpen(false);
     setReceiptModalIdx(0);
+    setLightboxTarget(null);
     setFailedAttachmentIds({});
     setActionError('');
     detailLoadedRef.current = false;
@@ -222,10 +226,43 @@ export function ItemDetailView({
     return () => controller.abort();
   }, [groupId, expenseId, refreshTick, isEditingRef]);
 
+  const attachmentKey = detail
+    ? [
+        detail.deleted_at ?? '',
+        detail.receipt_uri ?? '',
+        (detail.receipt_attachments ?? []).map((a) => a.receipt_uri).join(','),
+        detail.refunds
+          .map(
+            (r) =>
+              `${r.id}:${r.deleted_at ?? ''}:${r.receipt_uri ?? ''}:${(r.receipt_attachments ?? []).map((a) => a.receipt_uri).join(',')}`,
+          )
+          .join('|'),
+      ].join('::')
+    : '';
+
   useEffect(() => {
     setFailedAttachmentIds({});
-    setReceiptModalIdx(0);
-  }, [detail?.receipt_uri, detail?.receipt_attachments?.length, detail?.deleted_at]);
+  }, [attachmentKey]);
+
+  useEffect(() => {
+    if (!lightboxTarget || !detail) {
+      return;
+    }
+    if (lightboxTarget.kind === 'expense') {
+      const hasImages = normalizeReceiptAttachments(detail).some((a) => !isPdfReceiptAtt(a));
+      if (detail.deleted_at || !hasImages) {
+        setLightboxTarget(null);
+      }
+      return;
+    }
+    const targetRefund = detail.refunds.find((r) => r.id === lightboxTarget.refundId);
+    const hasImages = targetRefund
+      ? normalizeReceiptAttachments(targetRefund).some((a) => !isPdfReceiptAtt(a))
+      : false;
+    if (!targetRefund || targetRefund.deleted_at || !hasImages) {
+      setLightboxTarget(null);
+    }
+  }, [detail, lightboxTarget]);
 
   if (loading) {
     return (
@@ -443,6 +480,10 @@ export function ItemDetailView({
         <ItemDetailReceipts
           detail={detail}
           isDeleted={isDeleted}
+          offline={offline}
+          uploadingReceipt={actions.uploadingExpenseReceipt}
+          removingReceipt={actions.removingExpenseReceipt}
+          receiptError={actions.expenseReceiptError}
           failedAttachmentIds={failedAttachmentIds}
           onAttachmentError={(attachmentId) =>
             setFailedAttachmentIds((prev) => ({
@@ -452,7 +493,12 @@ export function ItemDetailView({
           }
           onOpenLightbox={(imageIndex) => {
             setReceiptModalIdx(imageIndex);
-            setReceiptModalOpen(true);
+            setLightboxTarget({ kind: 'expense' });
+          }}
+          onAttachReceipts={(files) => void actions.handleAttachExpenseReceipts(files)}
+          onRequestRemoveReceipt={(att, idx) => {
+            actions.setRemoveExpenseReceiptError('');
+            actions.setPendingRemoveExpenseReceipt({ att, idx });
           }}
         />
 
@@ -473,6 +519,26 @@ export function ItemDetailView({
           focusRefundId={focusRefundId}
           offline={offline}
           mutatingRefundIds={actions.mutatingRefundIds}
+          uploadingRefundReceiptIds={actions.uploadingRefundReceiptIds}
+          refundReceiptErrors={actions.refundReceiptErrors}
+          failedAttachmentIds={failedAttachmentIds}
+          onAttachmentError={(attachmentId) =>
+            setFailedAttachmentIds((prev) => ({
+              ...prev,
+              [attachmentId]: true,
+            }))
+          }
+          onOpenRefundLightbox={(refund: RefundDTO, imageIndex: number) => {
+            setReceiptModalIdx(imageIndex);
+            setLightboxTarget({ kind: 'refund', refundId: refund.id });
+          }}
+          onAttachRefundReceipts={(refund, files) =>
+            void actions.handleAttachRefundReceipts(refund, files)
+          }
+          onRequestRemoveRefundReceipt={(refund, att, idx) => {
+            actions.setRemoveRefundReceiptError('');
+            actions.setPendingRemoveRefundReceipt({ refund, att, idx });
+          }}
           onConfirmRefund={actions.handleConfirmRefund}
           onRequestDeleteRefund={(ref) => {
             actions.setDeleteRefundError('');
@@ -549,6 +615,22 @@ export function ItemDetailView({
           actions.setPendingDeleteRefund(null);
           actions.setDeleteRefundError('');
         }}
+        pendingRemoveExpenseReceipt={actions.pendingRemoveExpenseReceipt}
+        removingExpenseReceipt={actions.removingExpenseReceipt}
+        removeExpenseReceiptError={actions.removeExpenseReceiptError}
+        onConfirmRemoveExpenseReceipt={() => void actions.handleConfirmRemoveExpenseReceipt()}
+        onCancelRemoveExpenseReceipt={() => {
+          actions.setPendingRemoveExpenseReceipt(null);
+          actions.setRemoveExpenseReceiptError('');
+        }}
+        pendingRemoveRefundReceipt={actions.pendingRemoveRefundReceipt}
+        removingRefundReceipt={actions.removingRefundReceipt}
+        removeRefundReceiptError={actions.removeRefundReceiptError}
+        onConfirmRemoveRefundReceipt={() => void actions.handleConfirmRemoveRefundReceipt()}
+        onCancelRemoveRefundReceipt={() => {
+          actions.setPendingRemoveRefundReceipt(null);
+          actions.setRemoveRefundReceiptError('');
+        }}
         confirmUnlinkRuleOpen={actions.confirmUnlinkRuleOpen}
         mutatingRecurringLink={actions.mutatingRecurringLink}
         unlinkRuleError={actions.unlinkRuleError}
@@ -568,25 +650,48 @@ export function ItemDetailView({
         }}
       />
 
-      <ItemDetailReceiptLightbox
-        detail={detail}
-        isDeleted={isDeleted}
-        open={receiptModalOpen}
-        activeIdx={receiptModalIdx}
-        failedAttachmentIds={failedAttachmentIds}
-        onClose={() => setReceiptModalOpen(false)}
-        onPrev={() => setReceiptModalIdx((i) => Math.max(0, i - 1))}
-        onNext={(maxIdx) => setReceiptModalIdx((i) => Math.min(maxIdx, i + 1))}
-        onAttachmentError={(attachmentId, isSingleImage) => {
-          setFailedAttachmentIds((prev) => ({
-            ...prev,
-            [attachmentId]: true,
-          }));
-          if (isSingleImage) {
-            setReceiptModalOpen(false);
-          }
-        }}
-      />
+      {(() => {
+        const activeRefund =
+          lightboxTarget?.kind === 'refund'
+            ? detail.refunds.find((r) => r.id === lightboxTarget.refundId)
+            : undefined;
+        const activeLightbox =
+          lightboxTarget?.kind === 'expense'
+            ? {
+                attachments: normalizeReceiptAttachments(detail),
+                subtitle: expenseTitle,
+                disabled: isDeleted,
+              }
+            : activeRefund
+              ? {
+                  attachments: normalizeReceiptAttachments(activeRefund),
+                  subtitle: formatRefundTitle(activeRefund.description, expenseTitle),
+                  disabled: Boolean(activeRefund.deleted_at),
+                }
+              : null;
+        return (
+          <ItemDetailReceiptLightbox
+            attachments={activeLightbox?.attachments ?? []}
+            subtitle={activeLightbox?.subtitle ?? expenseTitle}
+            disabled={activeLightbox?.disabled ?? true}
+            open={activeLightbox !== null}
+            activeIdx={receiptModalIdx}
+            failedAttachmentIds={failedAttachmentIds}
+            onClose={() => setLightboxTarget(null)}
+            onPrev={() => setReceiptModalIdx((i) => Math.max(0, i - 1))}
+            onNext={(maxIdx) => setReceiptModalIdx((i) => Math.min(maxIdx, i + 1))}
+            onAttachmentError={(attachmentId, isSingleImage) => {
+              setFailedAttachmentIds((prev) => ({
+                ...prev,
+                [attachmentId]: true,
+              }));
+              if (isSingleImage) {
+                setLightboxTarget(null);
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

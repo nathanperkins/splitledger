@@ -238,7 +238,10 @@ export function isPdfReceiptAtt(att: {
   );
 }
 
-export function normalizeReceiptAttachments(detail: ExpenseDetailDTO): ReceiptAttachmentDTO[] {
+export function normalizeReceiptAttachments(detail: {
+  receipt_uri?: string;
+  receipt_attachments?: ReceiptAttachmentDTO[];
+}): ReceiptAttachmentDTO[] {
   if (detail.receipt_attachments && detail.receipt_attachments.length > 0) {
     return detail.receipt_attachments;
   }

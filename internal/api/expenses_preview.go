@@ -419,12 +419,13 @@ func (s *server) handlePreviewEditExpense(ctx context.Context, in *patchExpenseI
 }
 
 type expenseUpdateResult struct {
-	Detail    ExpenseDetailDTO
-	Updated   sqlc.Expense
-	PushBody  string
-	NoOp      bool
-	AdjDelta  int64
-	AdjDetail string
+	Detail      ExpenseDetailDTO
+	Updated     sqlc.Expense
+	PushBody    string
+	NoOp        bool
+	ReceiptOnly bool
+	AdjDelta    int64
+	AdjDetail   string
 }
 
 func nullInt64Equal(a, b sql.NullInt64) bool {

@@ -115,6 +115,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 				"mode":                rf.Mode,
 				"user_net_minor":      rf.UserNetMinor,
 				"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
+				"has_receipt":         rf.ReceiptURI != "" || len(rf.ReceiptAttachments) > 0,
 				"credited_by_user":    rf.CreditedByUser,
 				"credits":             mcpRefundCreditsList(rf.CreditedByUser, rf.Currency, members),
 			}
@@ -153,7 +154,7 @@ func (s *server) mcpGetExpenseDetail(ctx context.Context, _ *mcp.CallToolRequest
 			"settled_participant_names": detail.SettledParticipantNames,
 			"open_participant_names":    detail.OpenParticipantNames,
 			"deleted_at":                detail.DeletedAt,
-			"has_receipt":               detail.ReceiptURI != "",
+			"has_receipt":               detail.ReceiptURI != "" || len(detail.ReceiptAttachments) > 0,
 			"splits":                    splits,
 			"items":                     items,
 			"refunds":                   refunds,

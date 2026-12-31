@@ -62,6 +62,7 @@ type ledgerMetadataState struct {
 	itemNamesByExp    map[string]map[string]string
 	canonicalCat      func(string) string
 	refundByID        map[string]sqlc.Refund
+	refundAttsByID    map[string][]ReceiptAttachmentDTO
 }
 
 type ledgerLoaderState struct {
@@ -437,6 +438,11 @@ func loadLedgerMetadata(ctx context.Context, q *sqlc.Queries, group sqlc.Group, 
 	for _, r := range dd.refundRows {
 		refundByID[r.ID] = r
 	}
+	refundAttsByID, err := loadRefundReceiptAttachmentsByRefundID(ctx, q, group.ID, "")
+	if err != nil {
+		log.Printf("ledger load refund attachments failed: %v", err)
+		return ledgerMetadataState{}, ledgerFilterParams{}, huma.Error500InternalServerError("failed to load refund attachments")
+	}
 
 	return ledgerMetadataState{
 		openAdjRows:       openAdjRows,
@@ -450,6 +456,7 @@ func loadLedgerMetadata(ctx context.Context, q *sqlc.Queries, group sqlc.Group, 
 		itemNamesByExp:    itemNamesByExp,
 		canonicalCat:      canonicalCat,
 		refundByID:        refundByID,
+		refundAttsByID:    refundAttsByID,
 	}, filters, nil
 }
 

@@ -1,8 +1,15 @@
-import { type ExpenseDetailDTO } from '../../api/client';
+import { type ExpenseDetailDTO, type ReceiptAttachmentDTO, type RefundDTO } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
 import { formatExpenseTitle, formatRefundTitle } from '../../lib/expenseLabel';
-import { formatMinor, formatSignedMinor, type SupportedCurrency } from '../../lib/money';
+import {
+  formatMinor,
+  formatSignedMinor,
+  receiptPreviewUrl,
+  type SupportedCurrency,
+} from '../../lib/money';
+import { MAX_RECEIPT_PAGES } from '../../lib/refundReceiptDraft';
 import { CopyLinkButton } from '../ui/CopyLinkButton';
+import { isPdfReceiptAtt, normalizeReceiptAttachments } from './itemDetailHelpers';
 
 interface ItemDetailRefundsProps {
   groupId: string;
@@ -14,8 +21,15 @@ interface ItemDetailRefundsProps {
   focusRefundId?: string;
   offline: boolean;
   mutatingRefundIds: Set<string>;
+  uploadingRefundReceiptIds: Set<string>;
+  refundReceiptErrors: Record<string, string>;
+  failedAttachmentIds: Record<string, boolean>;
+  onAttachmentError: (attachmentId: string) => void;
+  onOpenRefundLightbox: (refund: RefundDTO, imageIndex: number) => void;
+  onAttachRefundReceipts: (refund: RefundDTO, files: File[]) => void;
+  onRequestRemoveRefundReceipt: (refund: RefundDTO, att: ReceiptAttachmentDTO, idx: number) => void;
   onConfirmRefund: (refundId: string) => void;
-  onRequestDeleteRefund: (refund: ExpenseDetailDTO['refunds'][number]) => void;
+  onRequestDeleteRefund: (refund: RefundDTO) => void;
 }
 
 export function ItemDetailRefunds({
@@ -28,12 +42,25 @@ export function ItemDetailRefunds({
   focusRefundId,
   offline,
   mutatingRefundIds,
+  uploadingRefundReceiptIds,
+  refundReceiptErrors,
+  failedAttachmentIds,
+  onAttachmentError,
+  onOpenRefundLightbox,
+  onAttachRefundReceipts,
+  onRequestRemoveRefundReceipt,
   onConfirmRefund,
   onRequestDeleteRefund,
 }: ItemDetailRefundsProps) {
   if (detail.refunds.length === 0) {
     return null;
   }
+
+  const expenseTitle = formatExpenseTitle(detail.payee, detail.description);
+  const attUrl = (att: ReceiptAttachmentDTO) =>
+    att.preview_url.startsWith('/api/attachments/')
+      ? att.preview_url
+      : receiptPreviewUrl(att.receipt_uri);
 
   return (
     <section className="stack-sm" aria-labelledby="linked-refunds-heading">
@@ -43,10 +70,18 @@ export function ItemDetailRefunds({
       <div className="stack-sm">
         {detail.refunds.map((ref) => {
           const isPending = ref.status === 'pending';
+          const refTitle = formatRefundTitle(ref.description, expenseTitle);
           const creditList = Object.entries(ref.credited_by_user)
             .filter(([, c]) => c > 0)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([uid, c]) => `${memberNameById[uid] ?? uid} ${formatMinor(c, groupCurrency)}`);
+          const atts = normalizeReceiptAttachments(ref);
+          const imageAtts = atts.filter((a) => !isPdfReceiptAtt(a));
+          const isUploading = uploadingRefundReceiptIds.has(ref.id);
+          const isBusy = isUploading || mutatingRefundIds.has(ref.id);
+          const uploadDisabled = offline || isBusy;
+          const uploadInputId = `refund-receipt-upload-${ref.id}`;
+          const refError = refundReceiptErrors[ref.id];
 
           return (
             <div
@@ -60,13 +95,7 @@ export function ItemDetailRefunds({
               <div className="card-main">
                 <div className="card-left">
                   <div className="card-title-row">
-                    <span>
-                      ↩{' '}
-                      {formatRefundTitle(
-                        ref.description,
-                        formatExpenseTitle(detail.payee, detail.description),
-                      )}
-                    </span>
+                    <span>↩ {refTitle}</span>
                     <span className={`badge ${isPending ? 'badge-warn' : 'badge-ok'}`}>
                       {isPending ? 'Pending credit' : 'Confirmed'}
                     </span>
@@ -118,7 +147,160 @@ export function ItemDetailRefunds({
                 </div>
               </div>
 
+              {refError && (
+                <div className="alert alert-danger" role="alert">
+                  {refError}
+                </div>
+              )}
+
+              <span
+                className={isUploading ? 'hint' : 'sr-only-file-input'}
+                role="status"
+                aria-live="polite"
+              >
+                {isUploading ? 'Uploading receipt…' : ''}
+              </span>
+
+              {atts.length > 0 && (
+                <div className="refund-receipts-strip" aria-label={`Receipts for ${refTitle}`}>
+                  {atts.map((att, idx) => {
+                    const url = attUrl(att);
+                    const removeLabel =
+                      atts.length > 1
+                        ? `Remove receipt page ${idx + 1} from ${refTitle}`
+                        : `Remove receipt from ${refTitle}`;
+                    if (!url) {
+                      return (
+                        <div key={att.attachment_id} className="refund-receipt-item">
+                          <span className="hint">Receipt unavailable</span>
+                          {!ref.deleted_at && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={uploadDisabled}
+                              aria-label={removeLabel}
+                              onClick={() => onRequestRemoveRefundReceipt(ref, att, idx)}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (isPdfReceiptAtt(att)) {
+                      return (
+                        <div
+                          key={att.attachment_id}
+                          className="refund-receipt-item refund-receipt-pdf"
+                        >
+                          <span aria-hidden="true">📄</span>
+                          <span className="refund-receipt-pdf-label">
+                            {atts.length > 1 ? `Page ${idx + 1} · PDF` : 'PDF Receipt'}
+                          </span>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm"
+                            aria-label={`Download PDF ↗${atts.length > 1 ? ` (page ${idx + 1})` : ''} for ${refTitle}`}
+                          >
+                            Download PDF ↗
+                          </a>
+                          {!ref.deleted_at && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={uploadDisabled}
+                              aria-label={removeLabel}
+                              onClick={() => onRequestRemoveRefundReceipt(ref, att, idx)}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (failedAttachmentIds[att.attachment_id]) {
+                      return (
+                        <div key={att.attachment_id} className="refund-receipt-item">
+                          <span className="hint">Image unavailable</span>
+                          {!ref.deleted_at && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={uploadDisabled}
+                              aria-label={removeLabel}
+                              onClick={() => onRequestRemoveRefundReceipt(ref, att, idx)}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+                    const imgIdx = imageAtts.findIndex(
+                      (a) => a.attachment_id === att.attachment_id,
+                    );
+                    return (
+                      <div key={att.attachment_id} className="refund-receipt-item">
+                        <button
+                          type="button"
+                          className="refund-receipt-thumb-btn"
+                          aria-label={`View full receipt photo${atts.length > 1 ? ` page ${idx + 1}` : ''} for ${refTitle}`}
+                          onClick={() => onOpenRefundLightbox(ref, Math.max(0, imgIdx))}
+                        >
+                          <img
+                            src={url}
+                            alt={`Receipt photo${atts.length > 1 ? ` page ${idx + 1}` : ''} for ${refTitle}`}
+                            className="refund-receipt-thumb"
+                            onError={() => onAttachmentError(att.attachment_id)}
+                          />
+                        </button>
+                        {!ref.deleted_at && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={uploadDisabled}
+                            aria-label={removeLabel}
+                            onClick={() => onRequestRemoveRefundReceipt(ref, att, idx)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="refund-detail-actions">
+                {!ref.deleted_at && atts.length < MAX_RECEIPT_PAGES && (
+                  <span title={offline ? 'Requires an internet connection' : undefined}>
+                    <input
+                      id={uploadInputId}
+                      type="file"
+                      className="sr-only-file-input"
+                      aria-label={`${atts.length > 0 ? 'Add receipt page' : 'Attach receipt'} for ${refTitle}`}
+                      accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+                      multiple
+                      disabled={uploadDisabled}
+                      onChange={(e) => {
+                        const files = e.target.files ? Array.from(e.target.files) : [];
+                        e.target.value = '';
+                        if (files.length > 0) {
+                          onAttachRefundReceipts(ref, files);
+                        }
+                      }}
+                    />
+                    <label htmlFor={uploadInputId} className="btn btn-sm">
+                      {isUploading
+                        ? 'Uploading…'
+                        : atts.length > 0
+                          ? '+ Add receipt'
+                          : 'Attach receipt'}
+                    </label>
+                  </span>
+                )}
                 <CopyLinkButton
                   target={{
                     kind: 'expense',
@@ -126,13 +308,13 @@ export function ItemDetailRefunds({
                     expenseId,
                     refundId: ref.id,
                   }}
-                  ariaLabel={`Copy link to refund ${formatRefundTitle(ref.description, formatExpenseTitle(detail.payee, detail.description))}`}
+                  ariaLabel={`Copy link to refund ${refTitle}`}
                 />
                 {!ref.is_settled && isPending && (
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={offline || mutatingRefundIds.has(ref.id)}
+                    disabled={uploadDisabled}
                     title={offline ? 'Requires an internet connection' : undefined}
                     onClick={() => onConfirmRefund(ref.id)}
                   >
@@ -143,7 +325,7 @@ export function ItemDetailRefunds({
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    disabled={offline || mutatingRefundIds.has(ref.id)}
+                    disabled={uploadDisabled}
                     title={offline ? 'Requires an internet connection' : undefined}
                     onClick={() => onRequestDeleteRefund(ref)}
                   >
