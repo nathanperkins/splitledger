@@ -28,6 +28,8 @@ export type AppRoute =
       untagged?: boolean;
       involvedOnly?: boolean;
       ledgerView?: LedgerViewMode;
+      ledgerAction?: 'settle';
+      settleTo?: string;
     }
   | { kind: 'expense'; groupId: string; expenseId: string; refundId?: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
@@ -134,6 +136,23 @@ export function parseValidLedgerView(raw: string | null | undefined): LedgerView
   return raw.trim().toLowerCase() === 'chronological' ? 'chronological' : undefined;
 }
 
+const SETTLE_TO_RE = /^[^\s\u0000-\u001f\u007f]{1,128}$/;
+
+export function parseValidLedgerAction(raw: string | null | undefined): 'settle' | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  return raw.trim().toLowerCase() === 'settle' ? 'settle' : undefined;
+}
+
+export function parseValidSettleTo(raw: string | null | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return SETTLE_TO_RE.test(trimmed) ? trimmed : undefined;
+}
+
 function safeDecodeSegment(raw: string): string | null {
   if (!raw) {
     return null;
@@ -204,9 +223,20 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
       const sub = segments[2];
       if (sub === 'ledger') {
         const ledgerView = parseValidLedgerView(params.get('view'));
-        return ledgerView === 'chronological'
-          ? { kind: 'tab', groupId, tab: 'ledger', ledgerView }
-          : { kind: 'tab', groupId, tab: 'ledger' };
+        const ledgerAction = parseValidLedgerAction(params.get('action'));
+        const settleTo =
+          ledgerAction === 'settle' ? parseValidSettleTo(params.get('to')) : undefined;
+        if (ledgerView === 'chronological' || ledgerAction === 'settle') {
+          return {
+            kind: 'tab',
+            groupId,
+            tab: 'ledger',
+            ...(ledgerView === 'chronological' ? { ledgerView } : {}),
+            ...(ledgerAction === 'settle' ? { ledgerAction } : {}),
+            ...(settleTo ? { settleTo } : {}),
+          };
+        }
+        return { kind: 'tab', groupId, tab: 'ledger' };
       }
       if (sub === 'activity' || sub === 'import' || sub === 'recurring' || sub === 'settings') {
         return { kind: 'tab', groupId, tab: sub };
@@ -292,8 +322,20 @@ export function buildRoutePath(route: AppRoute): string {
       return `/groups/${encodeURIComponent(route.groupId)}/ledger`;
     case 'tab': {
       const gid = encodeURIComponent(route.groupId);
-      if (route.tab === 'ledger' && route.ledgerView === 'chronological') {
-        return `/groups/${gid}/ledger?view=chronological`;
+      if (route.tab === 'ledger') {
+        const qs = new URLSearchParams();
+        if (route.ledgerView === 'chronological') {
+          qs.set('view', 'chronological');
+        }
+        if (route.ledgerAction === 'settle') {
+          qs.set('action', 'settle');
+          const validTo = parseValidSettleTo(route.settleTo);
+          if (validTo) {
+            qs.set('to', validTo);
+          }
+        }
+        const query = qs.toString();
+        return query ? `/groups/${gid}/ledger?${query}` : `/groups/${gid}/ledger`;
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();

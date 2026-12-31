@@ -96,6 +96,30 @@
   }
 }
 
+/* Settle-Up Reminder Dialog & Box */
+.remind-summary {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.remind-message-input {
+  resize: vertical;
+  min-block-size: 6rem;
+  line-height: 1.4;
+}
+
+.remind-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.remind-box {
+  border-style: dashed;
+}
+
 /* Metadata Pairs Editor & Tags Autocomplete */
 .metadata-editor {
   display: grid;
@@ -264,6 +288,7 @@
   .refund-detail-pending,
   .ledger-view-toggle-btn,
   .settlement-pill-btn,
+  .transfer-chip-action,
   .spending-bar-fill,
   .spending-match-list,
   .spending-stale-region,

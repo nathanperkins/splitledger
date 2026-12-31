@@ -175,4 +175,148 @@ describe('copyTextToClipboard', () => {
       }
     }
   });
+
+  it('appends fallback textarea inside the open dialog when a modal dialog is active', async () => {
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const origWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const origDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    let appendedToBody = false;
+    let appendedToDialog = false;
+    const fakeTextarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: () => {},
+      select: () => {},
+      remove: () => {},
+    };
+    const fakeDialog = {
+      append: () => {
+        appendedToDialog = true;
+      },
+    };
+    const prevEl = {
+      closest: (selector: string) => (selector === 'dialog' ? fakeDialog : null),
+      focus: () => {},
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { isSecureContext: false },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        activeElement: prevEl,
+        body: {
+          append: () => {
+            appendedToBody = true;
+          },
+        },
+        querySelectorAll: () => [],
+        createElement: () => fakeTextarea,
+        execCommand: (cmd: string) => cmd === 'copy',
+      },
+    });
+    try {
+      const ok = await copyTextToClipboard(
+        'https://ledger.example.com/groups/g-1/ledger?action=settle',
+      );
+      assert.equal(ok, true);
+      assert.equal(appendedToDialog, true);
+      assert.equal(appendedToBody, false);
+    } finally {
+      if (origNav) {
+        Object.defineProperty(globalThis, 'navigator', origNav);
+      } else {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      }
+      if (origWin) {
+        Object.defineProperty(globalThis, 'window', origWin);
+      } else {
+        Reflect.deleteProperty(globalThis, 'window');
+      }
+      if (origDoc) {
+        Object.defineProperty(globalThis, 'document', origDoc);
+      } else {
+        Reflect.deleteProperty(globalThis, 'document');
+      }
+    }
+  });
+
+  it('appends fallback textarea inside the topmost open dialog when activeElement is outside dialogs', async () => {
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const origWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const origDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    let appendedToFirst = false;
+    let appendedToTop = false;
+    let appendedToBody = false;
+    const fakeTextarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: () => {},
+      select: () => {},
+      remove: () => {},
+    };
+    const firstDialog = {
+      append: () => {
+        appendedToFirst = true;
+      },
+    };
+    const topDialog = {
+      append: () => {
+        appendedToTop = true;
+      },
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { isSecureContext: false },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        activeElement: { closest: () => null, focus: () => {} },
+        body: {
+          append: () => {
+            appendedToBody = true;
+          },
+        },
+        querySelectorAll: (selector: string) =>
+          selector === 'dialog[open]' ? [firstDialog, topDialog] : [],
+        createElement: () => fakeTextarea,
+        execCommand: (cmd: string) => cmd === 'copy',
+      },
+    });
+    try {
+      const ok = await copyTextToClipboard(
+        'https://ledger.example.com/groups/g-1/ledger?action=settle',
+      );
+      assert.equal(ok, true);
+      assert.equal(appendedToTop, true);
+      assert.equal(appendedToFirst, false);
+      assert.equal(appendedToBody, false);
+    } finally {
+      if (origNav) {
+        Object.defineProperty(globalThis, 'navigator', origNav);
+      } else {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      }
+      if (origWin) {
+        Object.defineProperty(globalThis, 'window', origWin);
+      } else {
+        Reflect.deleteProperty(globalThis, 'window');
+      }
+      if (origDoc) {
+        Object.defineProperty(globalThis, 'document', origDoc);
+      } else {
+        Reflect.deleteProperty(globalThis, 'document');
+      }
+    }
+  });
 });

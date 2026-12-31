@@ -20,6 +20,17 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     When "Sam" taps "Mark as Settled"
     Then a Settlement Line checkpoint is stamped via "venmo" and balances hit "$0.00"
 
+  @ui
+  Scenario: Creditor copies a settle-up reminder message and debtor opens the settle-up deep link
+    Given "Sam" owes "Alex" "$42.50" in "Household"
+    And I am signed in as "Alex"
+    When "Alex" opens "Remind to Settle" from the balance card
+    Then the editable message contains "Hey Sam!", "$42.50", "Household", and "/groups/" with "?action=settle&to=" and omits any Venmo handle
+    And copying the message or link shows "Copied" confirmation feedback
+    When "Sam" opens the copied settle-up deep link
+    Then "Settle Up" opens pre-selected to pay "Alex" "$42.50" and the action query parameters are stripped from the URL
+    And after "Sam" settles to "$0.00", revisiting the deep link shows an already-settled notice instead of opening "Settle Up"
+
   @phase2 @api
   Scenario: Recurring monthly bills surface as due suggestions, confirm idempotently with optional adjustments, and support skip
     Given "Alex" adds an expense "Sonic Fiber Internet" on "2026-11-01" for "$50.00" with "Repeat monthly" enabled

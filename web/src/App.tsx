@@ -92,6 +92,8 @@ export function App() {
     syncedImportDrafts,
     activeGroupCurrency,
     hasFinancialHistory,
+    settleDeepLinkNotice,
+    setSettleDeepLinkNotice,
   } = useAppShell();
   const { setSharedReceiptFiles } = shareIntake;
 
@@ -280,6 +282,8 @@ export function App() {
         }}
         shareIntakeBanner={shareIntake.shareIntakeBanner}
         onDismissShareBanner={() => shareIntake.setShareIntakeBanner('')}
+        settleDeepLinkNotice={settleDeepLinkNotice}
+        onDismissSettleDeepLinkNotice={() => setSettleDeepLinkNotice('')}
         authError={authError}
         groupsError={groupsError}
         ledgerError={ledgerError}
@@ -325,7 +329,10 @@ export function App() {
           dialogs.openNewExpense();
         }}
         onOpenScanReceipt={dialogs.openScanReceipt}
-        onOpenSettleUp={() => dialogs.setSettleUpOpen(true)}
+        onOpenSettleUp={() => dialogs.openSettleUp()}
+        onOpenRemindToSettle={(fromUserId) =>
+          dialogs.openRemindSettle(fromUserId ? { fromUserId } : null)
+        }
         onOpenInvitePartner={() => dialogs.setInvitePartnerOpen(true)}
         onOpenAddMember={() => dialogs.setAddMemberOpen(true)}
         onDuplicateExpense={dialogs.openDuplicateExpense}
@@ -434,7 +441,7 @@ export function App() {
           }
         }}
         onSettled={() => {
-          dialogs.setSettleUpOpen(false);
+          dialogs.closeSettleUp();
           bumpMutationRefresh();
         }}
         onMemberAdded={(updated) => {
