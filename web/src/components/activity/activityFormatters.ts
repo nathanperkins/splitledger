@@ -165,6 +165,8 @@ export function formatHumanLabel(key: string): string {
     name: 'Name',
     icon: 'Icon',
     simplify_debts: 'Simplify Debts',
+    receipt_uri: 'Receipt',
+    receipt_count: 'Receipts',
   };
   if (known[key]) {
     return known[key];
@@ -257,6 +259,9 @@ export function formatFieldValue(
 ): string {
   const recCurrency = nonEmptyString(record.currency) ?? groupCurrency;
   if (value === null || value === undefined) {
+    if (key === 'receipt_uri' || key === 'receipt_count') {
+      return 'None';
+    }
     return '—';
   }
   if (typeof value === 'boolean') {
@@ -268,6 +273,9 @@ export function formatFieldValue(
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       return '—';
+    }
+    if (key === 'receipt_count') {
+      return value <= 0 ? 'None' : value === 1 ? '1 page' : `${value} pages`;
     }
     if (key === 'original_amount_minor') {
       const origCur = nonEmptyString(record.original_currency) ?? recCurrency;
@@ -291,6 +299,9 @@ export function formatFieldValue(
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
+    if (key === 'receipt_uri') {
+      return trimmed ? 'Attached' : 'None';
+    }
     if (!trimmed) {
       return '—';
     }

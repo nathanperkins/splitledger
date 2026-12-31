@@ -86,3 +86,35 @@ Feature: Receipt Photo Attachment & Automatic AI Extraction
     Then the scan returns 2 attachments in order
     When "Alex" saves the multi-page receipt as an expense paid by "Alex"
     Then the expense detail lists 2 receipt_attachments in order
+
+  Scenario: Attaching, adding a page, and removing receipts on an existing expense leaves balances unchanged
+    When "Alex" creates an equal expense "Coffee Run" of "$12.00" paid by "Alex" without a receipt
+    And "Alex" attaches receipt photo "coffee.jpg" to "Coffee Run" without Gemini extraction
+    Then the expense "Coffee Run" lists 1 receipt_attachment with amount "$12.00"
+    When "Alex" adds receipt photo "coffee-p2.jpg" to "Coffee Run" without Gemini extraction
+    Then the expense "Coffee Run" lists 2 receipt_attachments
+    When "Alex" removes the first receipt from "Coffee Run"
+    Then the expense "Coffee Run" lists 1 receipt_attachment and group balances are unchanged
+
+  Scenario: Scanning a return receipt during refund creation pre-fills refund fields and attaches the receipt
+    Given "GEMINI_API_KEY" is not configured
+    When "Alex" creates an itemized expense "Target Return Order" of "$44.00" paid by "Alex" with tax "$4.00" and items:
+      | name        | price  | quantity | assigned_to |
+      | Dish Soap   | $10.00 | 1        | Alex, Sam   |
+      | Running Hat | $30.00 | 1        | Sam         |
+    And "Alex" scans return receipt "return-partial.jpg" for expense "Target Return Order"
+    Then the refund scan parser mode is "mock" and returns 1 attachment
+    When "Alex" creates a refund on "Target Return Order" using the scanned refund receipt
+    Then the saved refund lists 1 receipt_attachment and the receipt binary loads for group members
+
+  Scenario: Attaching and removing receipts on existing open and settled refunds keeps balances and snapshots unchanged
+    When "Alex" creates an equal expense "Refundable Order" of "$50.00" paid by "Alex" without a receipt
+    And "Alex" logs a confirmed proportional refund "Partial Credit" of "$20.00" on "Refundable Order" without a receipt
+    And "Alex" attaches receipt photo "refund-open.jpg" to refund "Partial Credit" without Gemini extraction
+    Then the refund "Partial Credit" lists 1 receipt_attachment
+    When "Sam" settles up "$15.00" with "Alex"
+    And "Alex" adds receipt photo "refund-settled.jpg" to refund "Partial Credit" without Gemini extraction
+    Then the refund "Partial Credit" lists 2 receipt_attachments while settled
+    When "Alex" removes the first receipt from refund "Partial Credit"
+    Then the refund "Partial Credit" lists 1 receipt_attachment and the refund remains settled
+

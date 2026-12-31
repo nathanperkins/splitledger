@@ -59,3 +59,25 @@
   - Proportional items cannot have `assigned_user_ids`; negative amounts are allowed **only** on `proportional` items and cannot carry an explicit `category`; positive assigned subtotal is required whenever any proportional item exists.
   - The netted proportional pool `tax_minor + tip_minor + sum(proportional items)` allocates in a single pass via **signed largest-remainder rounding** (`AllocateSignedExactWeights`) proportionally to each person's pre-tax assigned subtotal so `sum(owed_minor) == grand_total_minor`. Discounts pushing any member's share `< 0` or total `<= 0` are rejected (`422`).
 - Line items remain editable after saving (including post-settlement edits, which trigger the standard adjustment card above affected users' settlement lines).
+
+---
+
+## 4. Post-Creation Attachment Management & Refund Receipt Scanning
+
+1. **Attach-only post-creation management (`allow_gemini=false`):**
+   - Existing **non-deleted expenses** always display the **Receipt** section (`ItemDetailReceipts`), even when 0 files are attached. Users can click **Attach Receipt** (0 files) or **+ Add Page** (1–9 files) to upload JPEG/PNG/WebP/PDF files via `POST /api/groups/{groupId}/receipts/scan` with `allow_gemini=false`, then persist the ordered list via `PATCH /api/groups/{groupId}/expenses/{expenseId}` (`receipt_uris[]`). Individual pages can be removed after a confirmation dialog. Amounts, splits, line items, and balances are untouched (attaching/removing on a settled expense creates **0** adjustments).
+   - Existing **non-deleted refunds — both open and settled** — display attached receipts in a compact strip with thumbnail lightbox previews, PDF download cards, per-page **Remove** confirmation, and inline **Attach receipt** / **+ Add receipt** file controls directly on the refund card (`ItemDetailRefunds`), calling `POST .../receipts/scan` (`allow_gemini=false`) + `PATCH /api/groups/{groupId}/refunds/{refundId}` (`receipt_uris[]`). Attachment-only edits never modify refund amounts, splits, balances, or `refund_user_snapshots`; no-op `PATCH` calls skip activity log writes.
+   - Audit logs record `receipt_count` alongside `receipt_uri`. The UI formats `receipt_count` as page additions/removals (`attached`, `added 1 page (2 total)`, `removed`) and never renders raw `local://...` URIs.
+2. **Return receipt scanning during refund creation:**
+   - `AddRefundDialog` includes an optional **Return Receipt** uploader/dropzone (`RefundReceiptSection`).
+   - Uploading the first file(s) calls `POST /api/groups/{groupId}/expenses/{expenseId}/refunds/scan` (`multipart/form-data`, same 10 MiB/file, 14 MiB/batch, max 10 pages, rate limit, concurrency, upload quota, and `1 GiB` storage cap as expense scans). When `allow_gemini` is omitted/`true`, extraction runs via Gemini Interactions API (`store: false`, `thinking_level: "low"`, JSON Schema constraining `matched_items[].expense_item_id` to refundable parent items) or deterministic mock mode when `GEMINI_API_KEY` is unset. Gemini errors, timeouts, quota hits, and `402` out-of-credits fall back cleanly to `201 Created` with `parser_mode: "attach_only"` and a manual-entry warning banner so the uploaded receipt is preserved.
+   - Subsequent **+ Add Page** uploads inside `AddRefundDialog` use `allow_gemini=false` so user edits in the form are not overwritten.
+   - Submitting `POST /api/groups/{groupId}/expenses/{expenseId}/refunds` accepts optional `receipt_uri` / `receipt_uris[]` (max 10) and writes `refunds.receipt_uri` and `refund_attachments` atomically inside the creation transaction.
+3. **Storage, Security, Backup & MCP Invariants:**
+   - Migration `036_refund_receipt_attachments.sql` adds `refunds.receipt_uri` (unique partial index) and `refund_attachments(refund_id, attachment_uri UNIQUE, position, created_at)`.
+   - `verifyReceiptURIForEntityTx` enforces group ownership (`403`), existence (`422`), and global exclusivity across both expenses and refunds (`409` on reuse).
+   - `GET /api/attachments/{id}` checks `refunds.receipt_uri` and `refund_attachments`, verifying group membership (`403`) **before** revealing whether the refund is soft-deleted (`404`; restores back to `200`).
+   - Background `RunAttachmentGC` protects URIs referenced by both active and soft-deleted expenses and refunds, removing only unreferenced orphans older than `24h`.
+   - JSON backup exports include the primary `receipt_uri` on both `BackupExpenseDTO` and `BackupRefundDTO` (consistent with existing backup format).
+   - MCP tools (`get_expense_detail`, `list_activity_events`, `add_refunds`, `update_refunds`) expose only `has_receipt: bool` on refunds and never expose `receipt_uri`, `receipt_uris`, or `receipt_attachments` (`scrubReceiptURIKey` recursively strips all three keys from history JSON).
+

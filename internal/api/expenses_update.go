@@ -45,6 +45,7 @@ type validatedExpenseUpdate struct {
 	itemsReplaced      bool
 	nextFingerprint    sql.NullString
 	isNoOp             bool
+	receiptOnly        bool
 	beforeState        expenseAuditState
 }
 
@@ -266,7 +267,7 @@ func (s *server) validateExpenseUpdateTx(
 			nullStringEqual(existing.FxRateDate, fxRateDate) &&
 			existing.FxSource == fxSource
 	}
-	isNoOp := payee == existing.Payee &&
+	metaUnchanged := payee == existing.Payee &&
 		desc == existing.Description &&
 		icon == existing.Icon &&
 		category == existingCategory &&
@@ -282,9 +283,10 @@ func (s *server) validateExpenseUpdateTx(
 		taxMinor == existing.TaxMinor &&
 		tipMinor == existing.TipMinor &&
 		(!itemsReplaced || expenseItemsEqual(existingItems, dtoItems)) &&
-		nullStringEqual(existing.ReceiptUri, receiptURI) &&
-		!attachmentsChanged &&
 		nullStringEqual(existing.ImportFingerprint, nextFingerprint)
+	receiptUnchanged := nullStringEqual(existing.ReceiptUri, receiptURI) && !attachmentsChanged
+	isNoOp := metaUnchanged && receiptUnchanged
+	receiptOnly := metaUnchanged && !receiptUnchanged
 
 	if !isNoOp {
 		// Protect active refunds against lowering expense total below the refunded sum,
@@ -390,6 +392,7 @@ func (s *server) validateExpenseUpdateTx(
 		Tags:                existingTags,
 		Metadata:            existingMeta,
 		ReceiptURI:          existing.ReceiptUri.String,
+		ReceiptCount:        len(existingAttURIs),
 	}
 
 	return validatedExpenseUpdate{
@@ -419,6 +422,7 @@ func (s *server) validateExpenseUpdateTx(
 		itemsReplaced:      itemsReplaced,
 		nextFingerprint:    nextFingerprint,
 		isNoOp:             isNoOp,
+		receiptOnly:        receiptOnly,
 		beforeState:        beforeState,
 	}, nil
 }
@@ -611,6 +615,7 @@ func (s *server) applyExpenseUpdateTx(
 		Tags:                tags,
 		Metadata:            metadata,
 		ReceiptURI:          updated.ReceiptUri.String,
+		ReceiptCount:        len(nextAttURIs),
 		AdjDeltaMinor:       adjDelta,
 		AdjDetail:           adjDetail,
 	}
@@ -636,11 +641,12 @@ func (s *server) applyExpenseUpdateTx(
 		return expenseUpdateResult{}, err
 	}
 	return expenseUpdateResult{
-		Detail:    detail,
-		Updated:   updated,
-		PushBody:  pushBody,
-		AdjDelta:  adjDelta,
-		AdjDetail: adjDetail,
+		Detail:      detail,
+		Updated:     updated,
+		PushBody:    pushBody,
+		ReceiptOnly: v.receiptOnly,
+		AdjDelta:    adjDelta,
+		AdjDetail:   adjDetail,
 	}, nil
 }
 
@@ -719,13 +725,15 @@ func (s *server) updateExpenseWithGuard(ctx context.Context, in *patchExpenseInp
 
 	if !res.NoOp {
 		s.notifyGroupChanged(in.GroupID)
-		s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
-			Title: groupName,
-			Body:  res.PushBody,
-			URL:   expenseURL(in.GroupID, res.Detail.ID),
-			Tag:   "expense-" + res.Detail.ID,
-		})
-		s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, res.Detail.ExpenseDate, previousExpenseDate)
+		if !res.ReceiptOnly {
+			s.notifyGroup(ctx, in.GroupID, actorID, push.Message{
+				Title: groupName,
+				Body:  res.PushBody,
+				URL:   expenseURL(in.GroupID, res.Detail.ID),
+				Tag:   "expense-" + res.Detail.ID,
+			})
+			s.checkAndNotifyBudgetThresholds(ctx, in.GroupID, res.Detail.ExpenseDate, previousExpenseDate)
+		}
 	}
 
 	return &expenseDetailOutput{Body: res.Detail}, nil

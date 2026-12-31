@@ -65,6 +65,7 @@ export type {
   RefundableItemDTO,
   RefundDTO,
   ScanReceiptResponse,
+  ScanRefundReceiptResponse,
   SettledItemDTO,
   SettledRefundDTO,
   SettledSettlementDTO,

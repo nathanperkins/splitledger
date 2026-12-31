@@ -143,6 +143,7 @@ type BackupRefundDTO struct {
 	CreditedByUser     map[string]int64 `json:"credited_by_user"`
 	Status             string           `json:"status" enum:"pending,confirmed"`
 	Note               string           `json:"note"`
+	ReceiptURI         string           `json:"receipt_uri,omitempty"`
 	UserNetMinor       int64            `json:"user_net_minor"`
 	IsBackdated        bool             `json:"is_backdated"`
 	IsSettled          bool             `json:"is_settled"`
@@ -240,11 +241,8 @@ func neutralizeCSVText(s string) string {
 }
 
 func formatDecimalDollars(cents int64) string {
-	neg := cents < 0
-	if neg {
+	if cents < 0 {
 		cents = -cents
-	}
-	if neg {
 		return fmt.Sprintf("-%d.%02d", cents/100, cents%100)
 	}
 	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
@@ -974,6 +972,7 @@ func (s *server) buildJSONBackupTx(
 			CreditedByUser:     dto.CreditedByUser,
 			Status:             dto.Status,
 			Note:               dto.Note,
+			ReceiptURI:         dto.ReceiptURI,
 			UserNetMinor:       dto.UserNetMinor,
 			IsBackdated:        dto.IsBackdated,
 			IsSettled:          dto.IsSettled,

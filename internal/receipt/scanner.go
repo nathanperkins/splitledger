@@ -123,10 +123,11 @@ type Scanner struct {
 	apiKey string
 	model  string
 
-	mu         sync.Mutex
-	client     *genai.Client
-	generateFn generateFunc
-	nowFn      func() time.Time
+	mu               sync.Mutex
+	client           *genai.Client
+	generateFn       generateFunc
+	generateRefundFn generateRefundFunc
+	nowFn            func() time.Time
 }
 
 // NewScanner builds a receipt Scanner. When apiKey is blank, offline mock mode is used.
@@ -195,6 +196,7 @@ func (s *Scanner) Extract(ctx context.Context, req ExtractRequest) (ExtractionRe
 	if err != nil {
 		return ExtractionResult{}, err
 	}
+	parsed.Warnings = nil
 	parsed.ParserMode = ModeGemini
 	return NormalizeAndCheckWithCategories(parsed, req.MerchantHistory, req.Categories, ""), nil
 }

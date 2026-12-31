@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 87,
-      "reason": "Added cohesive internal/api/mcp_reconcile_duplicates.go (#526) and internal/api/mcp_preview_mutations.go (#527)"
+      "limit": 88,
+      "reason": "Extracted cohesive internal/api/receipt_attachments.go for shared expense/refund receipt helpers and refund receipt scanning"
     },
     "internal_api_prod_lines": {
-      "limit": 50057,
-      "reason": "Combined internal/api MCP reconciliation (#526) and read-only preview_mutations + FX memo + TOCTOU guards (#527)"
+      "limit": 50799,
+      "reason": "Added post-creation expense/refund receipt attachments, refund receipt scan handler, receipt_count audit helpers, and membership re-check in internal/api/receipt_attachments.go and refunds.go"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

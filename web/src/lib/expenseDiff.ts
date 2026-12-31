@@ -1,4 +1,5 @@
 import { formatMinor } from './money.ts';
+import { formatReceiptDiffValue } from './refundReceiptDraft.ts';
 
 export interface ExpenseDiffLine {
   /** Field key for React keys and deduplication. */
@@ -738,16 +739,9 @@ export function buildExpenseDiffLines(
   }
 
   // 11. Receipt (priority 110)
-  const bReceiptUri = nonEmptyStr(before.receipt_uri);
-  const aReceiptUri = nonEmptyStr(after.receipt_uri);
-  const bHasReceipt = Boolean(bReceiptUri || before.has_receipt === true);
-  const aHasReceipt = Boolean(aReceiptUri || after.has_receipt === true);
-  if (!bHasReceipt && aHasReceipt) {
-    pushLine(lines, 'receipt', 'Receipt', 'attached', false, 110);
-  } else if (bHasReceipt && !aHasReceipt) {
-    pushLine(lines, 'receipt', 'Receipt', 'removed', false, 110);
-  } else if (bReceiptUri && aReceiptUri && bReceiptUri !== aReceiptUri) {
-    pushLine(lines, 'receipt', 'Receipt', 'replaced', false, 110);
+  const receiptChange = formatReceiptDiffValue(before, after);
+  if (receiptChange) {
+    pushLine(lines, 'receipt', 'Receipt', receiptChange, false, 110);
   }
 
   // 12. Icon (priority 120)

@@ -14,6 +14,7 @@ func registerRawRouteOpenAPI(humaAPI huma.API) {
 	errSchema := reg.Schema(reflect.TypeOf(huma.ErrorModel{}), true, "")
 	userSchema := reg.Schema(reflect.TypeOf(UserDTO{}), true, "")
 	scanReceiptSchema := reg.Schema(reflect.TypeOf(ScanReceiptResponse{}), true, "")
+	scanRefundReceiptSchema := reg.Schema(reflect.TypeOf(ScanRefundReceiptResponse{}), true, "")
 	importDraftSchema := reg.Schema(reflect.TypeOf(ImportDraftDTO{}), true, "")
 	swInspectSchema := reg.Schema(reflect.TypeOf(SplitwiseInspectResponse{}), true, "")
 	swParseSchema := reg.Schema(reflect.TypeOf(SplitwiseParseResponse{}), true, "")
@@ -322,6 +323,47 @@ func registerRawRouteOpenAPI(humaAPI huma.API) {
 				http.StatusForbidden,
 				http.StatusNotFound,
 				http.StatusRequestTimeout,
+				http.StatusRequestEntityTooLarge,
+				http.StatusUnsupportedMediaType,
+				http.StatusUnprocessableEntity,
+				http.StatusTooManyRequests,
+				http.StatusInternalServerError,
+				http.StatusServiceUnavailable,
+			),
+		),
+	})
+
+	spec.AddOperation(&huma.Operation{
+		OperationID: "scan-refund-receipt",
+		Method:      http.MethodPost,
+		Path:        "/api/groups/{groupId}/expenses/{expenseId}/refunds/scan",
+		Summary:     "Upload and scan refund receipt files",
+		Description: "Accepts up to 10 JPEG, PNG, WebP, or PDF refund receipt files (10 MiB max per file, 14 MiB total), stores attachments, and optionally extracts refund details and matched parent items via Gemini or mock mode.",
+		Tags:        []string{"Receipts"},
+		Parameters: []*huma.Param{
+			pathStringParam("groupId", "Group identifier"),
+			pathStringParam("expenseId", "Parent expense identifier"),
+		},
+		RequestBody: multipartRequestBody(
+			nil,
+			map[string]*huma.Schema{
+				"file":         binaryFieldSchema("Refund receipt file (JPEG, PNG, WebP, or PDF, max 10 MiB). Accepts repeated parts."),
+				"files":        {Type: huma.TypeArray, Items: binaryFieldSchema("Refund receipt page file"), Description: "Additional or multi-page refund receipt files (max 10 files, 14 MiB total)"},
+				"allow_gemini": {Type: huma.TypeBoolean, Default: true, Description: "When false, stores attachments without calling Gemini extraction"},
+			},
+		),
+		Responses: mergeOpenAPIResponses(
+			map[string]*huma.Response{
+				"201": jsonResponse("Stored refund receipt attachment metadata and extracted refund fields", scanRefundReceiptSchema),
+			},
+			problemErrorResponses(
+				errSchema,
+				http.StatusBadRequest,
+				http.StatusUnauthorized,
+				http.StatusForbidden,
+				http.StatusNotFound,
+				http.StatusRequestTimeout,
+				http.StatusConflict,
 				http.StatusRequestEntityTooLarge,
 				http.StatusUnsupportedMediaType,
 				http.StatusUnprocessableEntity,

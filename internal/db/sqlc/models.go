@@ -419,6 +419,14 @@ type Refund struct {
 	CreatedBy         string         `json:"created_by"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	ReceiptUri        sql.NullString `json:"receipt_uri"`
+}
+
+type RefundAttachment struct {
+	RefundID      string `json:"refund_id"`
+	AttachmentUri string `json:"attachment_uri"`
+	Position      int64  `json:"position"`
+	CreatedAt     string `json:"created_at"`
 }
 
 type RefundUserSnapshot struct {

@@ -10,7 +10,6 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
-	"github.com/nathanperkins/splitledger/internal/storage"
 )
 
 type expenseDetailRaw struct {
@@ -23,6 +22,7 @@ type expenseDetailRaw struct {
 	allSnaps          []sqlc.ListSnapshotsForExpenseRow
 	allAdjs           []sqlc.Adjustment
 	expRefundRows     []sqlc.Refund
+	refundAttsByID    map[string][]ReceiptAttachmentDTO
 	refundSnaps       []sqlc.ListRefundSnapshotsForExpenseRow
 	cpRows            []sqlc.UserCheckpoint
 	actRows           []sqlc.ActivityLog
@@ -56,6 +56,9 @@ func loadExpenseDetailRawTx(ctx context.Context, q *sqlc.Queries, groupID, expen
 		return raw, err
 	}
 	if raw.expRefundRows, err = q.ListExpenseRefunds(ctx, sqlc.ListExpenseRefundsParams{GroupID: groupID, ExpenseID: expenseID}); err != nil {
+		return raw, err
+	}
+	if raw.refundAttsByID, err = loadRefundReceiptAttachmentsByRefundID(ctx, q, groupID, expenseID); err != nil {
 		return raw, err
 	}
 	if raw.refundSnaps, err = q.ListRefundSnapshotsForExpense(ctx, sqlc.ListRefundSnapshotsForExpenseParams{GroupID: groupID, ExpenseID: expenseID}); err != nil {
@@ -642,42 +645,6 @@ func appendBulkEditHistory(ctx context.Context, q *sqlc.Queries, groupID, expens
 	return history, nil
 }
 
-func loadExpenseReceiptAttachments(ctx context.Context, q *sqlc.Queries, expenseID, receiptURI string) ([]ReceiptAttachmentDTO, error) {
-	attRows, err := q.ListExpenseAttachments(ctx, expenseID)
-	if err != nil {
-		return nil, err
-	}
-	receiptAttachments := make([]ReceiptAttachmentDTO, 0, len(attRows))
-	for _, row := range attRows {
-		attID := row.AttachmentID
-		if attID == "" {
-			if parsedID, parseErr := storage.ParseLocalURI(row.AttachmentUri); parseErr == nil {
-				attID = parsedID
-			}
-		}
-		if attID == "" {
-			continue
-		}
-		ct := row.ContentType
-		if ct == "" {
-			ct = storage.ContentTypeForExt(attID)
-		}
-		receiptAttachments = append(receiptAttachments, ReceiptAttachmentDTO{
-			AttachmentID: attID, ReceiptURI: row.AttachmentUri, PreviewURL: "/api/attachments/" + attID,
-			ContentType: ct, SizeBytes: row.SizeBytes,
-		})
-	}
-	if len(receiptAttachments) == 0 && receiptURI != "" {
-		if attID, parseErr := storage.ParseLocalURI(receiptURI); parseErr == nil {
-			receiptAttachments = append(receiptAttachments, ReceiptAttachmentDTO{
-				AttachmentID: attID, ReceiptURI: receiptURI, PreviewURL: "/api/attachments/" + attID,
-				ContentType: storage.ContentTypeForExt(attID),
-			})
-		}
-	}
-	return receiptAttachments, nil
-}
-
 func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, groupID, expenseID, callerID string) (ExpenseDetailDTO, error) {
 	raw, err := loadExpenseDetailRawTx(ctx, q, groupID, expenseID)
 	if err != nil {
@@ -710,7 +677,10 @@ func (s *server) loadExpenseDetailTx(ctx context.Context, q *sqlc.Queries, group
 		if r.DeletedAt.Valid {
 			continue
 		}
-		refunds = append(refunds, refundToDTO(r, parentTitle, parts.itemNames, raw.members.Names, callerID, latestCallerCP, settledRefundIDs[r.ID]))
+		refunds = append(refunds, withRefundAttachments(
+			refundToDTO(r, parentTitle, parts.itemNames, raw.members.Names, callerID, latestCallerCP, settledRefundIDs[r.ID]),
+			raw.refundAttsByID,
+		))
 	}
 
 	expReactionsRaw, comments := buildExpenseReactionsAndComments(expenseID, callerID, raw)

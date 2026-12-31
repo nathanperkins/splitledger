@@ -337,7 +337,7 @@ func recordCreateExpenseAuditsTx(
 		OriginalAmountMinor: auditOrigAmt, OriginalCurrency: auditOrigCurr,
 		FXRate: auditFXRate, FXRateDate: auditFXDate, FXSource: auditFXSrc,
 		PaidByUserID: p.paidBy, SplitMode: mode, Splits: splitRes.OwedByUser,
-		Category: category, Tags: p.normTags, Metadata: p.metadata, ReceiptURI: p.receiptURI.String,
+		Category: category, Tags: p.normTags, Metadata: p.metadata, ReceiptURI: p.receiptURI.String, ReceiptCount: len(p.receiptURIs),
 	}
 	formattedAmt := ledger.FormatMinorCurrency(splitRes.TotalMinor, fxRes.canonicalCurrency)
 	summary := fmt.Sprintf("%s added %s (%s)", caller.Name, title, formattedAmt)

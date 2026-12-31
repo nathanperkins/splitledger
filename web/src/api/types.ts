@@ -58,6 +58,7 @@ export type RawDefaultSplitConfigDTO = components['schemas']['DefaultSplitConfig
 export type RawSpendingWrappedDTO = components['schemas']['SpendingWrappedDTO'];
 export type RawSpendingInsightsDTO = components['schemas']['SpendingInsightsDTO'];
 export type RawScanReceiptResponse = components['schemas']['ScanReceiptResponse'];
+export type RawScanRefundReceiptResponse = components['schemas']['ScanRefundReceiptResponse'];
 
 export type SettledCyclePageInfoDTO = components['schemas']['SettledCyclePageInfoDTO'];
 export type ActivityActorOptionDTO = components['schemas']['ActivityActorOptionDTO'];
@@ -188,8 +189,9 @@ export type SettledItemDTO = Omit<RawSettledItemDTO, 'tags' | 'reactions'> & {
   reactions: ReactionGroupDTO[];
 };
 
-export type RefundDTO = Omit<RawRefundDTO, 'refunded_items'> & {
+export type RefundDTO = Omit<RawRefundDTO, 'refunded_items' | 'receipt_attachments'> & {
   refunded_items: RefundItemDTO[];
+  receipt_attachments: ReceiptAttachmentDTO[];
 };
 
 export type RefundableItemDTO = Omit<RawRefundableItemDTO, 'assigned_user_ids'> & {
@@ -433,12 +435,22 @@ export type ReceiptConfigDTO = components['schemas']['ReceiptConfigOutputBody'];
 
 export type ScanReceiptLineItem = components['schemas']['LineItem'];
 export type ReceiptAttachmentDTO = components['schemas']['ReceiptAttachmentDTO'];
+export type MatchedRefundItem = components['schemas']['MatchedRefundItem'];
 export type ScanReceiptResponse = Omit<
   RawScanReceiptResponse,
-  'items' | 'suggested_tags' | 'warnings'
+  'items' | 'suggested_tags' | 'warnings' | 'attachments'
 > & {
+  attachments: ReceiptAttachmentDTO[];
   items: ScanReceiptLineItem[];
   suggested_tags: string[];
+  warnings: string[];
+};
+export type ScanRefundReceiptResponse = Omit<
+  RawScanRefundReceiptResponse,
+  'attachments' | 'matched_items' | 'warnings'
+> & {
+  attachments: ReceiptAttachmentDTO[];
+  matched_items: MatchedRefundItem[];
   warnings: string[];
 };
 

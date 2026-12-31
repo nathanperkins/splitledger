@@ -4,6 +4,8 @@ import {
   type CreateRefundInput,
   type ExpenseDetailDTO,
   type GroupMemberDTO,
+  type ReceiptAttachmentDTO,
+  type ScanRefundReceiptResponse,
 } from '../../api/client';
 import { todayPlainDate } from '../../lib/dates';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
@@ -15,21 +17,22 @@ import {
   currencySymbol,
   minorToInputValue,
   formatMinor,
-  formatSignedMinor,
   normalizeCurrency,
   parseDecimalToMinor,
 } from '../../lib/money';
+import { applyRefundReceiptScan } from '../../lib/refundReceiptDraft';
 import {
   computeFullRefundPreview,
   computeItemsRefundPreview,
   computeProportionalRefundPreview,
   computeRemainingRefundableMinor,
   computeSingleItemDefaultMinor,
-  refundNetDeltaForUser,
   type RefundPreviewResult,
 } from '../../lib/refunds';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
+import { RefundReceiptSection } from './RefundReceiptSection';
+import { RefundCreditPreview, RefundParentSummary } from './RefundSummaryPanels';
 
 type RefundMode = 'items' | 'full' | 'proportional' | 'custom';
 type RefundStatus = 'confirmed' | 'pending';
@@ -177,6 +180,8 @@ function AddRefundForm({
     Object.fromEntries(members.map((m) => [m.id, '0.00'])),
   );
 
+  const [receiptAttachments, setReceiptAttachments] = useState<ReceiptAttachmentDTO[]>([]);
+  const [receiptBusy, setReceiptBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const itemsAmountInputRef = useRef<HTMLInputElement>(null);
@@ -194,6 +199,7 @@ function AddRefundForm({
     itemsAmountOverridden: boolean;
     amountDollars: string;
     customCredits: Record<string, string>;
+    receiptUris: string[];
   }) => {
     const selectedItemState = expense.refundable_items
       .filter((it) => Boolean(vals.checkedItems[it.expense_item_id]))
@@ -209,30 +215,18 @@ function AddRefundForm({
       itemsAmountDollars: vals.itemsAmountDollars,
       itemsAmountOverridden: vals.itemsAmountOverridden,
       amountDollars: vals.amountDollars,
+      receiptUris: vals.receiptUris,
       customCredits: Object.keys(vals.customCredits)
         .sort()
         .map((k) => [k, (vals.customCredits[k] ?? '').trim()]),
     });
   };
 
-  const [initialSnapshot] = useState(() =>
-    serializeRefundForm({
-      mode,
-      status,
-      receivedBy,
-      refundDate,
-      description,
-      note,
-      checkedItems,
-      itemQtys,
-      itemsAmountDollars,
-      itemsAmountOverridden,
-      amountDollars,
-      customCredits,
-    }),
+  const receiptUris = useMemo(
+    () => receiptAttachments.map((a) => a.receipt_uri),
+    [receiptAttachments],
   );
-
-  const currentSnapshot = serializeRefundForm({
+  const formSnapshotVals = {
     mode,
     status,
     receivedBy,
@@ -245,15 +239,18 @@ function AddRefundForm({
     itemsAmountOverridden,
     amountDollars,
     customCredits,
-  });
+    receiptUris,
+  };
+  const [initialSnapshot] = useState(() => serializeRefundForm(formSnapshotVals));
+  const currentSnapshot = serializeRefundForm(formSnapshotVals);
 
   useEffect(() => {
     onDirtyChange(currentSnapshot !== initialSnapshot);
   }, [currentSnapshot, initialSnapshot, onDirtyChange]);
 
   useEffect(() => {
-    onSubmittingChange(submitting);
-  }, [submitting, onSubmittingChange]);
+    onSubmittingChange(submitting || receiptBusy);
+  }, [submitting, receiptBusy, onSubmittingChange]);
 
   const memberNames = useMemo(
     () => Object.fromEntries(members.map((m) => [m.id, m.name])),
@@ -433,6 +430,7 @@ function AddRefundForm({
       received_by_user_id: receivedBy,
       description: description.trim() || undefined,
       note: note.trim() || undefined,
+      ...(receiptUris.length > 0 ? { receipt_uri: receiptUris[0], receipt_uris: receiptUris } : {}),
     };
 
     if (mode === 'items') {
@@ -465,6 +463,30 @@ function AddRefundForm({
     }
   };
 
+  const handleScanApplied = (scan: ScanRefundReceiptResponse) => {
+    const next = applyRefundReceiptScan(scan, expense, {
+      mode,
+      refundDate,
+      description,
+      note,
+      checkedItems,
+      itemQtys,
+      itemsAmountDollars,
+      itemsAmountOverridden,
+      amountDollars,
+    });
+    setMode(next.mode);
+    setRefundDate(next.refundDate);
+    setDescription(next.description);
+    setNote(next.note);
+    setCheckedItems(next.checkedItems);
+    setItemQtys(next.itemQtys);
+    setItemsAmountDollars(next.itemsAmountDollars);
+    setItemsAmountOverridden(next.itemsAmountOverridden);
+    setAmountDollars(next.amountDollars);
+    setError('');
+  };
+
   const modeTabs: Array<{ id: RefundMode; label: string; disabled?: boolean }> = [];
   if (hasStoredItems) {
     modeTabs.push({
@@ -491,33 +513,28 @@ function AddRefundForm({
         </div>
       )}
 
-      <div className="refund-parent-summary">
-        <div className="flex-between">
-          <strong>
-            {expense.icon ? `${expense.icon} ` : ''}
-            {formatExpenseTitle(expense.payee, expense.description)}
-          </strong>
-          <span className="mono tabular" style={{ fontWeight: 750 }}>
-            {formatMinor(expense.amount_minor, currency)}
-          </span>
-        </div>
-        <div className="card-meta tabular">
-          Paid by {expense.paid_by_name} · Original splits:{' '}
-          {expense.splits
-            .map((s) => `${s.user_name} ${formatMinor(s.owed_minor, currency)}`)
-            .join(' · ')}
-          {expense.tax_minor > 0 ? ` (incl. ${formatMinor(expense.tax_minor, currency)} tax)` : ''}
-          {expense.tip_minor > 0 ? ` (incl. ${formatMinor(expense.tip_minor, currency)} tip)` : ''}
-          {remainingRefundableMinor < expense.amount_minor
-            ? ` · Remaining refundable: ${formatMinor(remainingRefundableMinor, currency)}`
-            : ''}
-        </div>
-      </div>
+      <RefundParentSummary
+        expense={expense}
+        currency={currency}
+        remainingRefundableMinor={remainingRefundableMinor}
+      />
 
       {remainingRefundableMinor === 0 && (
         <div className="alert alert-danger" role="status">
           This expense has already been fully refunded ({zeroStr} remaining).
         </div>
+      )}
+
+      {remainingRefundableMinor > 0 && (
+        <RefundReceiptSection
+          groupId={groupId}
+          expenseId={expense.id}
+          attachments={receiptAttachments}
+          disabled={submitting}
+          onAttachmentsChange={setReceiptAttachments}
+          onScanApplied={handleScanApplied}
+          onBusyChange={setReceiptBusy}
+        />
       )}
 
       <div className="field">
@@ -807,50 +824,16 @@ function AddRefundForm({
         </div>
       )}
 
-      <div
-        className={`preview-box ${
-          preview.error ? '' : status === 'pending' ? 'preview-box-warn' : 'preview-box-ok'
-        }`}
-      >
-        <div className="flex-between">
-          <strong>Live Credit Breakdown · Received by {memberNames[receivedBy] ?? 'Member'}</strong>
-          {preview.amountMinor > 0 && (
-            <strong className="mono tabular">-{formatMinor(preview.amountMinor, currency)}</strong>
-          )}
-        </div>
-        {preview.error ? (
-          <span className="muted">{preview.error}</span>
-        ) : (
-          <div className="refund-preview-rows">
-            {members.map((m) => {
-              const credit = preview.creditedByUser[m.id] ?? 0;
-              const delta = refundNetDeltaForUser(
-                preview.creditedByUser,
-                receivedBy,
-                preview.amountMinor,
-                m.id,
-                status,
-              );
-              return (
-                <div key={m.id} className="refund-preview-row tabular">
-                  <span>
-                    {m.name}
-                    {m.id === currentUserId ? ' (You)' : ''} credited{' '}
-                    <strong className="mono">{formatMinor(credit, currency)}</strong>
-                  </span>
-                  <span
-                    className={`mono ${delta > 0 ? 'tone-pos' : delta < 0 ? 'tone-neg' : 'muted'}`}
-                  >
-                    {status === 'pending'
-                      ? `${zeroStr} (pending)`
-                      : `Net ${formatSignedMinor(delta, currency)}`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <RefundCreditPreview
+        preview={preview}
+        status={status}
+        receivedBy={receivedBy}
+        members={members}
+        memberNames={memberNames}
+        currentUserId={currentUserId}
+        currency={currency}
+        zeroStr={zeroStr}
+      />
 
       <div className="form-row-2">
         <div className="field">
@@ -949,11 +932,24 @@ function AddRefundForm({
       </div>
 
       <div className="form-actions">
-        <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
+        <button
+          type="button"
+          className="btn"
+          disabled={submitting || receiptBusy}
+          onClick={onCancel}
+        >
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? 'Saving…' : status === 'pending' ? 'Save Pending Refund' : 'Add Refund'}
+        <button type="submit" className="btn btn-primary" disabled={submitting || receiptBusy}>
+          {submitting
+            ? 'Saving…'
+            : receiptBusy
+              ? receiptAttachments.length === 0
+                ? 'Scanning…'
+                : 'Uploading…'
+              : status === 'pending'
+                ? 'Save Pending Refund'
+                : 'Add Refund'}
         </button>
       </div>
     </form>

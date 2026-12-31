@@ -152,6 +152,7 @@ func TestReceiptScanningFeatures(t *testing.T) {
 			})
 			registerSteps(ctx, sc)
 			registerReceiptSteps(ctx, sc)
+			registerReceiptAttachSteps(ctx, sc)
 		},
 		Options: &godog.Options{
 			Format:   "pretty",

@@ -254,15 +254,13 @@ type expenseAuditState struct {
 	Tags                []string           `json:"tags,omitempty"`
 	Metadata            map[string]string  `json:"metadata,omitempty"`
 	ReceiptURI          string             `json:"receipt_uri,omitempty"`
+	ReceiptCount        int                `json:"receipt_count,omitempty"`
 	Deleted             bool               `json:"deleted,omitempty"`
 	AdjDeltaMinor       int64              `json:"adjustment_delta_minor,omitempty"`
 	AdjDetail           string             `json:"adjustment_detail,omitempty"`
 }
 
 func normalizeAuditUserIDs(ids []string) []string {
-	if len(ids) == 0 {
-		return nil
-	}
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if trimmed := strings.TrimSpace(id); trimmed != "" {

@@ -632,6 +632,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/{expenseId}/refunds/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload and scan refund receipt files
+         * @description Accepts up to 10 JPEG, PNG, WebP, or PDF refund receipt files (10 MiB max per file, 14 MiB total), stores attachments, and optionally extracts refund details and matched parent items via Gemini or mock mode.
+         */
+        post: operations["scan-refund-receipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/{expenseId}/restore": {
         parameters: {
             query?: never;
@@ -1814,6 +1834,7 @@ export interface components {
             /** @enum {string} */
             mode: "full" | "items" | "proportional" | "custom";
             note: string;
+            receipt_uri?: string;
             received_by_name: string;
             received_by_user_id: string;
             refund_date: string;
@@ -2400,6 +2421,10 @@ export interface components {
             mode: "full" | "items" | "proportional" | "custom";
             /** @description Optional note */
             note?: string;
+            /** @description Optional uploaded refund receipt URI */
+            receipt_uri?: string;
+            /** @description Optional ordered list of uploaded refund receipt URIs (max 10) */
+            receipt_uris?: string[] | null;
             /** @description Member receiving the refund (defaults to parent payer) */
             received_by_user_id?: string;
             /** @description ISO refund date (YYYY-MM-DD) */
@@ -3259,6 +3284,11 @@ export interface components {
             /** @description UTC RFC3339 timestamp when maintenance state was last updated */
             updated_at: string;
         };
+        MatchedRefundItem: {
+            expense_item_id: string;
+            /** Format: int64 */
+            quantity: number;
+        };
         MemberBalanceDTO: {
             /** Format: int64 */
             balance_minor: number;
@@ -3464,6 +3494,10 @@ export interface components {
             description?: string;
             /** @description Updated note */
             note?: string;
+            /** @description Updated refund receipt URI (empty string clears all receipts) */
+            receipt_uri?: string;
+            /** @description Updated ordered list of refund receipt URIs (empty array clears all receipts) */
+            receipt_uris?: string[] | null;
             /** @description Updated ISO refund date (YYYY-MM-DD) */
             refund_date?: string;
             /**
@@ -3793,6 +3827,8 @@ export interface components {
             /** @enum {string} */
             mode: "full" | "items" | "proportional" | "custom";
             note: string;
+            receipt_attachments: components["schemas"]["ReceiptAttachmentDTO"][] | null;
+            receipt_uri?: string;
             received_by_name: string;
             received_by_user_id: string;
             refund_date: string;
@@ -3867,6 +3903,31 @@ export interface components {
             tip_minor: number;
             /** Format: int64 */
             total_minor: number;
+            warnings: string[] | null;
+        };
+        ScanRefundReceiptResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ScanRefundReceiptResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            attachment_id: string;
+            attachments: components["schemas"]["ReceiptAttachmentDTO"][] | null;
+            content_type: string;
+            is_full_refund: boolean;
+            matched_items: components["schemas"]["MatchedRefundItem"][] | null;
+            note: string;
+            parser_mode: string;
+            preview_url: string;
+            receipt_uri: string;
+            refund_date: string;
+            /** Format: int64 */
+            size_bytes: number;
+            suggested_description: string;
+            suggested_mode: string;
             warnings: string[] | null;
         };
         SettledCyclePageInfoDTO: {
@@ -6381,6 +6442,165 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RefundDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "scan-refund-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Parent expense identifier */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * @description When false, stores attachments without calling Gemini extraction
+                     * @default true
+                     */
+                    allow_gemini?: boolean;
+                    /**
+                     * Format: binary
+                     * @description Refund receipt file (JPEG, PNG, WebP, or PDF, max 10 MiB). Accepts repeated parts.
+                     */
+                    file?: string;
+                    /** @description Additional or multi-page refund receipt files (max 10 files, 14 MiB total) */
+                    files?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Stored refund receipt attachment metadata and extracted refund fields */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanRefundReceiptResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Timeout */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
             /** @description Error */

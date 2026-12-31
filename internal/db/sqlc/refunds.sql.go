@@ -30,7 +30,7 @@ INSERT INTO refunds (
     deleted_at, created_by, created_at, updated_at
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
 `
 
 type CreateRefundParams struct {
@@ -92,6 +92,7 @@ func (q *Queries) CreateRefund(ctx context.Context, arg CreateRefundParams) (Ref
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }
@@ -168,7 +169,7 @@ func (q *Queries) DeleteRefundSnapshotsByCheckpoint(ctx context.Context, userChe
 }
 
 const getRefundInGroup = `-- name: GetRefundInGroup :one
-SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri FROM refunds
 WHERE id = ? AND group_id = ?
 `
 
@@ -198,12 +199,13 @@ func (q *Queries) GetRefundInGroup(ctx context.Context, arg GetRefundInGroupPara
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }
 
 const listExpenseRefunds = `-- name: ListExpenseRefunds :many
-SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri FROM refunds
 WHERE group_id = ? AND expense_id = ?
 ORDER BY refund_date ASC, created_at ASC, rowid ASC
 `
@@ -240,6 +242,7 @@ func (q *Queries) ListExpenseRefunds(ctx context.Context, arg ListExpenseRefunds
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReceiptUri,
 		); err != nil {
 			return nil, err
 		}
@@ -300,7 +303,7 @@ func (q *Queries) ListGroupRefundSnapshots(ctx context.Context, groupID string) 
 }
 
 const listGroupRefunds = `-- name: ListGroupRefunds :many
-SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at FROM refunds
+SELECT id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri FROM refunds
 WHERE group_id = ?
 ORDER BY refund_date DESC, created_at DESC, rowid DESC
 `
@@ -332,6 +335,7 @@ func (q *Queries) ListGroupRefunds(ctx context.Context, groupID string) ([]Refun
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReceiptUri,
 		); err != nil {
 			return nil, err
 		}
@@ -578,7 +582,7 @@ UPDATE refunds
 SET deleted_at = NULL,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NOT NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
 `
 
 type RestoreRefundParams struct {
@@ -608,6 +612,7 @@ func (q *Queries) RestoreRefund(ctx context.Context, arg RestoreRefundParams) (R
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }
@@ -617,7 +622,7 @@ UPDATE refunds
 SET deleted_at = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
 `
 
 type SoftDeleteRefundParams struct {
@@ -653,6 +658,7 @@ func (q *Queries) SoftDeleteRefund(ctx context.Context, arg SoftDeleteRefundPara
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }
@@ -667,7 +673,7 @@ SET status = ?,
     splits_json = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
 `
 
 type UpdateRefundAmountAndMetaParams struct {
@@ -713,6 +719,53 @@ func (q *Queries) UpdateRefundAmountAndMeta(ctx context.Context, arg UpdateRefun
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
+	)
+	return i, err
+}
+
+const updateRefundReceiptURI = `-- name: UpdateRefundReceiptURI :one
+UPDATE refunds
+SET receipt_uri = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND deleted_at IS NULL
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
+`
+
+type UpdateRefundReceiptURIParams struct {
+	ReceiptUri sql.NullString `json:"receipt_uri"`
+	UpdatedAt  string         `json:"updated_at"`
+	ID         string         `json:"id"`
+	GroupID    string         `json:"group_id"`
+}
+
+func (q *Queries) UpdateRefundReceiptURI(ctx context.Context, arg UpdateRefundReceiptURIParams) (Refund, error) {
+	row := q.db.QueryRowContext(ctx, updateRefundReceiptURI,
+		arg.ReceiptUri,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i Refund
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.ExpenseID,
+		&i.Description,
+		&i.RefundDate,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.ReceivedByUserID,
+		&i.Mode,
+		&i.RefundedItemsJson,
+		&i.SplitsJson,
+		&i.Status,
+		&i.Note,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }
@@ -725,7 +778,7 @@ SET status = ?,
     note = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND deleted_at IS NULL
-RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at
+RETURNING id, group_id, expense_id, description, refund_date, amount_minor, currency, received_by_user_id, mode, refunded_items_json, splits_json, status, note, deleted_at, created_by, created_at, updated_at, receipt_uri
 `
 
 type UpdateRefundStatusAndMetaParams struct {
@@ -767,6 +820,7 @@ func (q *Queries) UpdateRefundStatusAndMeta(ctx context.Context, arg UpdateRefun
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReceiptUri,
 	)
 	return i, err
 }

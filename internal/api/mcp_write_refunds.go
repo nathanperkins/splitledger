@@ -66,6 +66,7 @@ func (s *server) buildMCPRefundWriteResponse(rf RefundDTO, groupID string, membe
 		"note":                rf.Note,
 		"user_net_minor":      rf.UserNetMinor,
 		"user_net_formatted":  formatMCPSignedMoney(rf.UserNetMinor, rf.Currency),
+		"has_receipt":         rf.ReceiptURI != "" || len(rf.ReceiptAttachments) > 0,
 		"credits":             credits,
 		"refunded_items":      rf.RefundedItems,
 		"url":                 mcpExpenseURL(s.publicURL, groupID, rf.ExpenseID),

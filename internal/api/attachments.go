@@ -74,16 +74,32 @@ func (s *server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 				groupID = eaRow.GroupID
 				isDeleted = eaRow.DeletedAt.Valid
 			} else if errors.Is(eaErr, sql.ErrNoRows) {
-				att, attErr := q.GetAttachmentByURI(ctx, uri)
-				if attErr != nil {
-					if errors.Is(attErr, sql.ErrNoRows) {
-						authStatus = http.StatusNotFound
-						authMsg = "attachment not found"
-						return nil
+				refRow, refErr := q.GetRefundByReceiptURI(ctx, sql.NullString{String: uri, Valid: true})
+				if refErr == nil {
+					groupID = refRow.GroupID
+					isDeleted = refRow.DeletedAt.Valid
+				} else if errors.Is(refErr, sql.ErrNoRows) {
+					raRow, raErr := q.GetRefundByAttachmentURI(ctx, uri)
+					if raErr == nil {
+						groupID = raRow.GroupID
+						isDeleted = raRow.DeletedAt.Valid
+					} else if errors.Is(raErr, sql.ErrNoRows) {
+						att, attErr := q.GetAttachmentByURI(ctx, uri)
+						if attErr != nil {
+							if errors.Is(attErr, sql.ErrNoRows) {
+								authStatus = http.StatusNotFound
+								authMsg = "attachment not found"
+								return nil
+							}
+							return attErr
+						}
+						groupID = att.GroupID
+					} else {
+						return raErr
 					}
-					return attErr
+				} else {
+					return refErr
 				}
-				groupID = att.GroupID
 			} else {
 				return eaErr
 			}

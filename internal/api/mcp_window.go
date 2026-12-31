@@ -1005,25 +1005,23 @@ func sanitizeMCPHistory(entries []HistoryEntryDTO) []HistoryEntryDTO {
 
 func stripReceiptURIFromJSON(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
 	var decoded any
-	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+	if trimmed == "" || json.Unmarshal([]byte(trimmed), &decoded) != nil {
 		return ""
 	}
 	scrubReceiptURIKey(decoded)
-	cleaned, err := json.Marshal(decoded)
-	if err != nil {
-		return ""
+	if cleaned, err := json.Marshal(decoded); err == nil {
+		return string(cleaned)
 	}
-	return string(cleaned)
+	return ""
 }
 
 func scrubReceiptURIKey(v any) {
 	switch node := v.(type) {
 	case map[string]any:
 		delete(node, "receipt_uri")
+		delete(node, "receipt_uris")
+		delete(node, "receipt_attachments")
 		for _, child := range node {
 			scrubReceiptURIKey(child)
 		}
