@@ -381,9 +381,14 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Mobile filter controls & zero horizontal overflow check
             mob_filter_bar = mob_page.locator(".activity-filter-bar")
+            mob_live_region = mob_filter_bar.locator('[role="status"][aria-live="polite"]')
             mob_filter_bar.get_by_role("button", name="Expenses", exact=True).click()
             mob_page.locator("#activity-search").fill("trash")
-            expect(mob_page.locator(".activity-row").filter(has_text="Trash Service")).to_be_visible()
+            expect(mob_live_region).to_have_text("Showing 1 of 1 activity")
+            mob_trash_rows = mob_page.locator(".activity-row").filter(has_text="Trash Service")
+            expect(mob_trash_rows).to_have_count(1)
+            expect(mob_trash_rows).to_be_visible()
+            expect(mob_trash_rows.locator(".badge").first).to_have_text("created")
             assert_no_horizontal_overflow(mob_page, "mobile activity filtered")
             mob_filter_bar.get_by_role("button", name="Clear filters").click()
             expect(mob_page.locator("#activity-search")).to_be_focused()

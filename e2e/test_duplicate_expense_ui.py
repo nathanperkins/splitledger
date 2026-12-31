@@ -215,7 +215,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(body).not_to_contain_text("Original receipt note")
         expect(body).not_to_contain_text("Recurring:")
         expect(page.locator("#linked-refunds-heading")).to_have_count(0)
-        expect(page.locator("#detail-receipt-heading")).to_have_count(0)
+        expect(page.locator("#detail-receipt-heading")).to_have_text("Receipt")
+        expect(page.locator(".detail-receipt-empty")).to_be_visible()
+        expect(page.locator(".detail-receipt-thumb")).to_have_count(0)
 
         # Duplicate detection still fires on submit when duplicating a same-day expense unchanged.
         page.get_by_role("button", name="Duplicate").click()
@@ -296,7 +298,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(sdialog).to_be_hidden()
         rcard = page.locator(".ledger-card").filter(has_text="Target").filter(has_text="$44.00").first
         rcard.get_by_role("button").first.click()
-        expect(page.locator("#detail-receipt-heading")).to_be_visible()
+        expect(page.locator("#detail-receipt-heading")).to_have_text("Receipt Photo")
+        expect(page.locator(".detail-receipt-thumb")).to_be_visible()
         page.get_by_role("button", name="Duplicate").click()
         rdup = page.locator("dialog[open]")
         rdup.locator("#add-exp-desc").fill("Target repeat run")
@@ -304,7 +307,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None, tmp_path: pathlib.Pa
         expect(add_anyway_btn).to_be_visible(timeout=5_000)
         add_anyway_btn.click()
         expect(rdup).to_be_hidden()
-        expect(page.locator("#detail-receipt-heading")).to_have_count(0)
+        expect(page.locator("#detail-receipt-heading")).to_have_text("Receipt")
+        expect(page.locator(".detail-receipt-empty")).to_be_visible()
+        expect(page.locator(".detail-receipt-thumb")).to_have_count(0)
         page.get_by_role("button", name="Back", exact=False).first.click()
 
         # ------------------------------------------------------------------
