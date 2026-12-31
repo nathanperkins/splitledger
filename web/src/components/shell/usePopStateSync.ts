@@ -207,19 +207,8 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
             nextSpendingView === 'periods' && nextScope === 'group' && Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
-          canonicalRoute =
-            nextLedgerView === 'chronological'
-              ? {
-                  kind: 'tab',
-                  groupId: parsed.groupId,
-                  tab: 'ledger',
-                  ledgerView: 'chronological',
-                }
-              : { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' };
         }
-        if (parsed.tab !== 'ledger') {
-          canonicalRoute = parsed;
-        }
+        canonicalRoute = parsed;
       } else if (parsed.kind === 'expense') {
         nextTab = 'ledger';
         nextExpenseId = parsed.expenseId;

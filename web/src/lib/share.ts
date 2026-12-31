@@ -19,15 +19,11 @@ function legacyCopy(text: string): boolean {
     return false;
   }
   const previousFocus = document.activeElement as HTMLElement | null;
-  const openDialogs = document.querySelectorAll?.('dialog[open]');
-  const topOpenDialog =
-    openDialogs && openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
-  const host = previousFocus?.closest?.('dialog') ?? topOpenDialog ?? document.body;
   const field = document.createElement('textarea');
   field.value = text;
   field.setAttribute('readonly', '');
   field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
-  host.append(field);
+  document.body.append(field);
   field.select();
   try {
     return document.execCommand('copy');

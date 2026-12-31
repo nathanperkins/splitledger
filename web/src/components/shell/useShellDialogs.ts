@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import type { ExpenseDetailDTO } from '../../api/client';
-import type { RemindSettleInitialSelection } from '../ledger/RemindSettleDialog';
 
 export function useShellDialogs() {
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
@@ -9,9 +8,6 @@ export function useShellDialogs() {
   const [expenseDetailRefreshTick, setExpenseDetailRefreshTick] = useState(0);
   const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [settleUpOpen, setSettleUpOpen] = useState(false);
-  const [settleUpToUserId, setSettleUpToUserId] = useState<string | null>(null);
-  const [remindSettleOpen, setRemindSettleOpen] = useState(false);
-  const [remindSelection, setRemindSelection] = useState<RemindSettleInitialSelection | null>(null);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [invitePartnerOpen, setInvitePartnerOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
@@ -24,22 +20,6 @@ export function useShellDialogs() {
   const closeConnectedAppsDialog = useCallback(() => setConnectedAppsOpen(false), []);
   const openScanReceipt = useCallback(() => setScanReceiptOpen(true), []);
   const closeAddExpenseDialog = useCallback(() => setAddExpenseOpen(false), []);
-  const openSettleUp = useCallback((toUserId?: string | null) => {
-    setSettleUpToUserId(toUserId?.trim() || null);
-    setSettleUpOpen(true);
-  }, []);
-  const closeSettleUp = useCallback(() => {
-    setSettleUpOpen(false);
-    setSettleUpToUserId(null);
-  }, []);
-  const openRemindSettle = useCallback((selection?: RemindSettleInitialSelection | null) => {
-    setRemindSelection(selection ?? null);
-    setRemindSettleOpen(true);
-  }, []);
-  const closeRemindSettle = useCallback(() => {
-    setRemindSettleOpen(false);
-    setRemindSelection(null);
-  }, []);
   const openDuplicateExpense = useCallback((expense: ExpenseDetailDTO) => {
     setDuplicateExpense(expense);
     setAddExpenseSession((s) => s + 1);
@@ -62,9 +42,6 @@ export function useShellDialogs() {
     setDuplicateExpense(null);
     setScanReceiptOpen(false);
     setSettleUpOpen(false);
-    setSettleUpToUserId(null);
-    setRemindSettleOpen(false);
-    setRemindSelection(null);
     setNewGroupOpen(false);
     setInvitePartnerOpen(false);
     setAddMemberOpen(false);
@@ -76,10 +53,6 @@ export function useShellDialogs() {
     if (!preserveScanReceipt) {
       setScanReceiptOpen(false);
     }
-    setSettleUpOpen(false);
-    setSettleUpToUserId(null);
-    setRemindSettleOpen(false);
-    setRemindSelection(null);
     setInvitePartnerOpen(false);
   }, []);
 
@@ -95,13 +68,6 @@ export function useShellDialogs() {
     setScanReceiptOpen,
     settleUpOpen,
     setSettleUpOpen,
-    settleUpToUserId,
-    openSettleUp,
-    closeSettleUp,
-    remindSettleOpen,
-    remindSelection,
-    openRemindSettle,
-    closeRemindSettle,
     newGroupOpen,
     setNewGroupOpen,
     invitePartnerOpen,

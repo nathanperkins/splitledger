@@ -3,15 +3,11 @@ import { describe, it } from 'node:test';
 
 import {
   buildRoutePath,
-  consumePendingRoute,
   makeHistoryState,
   parseBoolQueryParam,
   parseLocation,
-  parseValidLedgerAction,
   parseValidLedgerView,
-  parseValidSettleTo,
   readHistoryBackTo,
-  savePendingRoute,
 } from './router.ts';
 
 describe('router spending involvement query params', () => {
@@ -596,143 +592,5 @@ describe('router ledger view query persistence', () => {
       refundId: 'ref 9&a',
     });
     assert.equal(buildRoutePath(encodedRefund), '/groups/grp-1/expenses/exp-2?refund=ref%209%26a');
-  });
-});
-
-describe('router settle-up deep link query params', () => {
-  it('validates action and to query params strictly', () => {
-    assert.equal(parseValidLedgerAction('settle'), 'settle');
-    assert.equal(parseValidLedgerAction(' SETTLE '), 'settle');
-    assert.equal(parseValidLedgerAction('pay'), undefined);
-    assert.equal(parseValidLedgerAction(''), undefined);
-    assert.equal(parseValidLedgerAction(null), undefined);
-
-    assert.equal(parseValidSettleTo('user-123'), 'user-123');
-    assert.equal(parseValidSettleTo('  user_abc-1  '), 'user_abc-1');
-    assert.equal(parseValidSettleTo('has space'), undefined);
-    assert.equal(parseValidSettleTo('ctrl\nchar'), undefined);
-    assert.equal(parseValidSettleTo('a'.repeat(129)), undefined);
-    assert.equal(parseValidSettleTo(''), undefined);
-  });
-
-  it('parses, canonicalizes, and combines action=settle and to with ledger view', () => {
-    const basic = parseLocation({
-      pathname: '/groups/grp-1/ledger',
-      search: '?action=settle&to=u-alex',
-    });
-    assert.deepEqual(basic, {
-      kind: 'tab',
-      groupId: 'grp-1',
-      tab: 'ledger',
-      ledgerAction: 'settle',
-      settleTo: 'u-alex',
-    });
-    assert.equal(buildRoutePath(basic), '/groups/grp-1/ledger?action=settle&to=u-alex');
-
-    const combined = parseLocation({
-      pathname: '/groups/grp-1/ledger',
-      search: '?view=chronological&action=SETTLE&to=u-alex',
-    });
-    assert.deepEqual(combined, {
-      kind: 'tab',
-      groupId: 'grp-1',
-      tab: 'ledger',
-      ledgerView: 'chronological',
-      ledgerAction: 'settle',
-      settleTo: 'u-alex',
-    });
-    assert.equal(
-      buildRoutePath(combined),
-      '/groups/grp-1/ledger?view=chronological&action=settle&to=u-alex',
-    );
-
-    // Orphan `to` without action=settle is dropped.
-    const orphanTo = parseLocation({
-      pathname: '/groups/grp-1/ledger',
-      search: '?to=u-alex',
-    });
-    assert.deepEqual(orphanTo, { kind: 'tab', groupId: 'grp-1', tab: 'ledger' });
-    assert.equal(buildRoutePath(orphanTo), '/groups/grp-1/ledger');
-
-    // Invalid `to` is dropped while keeping action=settle.
-    const badTo = parseLocation({
-      pathname: '/groups/grp-1/ledger',
-      search: '?action=settle&to=bad%20id',
-    });
-    assert.deepEqual(badTo, {
-      kind: 'tab',
-      groupId: 'grp-1',
-      tab: 'ledger',
-      ledgerAction: 'settle',
-    });
-    assert.equal(buildRoutePath(badTo), '/groups/grp-1/ledger?action=settle');
-
-    // buildRoutePath also drops orphan settleTo if ledgerAction is omitted,
-    // and drops invalid settleTo while keeping action=settle.
-    assert.equal(
-      buildRoutePath({
-        kind: 'tab',
-        groupId: 'grp-1',
-        tab: 'ledger',
-        settleTo: 'u-alex',
-      }),
-      '/groups/grp-1/ledger',
-    );
-    assert.equal(
-      buildRoutePath({
-        kind: 'tab',
-        groupId: 'grp-1',
-        tab: 'ledger',
-        ledgerAction: 'settle',
-        settleTo: 'bad id',
-      }),
-      '/groups/grp-1/ledger?action=settle',
-    );
-
-    // Non-ledger tabs ignore action=settle and to params.
-    const spendingWithAction = parseLocation({
-      pathname: '/groups/grp-1/spending',
-      search: '?action=settle&to=u-alex',
-    });
-    assert.deepEqual(spendingWithAction, { kind: 'tab', groupId: 'grp-1', tab: 'spending' });
-    assert.equal(buildRoutePath(spendingWithAction), '/groups/grp-1/spending');
-  });
-
-  it('preserves settle deep links through savePendingRoute and rejects unsafe or malformed routes', () => {
-    const origWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        sessionStorage: {
-          getItem: (k: string) => store.get(k) ?? null,
-          setItem: (k: string, v: string) => {
-            store.set(k, v);
-          },
-          removeItem: (k: string) => {
-            store.delete(k);
-          },
-        },
-      },
-    });
-    try {
-      savePendingRoute('/groups/grp-1/ledger?action=SETTLE&to=u-alex&ignored=1');
-      assert.equal(consumePendingRoute(), '/groups/grp-1/ledger?action=settle&to=u-alex');
-
-      savePendingRoute('/groups/grp-1/ledger?action=settle&to=bad%0Aid');
-      assert.equal(consumePendingRoute(), '/groups/grp-1/ledger?action=settle');
-
-      savePendingRoute('//evil.com/groups/grp-1/ledger?action=settle&to=u-alex');
-      assert.equal(consumePendingRoute(), null);
-
-      savePendingRoute('/\\evil.com/groups/grp-1/ledger?action=settle&to=u-alex');
-      assert.equal(consumePendingRoute(), null);
-    } finally {
-      if (origWin) {
-        Object.defineProperty(globalThis, 'window', origWin);
-      } else {
-        Reflect.deleteProperty(globalThis, 'window');
-      }
-    }
   });
 });

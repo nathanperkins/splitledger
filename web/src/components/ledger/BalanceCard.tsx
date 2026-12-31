@@ -11,7 +11,6 @@ interface BalanceCardProps {
   onAddExpense: () => void;
   onScanReceipt: () => void;
   onSettleUp: () => void;
-  onRemindToSettle: (fromUserId?: string) => void;
 }
 
 export function defaultSplitRatioLabel(group: GroupDetailDTO): string {
@@ -49,15 +48,11 @@ export function BalanceCard({
   onAddExpense,
   onScanReceipt,
   onSettleUp,
-  onRemindToSettle,
 }: BalanceCardProps) {
   const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
   const zeroFormatted = formatMinor(0, groupCurrency);
   const bal = ledger.your_balance_minor;
   const otherMembers = group.members.filter((m) => m.id !== currentUserId);
-  const owedToYou = ledger.simplified_transfers.filter(
-    (t) => t.to_user_id === currentUserId && t.amount_minor > 0,
-  );
   const cpDate = ledger.latest_checkpoint
     ? formatShortDate(ledger.latest_checkpoint.settled_date)
     : '';
@@ -78,7 +73,8 @@ export function BalanceCard({
       subtitle = 'No expenses yet.';
     }
   } else if (bal > 0) {
-    const singleOwer = owedToYou.length === 1 ? owedToYou[0] : undefined;
+    const owesYou = ledger.simplified_transfers.filter((t) => t.to_user_id === currentUserId);
+    const singleOwer = owesYou.length === 1 ? owesYou[0] : undefined;
     const singleOther = otherMembers.length === 1 ? otherMembers[0] : undefined;
     if (singleOwer) {
       subtitle = cpDate
@@ -136,7 +132,7 @@ export function BalanceCard({
           )}
         </div>
 
-        <div className="balance-actions">
+        <div>
           {bal < 0 ? (
             <button
               type="button"
@@ -147,25 +143,14 @@ export function BalanceCard({
               {groupCurrency === 'USD' ? 'Settle Up (Venmo)' : 'Settle Up'}
             </button>
           ) : bal > 0 ? (
-            <>
-              {owedToYou.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => onRemindToSettle()}
-                >
-                  Remind to Settle
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={readOnlyOffline}
-                onClick={onSettleUp}
-              >
-                Record Payment
-              </button>
-            </>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnlyOffline}
+              onClick={onSettleUp}
+            >
+              Record Payment
+            </button>
           ) : (
             <span className="settled-pill">✓ All settled up</span>
           )}
@@ -174,34 +159,15 @@ export function BalanceCard({
 
       {group.members.length > 2 && (
         <div className="transfer-row">
-          {ledger.simplified_transfers.map((tr) => {
-            const canRemind = tr.to_user_id === currentUserId && tr.amount_minor > 0;
-            if (canRemind) {
-              return (
-                <button
-                  key={`${tr.from_user_id}-${tr.to_user_id}`}
-                  type="button"
-                  className="transfer-chip transfer-chip-action"
-                  onClick={() => onRemindToSettle(tr.from_user_id)}
-                >
-                  <strong>{tr.from_name}</strong> pays <strong>you</strong>{' '}
-                  <span className="mono tabular" style={{ fontWeight: 700 }}>
-                    {formatMinor(tr.amount_minor, groupCurrency)}
-                  </span>{' '}
-                  <span className="transfer-chip-cta">Remind</span>
-                </button>
-              );
-            }
-            return (
-              <span key={`${tr.from_user_id}-${tr.to_user_id}`} className="transfer-chip">
-                <strong>{tr.from_user_id === currentUserId ? 'You' : tr.from_name}</strong> pays{' '}
-                <strong>{tr.to_user_id === currentUserId ? 'you' : tr.to_name}</strong>{' '}
-                <span className="mono tabular" style={{ fontWeight: 700 }}>
-                  {formatMinor(tr.amount_minor, groupCurrency)}
-                </span>
+          {ledger.simplified_transfers.map((tr) => (
+            <span key={`${tr.from_user_id}-${tr.to_user_id}`} className="transfer-chip">
+              <strong>{tr.from_user_id === currentUserId ? 'You' : tr.from_name}</strong> pays{' '}
+              <strong>{tr.to_user_id === currentUserId ? 'you' : tr.to_name}</strong>{' '}
+              <span className="mono tabular" style={{ fontWeight: 700 }}>
+                {formatMinor(tr.amount_minor, groupCurrency)}
               </span>
-            );
-          })}
+            </span>
+          ))}
           {ledger.balances
             .filter((b) => b.balance_minor === 0)
             .map((b) => (
