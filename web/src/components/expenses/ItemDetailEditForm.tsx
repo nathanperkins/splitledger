@@ -81,10 +81,14 @@ interface ItemDetailEditFormProps {
   editAmountMinor: number | null;
   editDiffersFromSnapshot: boolean;
   revertNotice: string;
+  draftReviewNotice?: string;
+  draftReviewNoticeIsConflict?: boolean;
+  isReviewingDraft?: boolean;
   preview: EditPreviewResponse | null;
   previewNote: string;
   onRevertToSettled: () => void;
   onSubmit: (e: FormEvent) => void;
+  onSaveDraft?: () => void;
   onRequestCancel: () => void;
 }
 
@@ -140,10 +144,14 @@ export function ItemDetailEditForm({
   editAmountMinor,
   editDiffersFromSnapshot,
   revertNotice,
+  draftReviewNotice = '',
+  draftReviewNoticeIsConflict = false,
+  isReviewingDraft = false,
   preview,
   previewNote,
   onRevertToSettled,
   onSubmit,
+  onSaveDraft,
   onRequestCancel,
 }: ItemDetailEditFormProps) {
   return (
@@ -163,6 +171,15 @@ export function ItemDetailEditForm({
           </div>
         )}
       </div>
+
+      {draftReviewNotice && (
+        <div
+          className={`alert ${draftReviewNoticeIsConflict ? 'alert-warn' : 'alert-ok'}`}
+          role="status"
+        >
+          {draftReviewNotice}
+        </div>
+      )}
 
       {revertNotice && (
         <p
@@ -515,13 +532,21 @@ export function ItemDetailEditForm({
         <button type="button" className="btn btn-sm" disabled={saving} onClick={onRequestCancel}>
           Cancel
         </button>
-        <button
-          type="submit"
-          className="btn btn-primary btn-sm"
-          disabled={offline || saving}
-          title={offline ? 'Requires an internet connection' : undefined}
-        >
-          {saving ? 'Saving…' : 'Save Changes'}
+        {!offline && onSaveDraft && (
+          <button type="button" className="btn btn-sm" disabled={saving} onClick={onSaveDraft}>
+            {isReviewingDraft ? 'Update Draft' : 'Save as Draft'}
+          </button>
+        )}
+        <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+          {offline
+            ? isReviewingDraft
+              ? 'Update Edit Draft'
+              : 'Save Edit Draft'
+            : saving
+              ? 'Saving…'
+              : isReviewingDraft
+                ? 'Post Changes'
+                : 'Save Changes'}
         </button>
       </div>
     </form>

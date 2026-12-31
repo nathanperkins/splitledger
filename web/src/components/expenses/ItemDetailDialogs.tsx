@@ -6,6 +6,7 @@ import {
   type RefundDTO,
 } from '../../api/client';
 import { formatRefundTitle } from '../../lib/expenseLabel';
+import type { LocalRefundDraft } from '../../lib/localDrafts';
 import { formatMinor, type SupportedCurrency } from '../../lib/money';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ConfirmDialog, DiscardChangesDialog } from '../ui/ConfirmDialog';
@@ -38,9 +39,13 @@ interface ItemDetailDialogsProps {
   linkedRuleId: string;
   linkedRuleTitle: string;
   offline: boolean;
+  offlineSummaryFallback?: boolean;
   addRefundOpen: boolean;
   onCloseAddRefund: () => void;
   onRefundCreated: () => void;
+  onSaveRefundDraft?: (
+    draft: LocalRefundDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
   convertToRefundOpen: boolean;
   onCloseConvertToRefund: () => void;
   onMutated: () => void;
@@ -56,6 +61,7 @@ interface ItemDetailDialogsProps {
   mutatingDelete: boolean;
   deleteExpenseError: string;
   onConfirmDeleteExpense: () => void;
+  onSaveDeleteDraft?: () => void;
   onCancelDeleteExpense: () => void;
   pendingDeleteRefund: ExpenseDetailDTO['refunds'][number] | null;
   mutatingRefundIds: Set<string>;
@@ -96,9 +102,11 @@ export function ItemDetailDialogs({
   linkedRuleId,
   linkedRuleTitle,
   offline,
+  offlineSummaryFallback = false,
   addRefundOpen,
   onCloseAddRefund,
   onRefundCreated,
+  onSaveRefundDraft,
   convertToRefundOpen,
   onCloseConvertToRefund,
   onMutated,
@@ -111,6 +119,7 @@ export function ItemDetailDialogs({
   mutatingDelete,
   deleteExpenseError,
   onConfirmDeleteExpense,
+  onSaveDeleteDraft,
   onCancelDeleteExpense,
   pendingDeleteRefund,
   mutatingRefundIds,
@@ -153,6 +162,9 @@ export function ItemDetailDialogs({
             expense={detail}
             members={members}
             currentUserId={currentUserId}
+            offline={offline}
+            offlineSummaryFallback={offlineSummaryFallback}
+            onSaveDraft={onSaveRefundDraft}
             onCreated={onRefundCreated}
           />
         </LazyBoundary>
@@ -211,27 +223,29 @@ export function ItemDetailDialogs({
 
       <ConfirmDialog
         open={confirmDeleteExpenseOpen && !isDeleted}
-        title="Delete expense?"
+        title={offline ? 'Save delete draft?' : 'Delete expense?'}
         description={
           <>
-            Delete <strong>{expenseTitle}</strong> (
-            {formatMinor(detail.amount_minor, groupCurrency)})?{' '}
-            {detail.latest_snapshot || detail.settlement_status === 'settled'
-              ? 'Because this expense is already settled, deleting it will create an adjustment/reversal in the open cycle.'
-              : detail.settlement_status === 'partially_settled'
-                ? 'Because this expense is partially settled, deleting it will create an adjustment/reversal in the open cycle.'
-                : 'This will remove the expense and update group balances.'}{' '}
-            You can restore it afterwards.
+            {offline ? 'Stage deletion of ' : 'Delete '}
+            <strong>{expenseTitle}</strong> ({formatMinor(detail.amount_minor, groupCurrency)})?{' '}
+            {offline
+              ? 'Nothing is deleted until you review live status and confirm online.'
+              : detail.latest_snapshot || detail.settlement_status === 'settled'
+                ? 'Because this expense is already settled, deleting it will create an adjustment/reversal in the open cycle.'
+                : detail.settlement_status === 'partially_settled'
+                  ? 'Because this expense is partially settled, deleting it will create an adjustment/reversal in the open cycle.'
+                  : 'This will remove the expense and update group balances.'}{' '}
+            {!offline && 'You can restore it afterwards.'}
           </>
         }
-        confirmLabel="Delete Expense"
+        confirmLabel={offline ? 'Save Delete Draft' : 'Delete Expense'}
         confirmVariant="danger"
         busy={mutatingDelete}
         busyLabel="Deleting…"
-        confirmDisabled={offline}
-        confirmDisabledTitle="Requires an internet connection"
+        secondaryLabel={!offline && onSaveDeleteDraft ? 'Save as Draft' : undefined}
+        onSecondary={!offline ? onSaveDeleteDraft : undefined}
         error={deleteExpenseError}
-        onConfirm={onConfirmDeleteExpense}
+        onConfirm={offline && onSaveDeleteDraft ? onSaveDeleteDraft : onConfirmDeleteExpense}
         onCancel={onCancelDeleteExpense}
       />
 

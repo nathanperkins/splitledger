@@ -10,6 +10,16 @@ import {
 } from '../../api/client';
 import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
 import { clearAllExpenseDrafts } from '../../lib/expenseDraft';
+import {
+  clearOtherUsersLocalDrafts,
+  clearUserLocalDrafts,
+  countLocalDrafts,
+  type LocalDraftItem,
+} from '../../lib/localDrafts';
+import {
+  clearOtherUsersOfflineExpenseCaches,
+  clearUserOfflineExpenseCache,
+} from '../../lib/offlineExpenseCache';
 import { clearOfflineSnapshot, isNetworkError, loadOfflineSnapshot } from '../../lib/offlineCache';
 import {
   clearUserOfflineQueue,
@@ -44,6 +54,8 @@ interface UseGroupBootstrapParams {
   offlineAuthPausedRef: MutableRefObject<boolean>;
   setOfflineQueue: (items: QueuedExpenseItem[]) => void;
   setEditingQueuedItem: (item: QueuedExpenseItem | null) => void;
+  setLocalDrafts: (items: LocalDraftItem[]) => void;
+  clearLocalDraftReviews: () => void;
   currentUserId: string | null;
   currentUserIdRef: MutableRefObject<string | null>;
   activeGroupIdRef: MutableRefObject<string | null>;
@@ -101,6 +113,8 @@ export function useGroupBootstrap({
   offlineAuthPausedRef,
   setOfflineQueue,
   setEditingQueuedItem,
+  setLocalDrafts,
+  clearLocalDraftReviews,
   currentUserId,
   currentUserIdRef,
   activeGroupIdRef,
@@ -142,6 +156,7 @@ export function useGroupBootstrap({
 }: UseGroupBootstrapParams) {
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signOutUnsyncedCount, setSignOutUnsyncedCount] = useState(0);
+  const [signOutDraftCount, setSignOutDraftCount] = useState(0);
   const [signOutBusy, setSignOutBusy] = useState(false);
 
   // Initial auth + maintenance bootstrap: single 200 OK session probe avoids 401/403 console errors.
@@ -187,6 +202,7 @@ export function useGroupBootstrap({
           setOfflineRetrying(false);
           clearOfflineSnapshot();
           clearAllExpenseDrafts();
+          clearOtherUsersOfflineExpenseCaches(null);
           setAuth({
             kind: 'signed_out',
             devUsers,
@@ -264,11 +280,19 @@ export function useGroupBootstrap({
       resetLiveRefreshForAuthChange();
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
+      if (currentUserIdRef.current) {
+        clearUserOfflineExpenseCache(currentUserIdRef.current);
+      } else {
+        clearOtherUsersOfflineExpenseCaches(null);
+      }
       setOfflineSnapshotSavedAt(null);
       setEditingQueuedItem(null);
+      clearLocalDraftReviews();
       onUnauthorizedCloseAddExpense();
     });
   }, [
+    clearLocalDraftReviews,
+    currentUserIdRef,
     offlineAuthPausedRef,
     onUnauthorizedCloseAddExpense,
     resetLiveRefreshForAuthChange,
@@ -541,6 +565,8 @@ export function useGroupBootstrap({
       setSharedReceiptFiles(undefined);
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
+      clearOtherUsersLocalDrafts(switched.id);
+      clearOtherUsersOfflineExpenseCaches(switched.id);
       setOfflineSnapshotSavedAt(null);
       if (isSwitchingUser) {
         clearShareIntake();
@@ -585,10 +611,16 @@ export function useGroupBootstrap({
     setSignOutConfirmOpen(false);
     if (options?.discardQueue && uid) {
       clearUserOfflineQueue(uid);
+      clearUserLocalDrafts(uid);
+    }
+    if (uid) {
+      clearUserOfflineExpenseCache(uid);
     }
     offlineAuthPausedRef.current = false;
     setOfflineQueue([]);
     setEditingQueuedItem(null);
+    setLocalDrafts([]);
+    clearLocalDraftReviews();
     switchSeqRef.current += 1;
     closeAllShellDialogsForLogout();
     clearShareIntake();
@@ -620,9 +652,11 @@ export function useGroupBootstrap({
     const uid = currentUserIdRef.current;
     if (uid) {
       const freshCount = countOfflineQueue(uid);
-      if (freshCount > 0) {
+      const freshDraftCount = countLocalDrafts(uid);
+      if (freshCount > 0 || freshDraftCount > 0) {
         setAuthError('');
         setSignOutUnsyncedCount(freshCount);
+        setSignOutDraftCount(freshDraftCount);
         setSignOutConfirmOpen(true);
         return;
       }
@@ -634,6 +668,7 @@ export function useGroupBootstrap({
     signOutConfirmOpen,
     setSignOutConfirmOpen,
     signOutUnsyncedCount,
+    signOutDraftCount,
     signOutBusy,
     handleDevSwitch,
     performLogout,

@@ -165,10 +165,13 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         expect(page.get_by_role("button", name="Edit", exact=True)).to_be_enabled(timeout=10_000)
         context.set_offline(True)
         expect(
-            page.get_by_text("Offline — reconnect to edit, comment, or modify this expense.")
+            page.get_by_text(
+                "Offline (cached details) — comments, reactions, and receipts require a connection. You can still draft an edit, refund, or delete."
+            )
         ).to_be_visible(timeout=10_000)
-        expect(page.get_by_role("button", name="Edit", exact=True)).to_be_disabled()
-        expect(page.get_by_role("button", name="Delete", exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="Draft Refund", exact=True)).to_be_enabled()
+        expect(page.get_by_role("button", name="Draft Edit", exact=True)).to_be_enabled()
+        expect(page.get_by_role("button", name="Draft Delete", exact=True)).to_be_enabled()
         page.locator("#detail-comment-input").fill("Offline draft comment")
         expect(page.get_by_role("button", name="Post", exact=True)).to_be_disabled()
         expect(page.get_by_text("Offline — reconnect to post your comment.")).to_be_visible()
@@ -182,9 +185,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_text("Local Dev Sign-In")).to_be_visible(timeout=10_000)
         leftover = page.evaluate(
-            "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:offline_snapshot_v1') || k.startsWith('splitledger:expense_draft_v1:'))"
+            "() => Object.keys(localStorage).filter(k => k.startsWith('splitledger:offline_snapshot_v1') || k.startsWith('splitledger:expense_draft_v1:') || k.startsWith('splitledger:offline_expense_cache_v1:'))"
         )
-        assert leftover == [], f"expected offline snapshot & drafts cleared on sign-out, got {leftover}"
+        assert leftover == [], f"expected offline snapshot, drafts & expense cache cleared on sign-out, got {leftover}"
 
         context.close()
         browser.close()

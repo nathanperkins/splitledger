@@ -9,6 +9,7 @@ import type {
 } from '../../api/client';
 import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
+import { LocalDraftsSection } from '../ledger/LocalDraftsSection';
 import { PendingSyncSection } from '../ledger/PendingSyncSection';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { AppTabBar } from './AppShellChrome';
@@ -17,6 +18,7 @@ import type { useAppNavigation } from './useAppNavigation';
 import type { useGroupActions } from './useGroupActions';
 import type { useGroupSecondaryData } from './useGroupSecondaryData';
 import type { useLedgerData } from './useLedgerData';
+import type { useLocalDrafts } from './useLocalDrafts';
 import type { useOfflineSync } from './useOfflineSync';
 import type { useSpendingNavigation } from './useSpendingNavigation';
 
@@ -78,6 +80,7 @@ interface AppMainContentProps {
   syncedImportDrafts: ImportDraftSummaryDTO[];
   activeGroupCurrency: string;
   activeGroupQueuedItems: ReturnType<typeof useOfflineSync>['offlineQueue'];
+  activeGroupLocalDrafts: ReturnType<typeof useLocalDrafts>['localDrafts'];
   hasFinancialHistory: boolean;
   expenseDetailRefreshTick: number;
   refreshTick: number;
@@ -93,6 +96,7 @@ interface AppMainContentProps {
   secondaryData: ReturnType<typeof useGroupSecondaryData>;
   actions: ReturnType<typeof useGroupActions>;
   offlineSync: ReturnType<typeof useOfflineSync>;
+  localDrafts: ReturnType<typeof useLocalDrafts>;
   onOpenNewGroup: () => void;
   onOpenAddExpense: () => void;
   onOpenScanReceipt: () => void;
@@ -127,6 +131,7 @@ export function AppMainContent({
   syncedImportDrafts,
   activeGroupCurrency,
   activeGroupQueuedItems,
+  activeGroupLocalDrafts,
   hasFinancialHistory,
   expenseDetailRefreshTick,
   refreshTick,
@@ -142,6 +147,7 @@ export function AppMainContent({
   secondaryData,
   actions,
   offlineSync,
+  localDrafts,
   onOpenNewGroup,
   onOpenAddExpense,
   onOpenScanReceipt,
@@ -159,6 +165,23 @@ export function AppMainContent({
   const { groupSuggestions, spending, spendingLoading, spendingError, recurringLoading } =
     secondaryData;
   const { knownTags, knownCategories } = ledgerData;
+  const hasSyncedGroup = Boolean(syncedGroup);
+
+  // Warm ItemDetailView and AddRefundDialog chunks while online so drafting works offline.
+  useEffect(() => {
+    if (!hasSyncedGroup || isOffline) {
+      return;
+    }
+    const prefetch = () => {
+      itemDetailViewLazy.prefetch();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetch, { timeout: 3500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetch, 1800);
+    return () => window.clearTimeout(timer);
+  }, [hasSyncedGroup, isOffline]);
 
   return (
     <main className="stack-md">
@@ -219,7 +242,10 @@ export function AppMainContent({
             currentUserId={user.id}
             currentUserName={user.name}
             backLabel={nav.expenseBackLabel}
-            onBack={nav.handleBackFromExpense}
+            onBack={() => {
+              localDrafts.setActiveEditReview(null);
+              nav.handleBackFromExpense();
+            }}
             onDuplicate={onDuplicateExpense}
             onOpenRecurring={(rid) =>
               nav.handleOpenRecurring(rid, {
@@ -232,6 +258,13 @@ export function AppMainContent({
             refreshTick={refreshTick}
             onEditingChange={onInlineEditChange}
             offline={isOffline}
+            cachedLedger={syncedLedger}
+            reviewingEditDraft={localDrafts.activeEditReview}
+            onClearReviewingEditDraft={() => localDrafts.setActiveEditReview(null)}
+            onSaveRefundDraft={localDrafts.handleSaveDraft}
+            onSaveEditDraft={localDrafts.handleSaveDraft}
+            onSaveDeleteDraft={localDrafts.handleSaveDraft}
+            onDraftPosted={localDrafts.handleDraftPosted}
           />
         </LazyBoundary>
       ) : nav.selectedCheckpointId && syncedGroup ? (
@@ -316,6 +349,7 @@ export function AppMainContent({
               currentUserId={user.id}
               readOnlyOffline={isOffline}
               pendingSyncCount={activeGroupQueuedItems.length}
+              localDraftCount={activeGroupLocalDrafts.length}
               onAddExpense={onOpenAddExpense}
               onScanReceipt={onOpenScanReceipt}
               onSettleUp={onOpenSettleUp}
@@ -344,6 +378,16 @@ export function AppMainContent({
                   onRetryItem={offlineSync.handleRetryQueuedItem}
                   onRetryAll={() => offlineSync.handleRetryAllQueued(syncedGroup.id)}
                   onDiscard={offlineSync.handleDiscardQueuedItem}
+                />
+              )}
+              {syncedGroup && activeGroupLocalDrafts.length > 0 && (
+                <LocalDraftsSection
+                  items={activeGroupLocalDrafts}
+                  online={isBrowserOnline && !offlineSnapshotSavedAt}
+                  reviewingId={localDrafts.reviewingDraftId}
+                  reviewErrors={localDrafts.reviewErrors}
+                  onReview={(item) => void localDrafts.handleReviewDraft(item)}
+                  onDiscard={(item) => localDrafts.handleDiscardDraft(item.id)}
                 />
               )}
               {syncedGroup && syncedLedger ? (

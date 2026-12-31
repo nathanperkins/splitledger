@@ -15,6 +15,7 @@ import {
   parseDecimalToMinor,
   type SupportedCurrency,
 } from '../../lib/money';
+import type { LocalExpenseDraft } from '../../lib/localDrafts';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import type { RecurringFrequency } from '../../lib/recurring';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
@@ -42,6 +43,7 @@ export interface UseAddExpenseFormParams {
   currentUserId: string;
   duplicateExpense: ExpenseDetailDTO | null;
   editingQueuedItem: QueuedExpenseItem | null;
+  editingLocalDraft?: LocalExpenseDraft | null;
   readOnlyOffline: boolean;
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -52,17 +54,20 @@ export function useAddExpenseForm({
   currentUserId,
   duplicateExpense,
   editingQueuedItem,
+  editingLocalDraft = null,
   readOnlyOffline,
   onSubmittingChange,
   onDirtyChange,
 }: UseAddExpenseFormParams) {
   const groupCurrency = normalizeCurrency(group.currency);
-  const queuedPayload = editingQueuedItem?.payload ?? null;
+  const seedItem: Pick<QueuedExpenseItem, 'payload' | 'fxPending'> | null =
+    editingQueuedItem ?? editingLocalDraft;
+  const queuedPayload = seedItem?.payload ?? null;
   const [pendingDraft, setPendingDraft] = useState<ExpenseDraftPayload | null>(() =>
-    duplicateExpense || editingQueuedItem ? null : loadExpenseDraft(currentUserId, group.id),
+    duplicateExpense || seedItem ? null : loadExpenseDraft(currentUserId, group.id),
   );
   const [prefill] = useState(() => {
-    if (!duplicateExpense || editingQueuedItem) {
+    if (!duplicateExpense || seedItem) {
       return null;
     }
     const defaultSplitMode = (
@@ -85,9 +90,7 @@ export function useAddExpenseForm({
     );
   });
   const [queuedSplitInit] = useState(() =>
-    editingQueuedItem
-      ? buildSplitDraftFromQueuedPayload(editingQueuedItem, group, groupCurrency)
-      : null,
+    seedItem ? buildSplitDraftFromQueuedPayload(seedItem, group, groupCurrency) : null,
   );
   const initialQueuedCurrency = queuedPayload
     ? normalizeCurrency(queuedPayload.currency ?? groupCurrency)
@@ -124,9 +127,9 @@ export function useAddExpenseForm({
   );
   const [manualRate, setManualRate] = useState(() => queuedPayload?.fx_rate ?? '');
   const [fetchRateOnSync, setFetchRateOnSync] = useState(() => {
-    if (editingQueuedItem) {
+    if (seedItem) {
       return Boolean(
-        editingQueuedItem.fxPending ||
+        seedItem.fxPending ||
         (!queuedPayload?.fx_rate &&
           initialQueuedCurrency &&
           initialQueuedCurrency !== groupCurrency),
@@ -401,7 +404,7 @@ export function useAddExpenseForm({
 
   // Persist new-expense drafts with debounce; never overwrite an existing prompt until the user edits.
   useEffect(() => {
-    if (duplicateExpense || editingQueuedItem || !isDirtyDraft) {
+    if (duplicateExpense || editingQueuedItem || editingLocalDraft || !isDirtyDraft) {
       return;
     }
     if (pendingDraft) {
@@ -416,6 +419,7 @@ export function useAddExpenseForm({
   }, [
     duplicateExpense,
     editingQueuedItem,
+    editingLocalDraft,
     isDirtyDraft,
     currentSnapshot,
     moreOptionsOpen,
@@ -425,7 +429,7 @@ export function useAddExpenseForm({
   ]);
 
   useEffect(() => {
-    if (duplicateExpense || editingQueuedItem) {
+    if (duplicateExpense || editingQueuedItem || editingLocalDraft) {
       return;
     }
     const flush = () => {
@@ -444,7 +448,7 @@ export function useAddExpenseForm({
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [duplicateExpense, editingQueuedItem, currentUserId, group.id]);
+  }, [duplicateExpense, editingQueuedItem, editingLocalDraft, currentUserId, group.id]);
 
   useEffect(() => {
     mountedRef.current = true;

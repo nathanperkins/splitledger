@@ -317,14 +317,8 @@ export function ItemDetailHeader({
         {!isEditing && !(isDeleted && convertedRefundId) && (
           <div className="detail-actions">
             {!isDeleted && !isFullyRefunded && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={onOpenAddRefund}
-              >
-                Add Refund
+              <button type="button" className="btn btn-sm" onClick={onOpenAddRefund}>
+                {offline ? 'Draft Refund' : 'Add Refund'}
               </button>
             )}
             {!isDeleted && onDuplicate && (
@@ -333,21 +327,15 @@ export function ItemDetailHeader({
               </button>
             )}
             {!isDeleted && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={onStartEdit}
-              >
-                Edit
+              <button type="button" className="btn btn-sm" onClick={onStartEdit}>
+                {offline ? 'Draft Edit' : 'Edit'}
               </button>
             )}
             <button
               type="button"
               className={`btn btn-sm ${isDeleted ? 'btn-primary' : 'btn-danger'}`}
-              disabled={offline || mutatingDelete}
-              title={offline ? 'Requires an internet connection' : undefined}
+              disabled={(isDeleted && offline) || mutatingDelete}
+              title={isDeleted && offline ? 'Requires an internet connection' : undefined}
               onClick={() => {
                 if (isDeleted) {
                   onDeleteOrRestore();
@@ -356,7 +344,13 @@ export function ItemDetailHeader({
                 }
               }}
             >
-              {mutatingDelete ? 'Working…' : isDeleted ? 'Restore' : 'Delete'}
+              {mutatingDelete
+                ? 'Working…'
+                : isDeleted
+                  ? 'Restore'
+                  : offline
+                    ? 'Draft Delete'
+                    : 'Delete'}
             </button>
           </div>
         )}

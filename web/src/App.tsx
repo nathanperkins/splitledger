@@ -75,6 +75,7 @@ export function App() {
     applyLiveRefreshNow,
     notificationBadges,
     offlineSync,
+    localDrafts,
     spendingNav,
     shareIntake,
     secondaryData,
@@ -122,10 +123,14 @@ export function App() {
   const activeGroupQueuedItems = syncedGroup
     ? offlineSync.offlineQueue.filter((item) => item.groupId === syncedGroup.id)
     : [];
+  const activeGroupLocalDrafts = syncedGroup
+    ? localDrafts.localDrafts.filter((item) => item.groupId === syncedGroup.id)
+    : [];
   const signOutConfirmDialog = (
     <OfflineSignOutConfirmDialog
       open={bootstrap.signOutConfirmOpen}
       unsyncedCount={bootstrap.signOutUnsyncedCount}
+      draftCount={bootstrap.signOutDraftCount}
       busy={bootstrap.signOutBusy}
       error={authError}
       onCancel={() => {
@@ -307,6 +312,7 @@ export function App() {
         syncedImportDrafts={syncedImportDrafts}
         activeGroupCurrency={activeGroupCurrency}
         activeGroupQueuedItems={activeGroupQueuedItems}
+        activeGroupLocalDrafts={activeGroupLocalDrafts}
         hasFinancialHistory={hasFinancialHistory}
         expenseDetailRefreshTick={dialogs.expenseDetailRefreshTick}
         refreshTick={refreshTick}
@@ -322,13 +328,18 @@ export function App() {
         secondaryData={secondaryData}
         actions={actions}
         offlineSync={offlineSync}
+        localDrafts={localDrafts}
         onOpenNewGroup={() => dialogs.setNewGroupOpen(true)}
         onOpenAddExpense={() => {
           offlineSync.setEditingQueuedItem(null);
+          localDrafts.setActiveExpenseDraft(null);
           dialogs.openNewExpense();
         }}
         onOpenScanReceipt={dialogs.openScanReceipt}
-        onOpenSettleUp={() => dialogs.setSettleUpOpen(true)}
+        onOpenSettleUp={() => {
+          localDrafts.setActiveSettlementDraft(null);
+          dialogs.setSettleUpOpen(true);
+        }}
         onOpenInvitePartner={() => dialogs.setInvitePartnerOpen(true)}
         onOpenAddMember={() => dialogs.setAddMemberOpen(true)}
         onDuplicateExpense={dialogs.openDuplicateExpense}
@@ -374,8 +385,10 @@ export function App() {
         groupSuggestions={secondaryData.groupSuggestions}
         knownTags={ledgerData.knownTags}
         isOffline={isOffline}
+        offlineSnapshotSavedAt={offlineSnapshotSavedAt}
         actions={actions}
         dialogs={dialogs}
+        localDrafts={localDrafts}
         onCloseScanReceipt={() => {
           dialogs.setScanReceiptOpen(false);
           setSharedReceiptFiles(undefined);
@@ -393,6 +406,7 @@ export function App() {
           dialogs.setAddExpenseOpen(false);
           dialogs.setDuplicateExpense(null);
           offlineSync.setEditingQueuedItem(null);
+          localDrafts.setActiveExpenseDraft(null);
         }}
         editingQueuedItem={offlineSync.editingQueuedItem}
         onExpenseCreated={(created) => {
@@ -401,6 +415,7 @@ export function App() {
           dialogs.setAddExpenseOpen(false);
           dialogs.setDuplicateExpense(null);
           offlineSync.setEditingQueuedItem(null);
+          localDrafts.setActiveExpenseDraft(null);
           bumpMutationRefresh();
           if (wasDuplicate && activeGroupIdRef.current) {
             const gid = activeGroupIdRef.current;

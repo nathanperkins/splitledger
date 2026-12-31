@@ -38,6 +38,7 @@ export type {
   CreateExpenseInput,
   CreateRecurringInput,
   CreateRefundInput,
+  CreateSettlementInput,
   DefaultSplitConfigDTO,
   DuplicateMatchDTO,
   EditPreviewResponse,

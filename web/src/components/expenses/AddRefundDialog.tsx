@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   api,
-  type CreateRefundInput,
   type ExpenseDetailDTO,
   type GroupMemberDTO,
   type ReceiptAttachmentDTO,
   type ScanRefundReceiptResponse,
 } from '../../api/client';
-import { todayPlainDate } from '../../lib/dates';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { resetFieldAriaInvalid } from '../../lib/formValidation';
+import type { LocalRefundDraft } from '../../lib/localDrafts';
 import {
   currencyExponent,
   currencyInputMode,
@@ -18,24 +17,28 @@ import {
   minorToInputValue,
   formatMinor,
   normalizeCurrency,
-  parseDecimalToMinor,
 } from '../../lib/money';
 import { applyRefundReceiptScan } from '../../lib/refundReceiptDraft';
 import {
-  computeFullRefundPreview,
   computeItemsRefundPreview,
-  computeProportionalRefundPreview,
   computeRemainingRefundableMinor,
   computeSingleItemDefaultMinor,
   type RefundPreviewResult,
 } from '../../lib/refunds';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
+import {
+  buildCreateRefundPayload,
+  buildInitialRefundDraftState,
+  buildRefundDraftRecord,
+  computeRefundPreview,
+  RefundDraftReviewBanner,
+  serializeRefundForm,
+  type RefundMode,
+  type RefundStatus,
+} from './refundDraftHelpers';
 import { RefundReceiptSection } from './RefundReceiptSection';
 import { RefundCreditPreview, RefundParentSummary } from './RefundSummaryPanels';
-
-type RefundMode = 'items' | 'full' | 'proportional' | 'custom';
-type RefundStatus = 'confirmed' | 'pending';
 
 interface AddRefundDialogProps {
   open: boolean;
@@ -45,6 +48,11 @@ interface AddRefundDialogProps {
   members: GroupMemberDTO[];
   currentUserId: string;
   onCreated: () => void;
+  offline?: boolean;
+  offlineSummaryFallback?: boolean;
+  draft?: LocalRefundDraft | null;
+  onSaveDraft?: (draft: LocalRefundDraft) => { ok: true } | { ok: false; error: string } | void;
+  onDraftPosted?: (draftId: string) => void;
 }
 
 export function AddRefundDialog({
@@ -55,6 +63,11 @@ export function AddRefundDialog({
   members,
   currentUserId,
   onCreated,
+  offline = false,
+  offlineSummaryFallback = false,
+  draft = null,
+  onSaveDraft,
+  onDraftPosted,
 }: AddRefundDialogProps) {
   const currency = normalizeCurrency(expense.currency);
   const [isDirty, setIsDirty] = useState(false);
@@ -85,7 +98,7 @@ export function AddRefundDialog({
           setConfirmDiscardOpen(false);
           onClose();
         }}
-        title="Add Refund"
+        title={draft ? (offline ? 'Edit Refund Draft' : 'Review Refund Draft') : 'Add Refund'}
         subtitle={`${expense.icon ? `${expense.icon} ` : ''}${formatExpenseTitle(expense.payee, expense.description)} · ${formatMinor(expense.amount_minor, currency)}`}
         wide
       >
@@ -94,6 +107,24 @@ export function AddRefundDialog({
           expense={expense}
           members={members}
           currentUserId={currentUserId}
+          offline={offline}
+          offlineSummaryFallback={offlineSummaryFallback}
+          draft={draft}
+          onSaveDraft={
+            onSaveDraft
+              ? (nextDraft) => {
+                  const res = onSaveDraft(nextDraft);
+                  if (!res || res.ok) {
+                    setIsDirty(false);
+                    setSubmitting(false);
+                    setConfirmDiscardOpen(false);
+                    onClose();
+                  }
+                  return res;
+                }
+              : undefined
+          }
+          onDraftPosted={onDraftPosted}
           onDirtyChange={setIsDirty}
           onSubmittingChange={setSubmitting}
           onCancel={requestClose}
@@ -123,6 +154,11 @@ function AddRefundForm({
   expense,
   members,
   currentUserId,
+  offline,
+  offlineSummaryFallback,
+  draft,
+  onSaveDraft,
+  onDraftPosted,
   onDirtyChange,
   onSubmittingChange,
   onCancel,
@@ -132,6 +168,11 @@ function AddRefundForm({
   expense: ExpenseDetailDTO;
   members: GroupMemberDTO[];
   currentUserId: string;
+  offline: boolean;
+  offlineSummaryFallback: boolean;
+  draft: LocalRefundDraft | null;
+  onSaveDraft?: (draft: LocalRefundDraft) => { ok: true } | { ok: false; error: string } | void;
+  onDraftPosted?: (draftId: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
@@ -153,74 +194,24 @@ function AddRefundForm({
     [expense],
   );
 
-  const initialMode: RefundMode = hasRefundableItems
-    ? 'items'
-    : !hasActiveRefunds
-      ? 'full'
-      : 'proportional';
-
-  const [mode, setMode] = useState<RefundMode>(initialMode);
-  const [status, setStatus] = useState<RefundStatus>('confirmed');
-  const [receivedBy, setReceivedBy] = useState(expense.paid_by_user_id);
-  const [refundDate, setRefundDate] = useState(() => todayPlainDate());
-  const [description, setDescription] = useState('');
-  const [note, setNote] = useState('');
-
-  // Items mode state
-  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
-  const [itemQtys, setItemQtys] = useState<Record<string, number>>(() =>
-    Object.fromEntries(expense.refundable_items.map((it) => [it.expense_item_id, 1])),
-  );
-  const [itemsAmountDollars, setItemsAmountDollars] = useState('');
-  const [itemsAmountOverridden, setItemsAmountOverridden] = useState(false);
-
-  // Proportional / Custom mode state
-  const [amountDollars, setAmountDollars] = useState('');
-  const [customCredits, setCustomCredits] = useState<Record<string, string>>(() =>
-    Object.fromEntries(members.map((m) => [m.id, '0.00'])),
-  );
-
+  const [init] = useState(() => buildInitialRefundDraftState(expense, members, currency, draft));
+  const [mode, setMode] = useState<RefundMode>(init.mode);
+  const [status, setStatus] = useState<RefundStatus>(init.status);
+  const [receivedBy, setReceivedBy] = useState(init.receivedBy);
+  const [refundDate, setRefundDate] = useState(init.refundDate);
+  const [description, setDescription] = useState(init.description);
+  const [note, setNote] = useState(init.note);
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>(init.checkedItems);
+  const [itemQtys, setItemQtys] = useState<Record<string, number>>(init.itemQtys);
+  const [itemsAmountDollars, setItemsAmountDollars] = useState(init.itemsAmountDollars);
+  const [itemsAmountOverridden, setItemsAmountOverridden] = useState(init.itemsAmountOverridden);
+  const [amountDollars, setAmountDollars] = useState(init.amountDollars);
+  const [customCredits, setCustomCredits] = useState<Record<string, string>>(init.customCredits);
   const [receiptAttachments, setReceiptAttachments] = useState<ReceiptAttachmentDTO[]>([]);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const itemsAmountInputRef = useRef<HTMLInputElement>(null);
-
-  const serializeRefundForm = (vals: {
-    mode: RefundMode;
-    status: RefundStatus;
-    receivedBy: string;
-    refundDate: string;
-    description: string;
-    note: string;
-    checkedItems: Record<string, boolean>;
-    itemQtys: Record<string, number>;
-    itemsAmountDollars: string;
-    itemsAmountOverridden: boolean;
-    amountDollars: string;
-    customCredits: Record<string, string>;
-    receiptUris: string[];
-  }) => {
-    const selectedItemState = expense.refundable_items
-      .filter((it) => Boolean(vals.checkedItems[it.expense_item_id]))
-      .map((it) => [it.expense_item_id, vals.itemQtys[it.expense_item_id] ?? 1]);
-    return JSON.stringify({
-      mode: vals.mode,
-      status: vals.status,
-      receivedBy: vals.receivedBy,
-      refundDate: vals.refundDate,
-      description: vals.description,
-      note: vals.note,
-      selectedItemState,
-      itemsAmountDollars: vals.itemsAmountDollars,
-      itemsAmountOverridden: vals.itemsAmountOverridden,
-      amountDollars: vals.amountDollars,
-      receiptUris: vals.receiptUris,
-      customCredits: Object.keys(vals.customCredits)
-        .sort()
-        .map((k) => [k, (vals.customCredits[k] ?? '').trim()]),
-    });
-  };
 
   const receiptUris = useMemo(
     () => receiptAttachments.map((a) => a.receipt_uri),
@@ -241,8 +232,8 @@ function AddRefundForm({
     customCredits,
     receiptUris,
   };
-  const [initialSnapshot] = useState(() => serializeRefundForm(formSnapshotVals));
-  const currentSnapshot = serializeRefundForm(formSnapshotVals);
+  const [initialSnapshot] = useState(() => serializeRefundForm(expense, formSnapshotVals));
+  const currentSnapshot = serializeRefundForm(expense, formSnapshotVals);
 
   useEffect(() => {
     onDirtyChange(currentSnapshot !== initialSnapshot);
@@ -310,151 +301,109 @@ function AddRefundForm({
     syncItemsDefaultAmount(nextChecked, nextQtys);
   };
 
-  const preview: RefundPreviewResult = useMemo(() => {
-    if (mode === 'full') {
-      return computeFullRefundPreview(expense);
-    }
-    if (mode === 'items') {
-      const parsedOverride = itemsAmountOverridden
-        ? parseDecimalToMinor(itemsAmountDollars, currency)
-        : null;
-      if (itemsAmountOverridden && (parsedOverride === null || parsedOverride <= 0)) {
-        const base = computeItemsRefundPreview(expense, selectedItems, null);
-        return {
-          ...base,
-          amountMinor: 0,
-          error: `Enter a valid final refund amount greater than ${zeroStr}.`,
-        };
-      }
-      return computeItemsRefundPreview(expense, selectedItems, parsedOverride);
-    }
-    if (mode === 'proportional') {
-      const parsed = parseDecimalToMinor(amountDollars, currency);
-      return computeProportionalRefundPreview(expense, parsed);
-    }
-    // Custom mode
-    const parsedTotal = parseDecimalToMinor(amountDollars, currency);
-    if (parsedTotal === null || parsedTotal <= 0) {
-      return {
-        amountMinor: 0,
-        defaultAmountMinor: 0,
+  const preview: RefundPreviewResult = useMemo(
+    () =>
+      computeRefundPreview({
+        mode,
+        expense,
+        selectedItems,
+        itemsAmountDollars,
+        itemsAmountOverridden,
+        amountDollars,
+        customCredits,
+        members,
         remainingRefundableMinor,
-        creditedByUser: {},
-        itemAmounts: {},
-        error: `Enter a refund amount greater than ${zeroStr}.`,
-      };
-    }
-    if (parsedTotal > remainingRefundableMinor) {
-      return {
-        amountMinor: 0,
-        defaultAmountMinor: 0,
-        remainingRefundableMinor,
-        creditedByUser: {},
-        itemAmounts: {},
-        error: `Refund amount (${formatMinor(parsedTotal, currency)}) exceeds remaining refundable balance (${formatMinor(remainingRefundableMinor, currency)}).`,
-      };
-    }
-    const credits: Record<string, number> = {};
-    let sum = 0;
-    for (const m of members) {
-      const raw = (customCredits[m.id] ?? '').trim();
-      const c = raw === '' ? 0 : parseDecimalToMinor(raw, currency);
-      if (c === null) {
-        return {
-          amountMinor: parsedTotal,
-          defaultAmountMinor: parsedTotal,
-          remainingRefundableMinor,
-          creditedByUser: {},
-          itemAmounts: {},
-          error: `Enter a valid credit amount for ${m.name}.`,
-        };
-      }
-      credits[m.id] = c;
-      sum += c;
-    }
-    if (sum !== parsedTotal) {
-      return {
-        amountMinor: parsedTotal,
-        defaultAmountMinor: parsedTotal,
-        remainingRefundableMinor,
-        creditedByUser: credits,
-        itemAmounts: {},
-        error: `Custom credits total ${formatMinor(sum, currency)} — must equal ${formatMinor(parsedTotal, currency)}.`,
-      };
-    }
-    return {
-      amountMinor: parsedTotal,
-      defaultAmountMinor: parsedTotal,
+        currency,
+        zeroStr,
+      }),
+    [
+      mode,
+      expense,
+      selectedItems,
+      itemsAmountDollars,
+      itemsAmountOverridden,
+      amountDollars,
+      customCredits,
+      members,
       remainingRefundableMinor,
-      creditedByUser: credits,
-      itemAmounts: {},
-    };
-  }, [
-    mode,
-    expense,
-    selectedItems,
-    itemsAmountDollars,
-    itemsAmountOverridden,
-    amountDollars,
-    customCredits,
-    members,
-    remainingRefundableMinor,
-    currency,
-    zeroStr,
-  ]);
+      currency,
+      zeroStr,
+    ],
+  );
+
+  const validateAndBuildBody = () => {
+    if (remainingRefundableMinor <= 0) {
+      setError(`This expense has already been fully refunded (${zeroStr} remaining).`);
+      return null;
+    }
+    if (mode === 'full' && hasActiveRefunds) {
+      setError('Cannot create a full refund while active refunds already exist.');
+      return null;
+    }
+    if (preview.error) {
+      setError(preview.error);
+      return null;
+    }
+    return buildCreateRefundPayload({
+      mode,
+      status,
+      refundDate,
+      receivedBy,
+      description,
+      note,
+      receiptUris,
+      selectedItems,
+      itemsAmountOverridden,
+      preview,
+    });
+  };
+
+  const handleSaveAsDraft = () => {
+    if (!onSaveDraft || submitting) {
+      return;
+    }
+    setError('');
+    const body = validateAndBuildBody();
+    if (!body) {
+      return;
+    }
+    const record = buildRefundDraftRecord({
+      existingDraft: draft,
+      groupId,
+      expense,
+      currency,
+      remainingRefundableMinor,
+      offlineSummaryFallback,
+      payload: body,
+      amountMinor: preview.amountMinor,
+    });
+    const res = onSaveDraft(record);
+    if (res && !res.ok) {
+      setError(res.error);
+      return;
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting) {
       return;
     }
+    if (offline) {
+      handleSaveAsDraft();
+      return;
+    }
     setError('');
-
-    if (remainingRefundableMinor <= 0) {
-      setError(`This expense has already been fully refunded (${zeroStr} remaining).`);
+    const body = validateAndBuildBody();
+    if (!body) {
       return;
     }
-    if (mode === 'full' && hasActiveRefunds) {
-      setError('Cannot create a full refund while active refunds already exist.');
-      return;
-    }
-    if (preview.error) {
-      setError(preview.error);
-      return;
-    }
-
-    const body: CreateRefundInput = {
-      mode,
-      status,
-      refund_date: refundDate,
-      received_by_user_id: receivedBy,
-      description: description.trim() || undefined,
-      note: note.trim() || undefined,
-      ...(receiptUris.length > 0 ? { receipt_uri: receiptUris[0], receipt_uris: receiptUris } : {}),
-    };
-
-    if (mode === 'items') {
-      body.items = selectedItems.map((s) => ({
-        expense_item_id: s.expenseItemId,
-        quantity: s.quantity,
-      }));
-      if (
-        itemsAmountOverridden &&
-        preview.amountMinor > 0 &&
-        preview.amountMinor !== preview.defaultAmountMinor
-      ) {
-        body.amount_minor = preview.amountMinor;
-      }
-    } else if (mode === 'proportional') {
-      body.amount_minor = preview.amountMinor;
-    } else if (mode === 'custom') {
-      body.amount_minor = preview.amountMinor;
-      body.custom_credits = preview.creditedByUser;
-    }
-
     setSubmitting(true);
     try {
       await api.createRefund(groupId, expense.id, body);
+      if (draft) {
+        onDraftPosted?.(draft.id);
+      }
       onCreated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create refund.');
@@ -513,6 +462,16 @@ function AddRefundForm({
         </div>
       )}
 
+      <RefundDraftReviewBanner
+        offline={offline}
+        offlineSummaryFallback={offlineSummaryFallback}
+        draft={draft}
+        expense={expense}
+        remainingRefundableMinor={remainingRefundableMinor}
+        currency={currency}
+        itemsUnavailableNotice={init.itemsUnavailableNotice}
+      />
+
       <RefundParentSummary
         expense={expense}
         currency={currency}
@@ -525,17 +484,23 @@ function AddRefundForm({
         </div>
       )}
 
-      {remainingRefundableMinor > 0 && (
-        <RefundReceiptSection
-          groupId={groupId}
-          expenseId={expense.id}
-          attachments={receiptAttachments}
-          disabled={submitting}
-          onAttachmentsChange={setReceiptAttachments}
-          onScanApplied={handleScanApplied}
-          onBusyChange={setReceiptBusy}
-        />
-      )}
+      {remainingRefundableMinor > 0 &&
+        (offline ? (
+          <p className="hint" style={{ margin: 0 }}>
+            Receipt scanning and photo uploads require a connection — you can attach a receipt when
+            you review online.
+          </p>
+        ) : (
+          <RefundReceiptSection
+            groupId={groupId}
+            expenseId={expense.id}
+            attachments={receiptAttachments}
+            disabled={submitting}
+            onAttachmentsChange={setReceiptAttachments}
+            onScanApplied={handleScanApplied}
+            onBusyChange={setReceiptBusy}
+          />
+        ))}
 
       <div className="field">
         <span className="field-label-text">Refund Mode</span>
@@ -931,6 +896,12 @@ function AddRefundForm({
         </div>
       </div>
 
+      {!offline && onSaveDraft && receiptAttachments.length > 0 && (
+        <p className="hint" style={{ margin: 0 }}>
+          Attached receipt files are not included when saving as a local draft.
+        </p>
+      )}
+
       <div className="form-actions">
         <button
           type="button"
@@ -940,16 +911,32 @@ function AddRefundForm({
         >
           Cancel
         </button>
+        {!offline && onSaveDraft && (
+          <button
+            type="button"
+            className="btn"
+            disabled={submitting || receiptBusy}
+            onClick={handleSaveAsDraft}
+          >
+            {draft ? 'Update Draft' : 'Save as Draft'}
+          </button>
+        )}
         <button type="submit" className="btn btn-primary" disabled={submitting || receiptBusy}>
-          {submitting
-            ? 'Saving…'
-            : receiptBusy
-              ? receiptAttachments.length === 0
-                ? 'Scanning…'
-                : 'Uploading…'
-              : status === 'pending'
-                ? 'Save Pending Refund'
-                : 'Add Refund'}
+          {offline
+            ? draft
+              ? 'Update Refund Draft'
+              : 'Save Refund Draft'
+            : submitting
+              ? 'Saving…'
+              : receiptBusy
+                ? receiptAttachments.length === 0
+                  ? 'Scanning…'
+                  : 'Uploading…'
+                : draft
+                  ? 'Post Refund'
+                  : status === 'pending'
+                    ? 'Save Pending Refund'
+                    : 'Add Refund'}
         </button>
       </div>
     </form>

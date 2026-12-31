@@ -8,6 +8,7 @@ interface BalanceCardProps {
   currentUserId: string;
   readOnlyOffline?: boolean;
   pendingSyncCount?: number;
+  localDraftCount?: number;
   onAddExpense: () => void;
   onScanReceipt: () => void;
   onSettleUp: () => void;
@@ -45,6 +46,7 @@ export function BalanceCard({
   currentUserId,
   readOnlyOffline = false,
   pendingSyncCount = 0,
+  localDraftCount = 0,
   onAddExpense,
   onScanReceipt,
   onSettleUp,
@@ -130,25 +132,21 @@ export function BalanceCard({
               not yet included above.
             </p>
           )}
+          {localDraftCount > 0 && (
+            <p className="balance-note hint">
+              {localDraftCount} local draft{localDraftCount === 1 ? '' : 's'} saved — not yet posted
+              or included above.
+            </p>
+          )}
         </div>
 
         <div>
           {bal < 0 ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={readOnlyOffline}
-              onClick={onSettleUp}
-            >
-              {groupCurrency === 'USD' ? 'Settle Up (Venmo)' : 'Settle Up'}
+            <button type="button" className="btn btn-primary" onClick={onSettleUp}>
+              {groupCurrency === 'USD' && !readOnlyOffline ? 'Settle Up (Venmo)' : 'Settle Up'}
             </button>
           ) : bal > 0 ? (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={readOnlyOffline}
-              onClick={onSettleUp}
-            >
+            <button type="button" className="btn btn-secondary" onClick={onSettleUp}>
               Record Payment
             </button>
           ) : (

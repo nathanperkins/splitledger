@@ -90,6 +90,7 @@ export function buildEditPayload(
     | 'fx_source'
     | 'items'
   > | null,
+  options?: { deferFx?: boolean },
 ): { body?: ExpenseEditFields; error?: string } {
   const trimmedPayee = payee.trim();
   const trimmedDesc = desc.trim();
@@ -146,6 +147,7 @@ export function buildEditPayload(
   const metadataOnlyForeignEdit = Boolean(
     isUnchangedForeignTuple && !hasManualRate && !fetchedRateText && fetchError,
   );
+  const fxDeferred = Boolean(options?.deferFx && isForeign && !hasManualRate);
 
   let canonicalAmountMinor = rawAmountMinor;
   if (isForeign) {
@@ -155,7 +157,9 @@ export function buildEditPayload(
     if (hasManualRate && !isValidPositiveDecimalRate(manualRate)) {
       return { error: 'Enter a valid positive decimal exchange rate.' };
     }
-    if (metadataOnlyForeignEdit && originalDetail) {
+    if (fxDeferred) {
+      canonicalAmountMinor = rawAmountMinor;
+    } else if (metadataOnlyForeignEdit && originalDetail) {
       canonicalAmountMinor = originalDetail.amount_minor;
     } else {
       const activeRate = hasManualRate ? trimmedManualRate : fetchedRateText;
@@ -181,7 +185,8 @@ export function buildEditPayload(
     }
   }
 
-  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, groupCurrency, paidBy, {
+  const splitCurrency = fxDeferred ? inputCurrency : groupCurrency;
+  const compiled = compileSplitDraft(draft, members, canonicalAmountMinor, splitCurrency, paidBy, {
     hadInitialItems: (originalDetail?.items?.length ?? 0) > 0,
   });
   if (compiled.error || !compiled.payload) {

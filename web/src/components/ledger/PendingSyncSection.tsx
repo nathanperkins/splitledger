@@ -167,6 +167,7 @@ export function PendingSyncSection({
 interface OfflineSignOutConfirmDialogProps {
   open: boolean;
   unsyncedCount: number;
+  draftCount?: number;
   busy?: boolean;
   error?: string;
   onCancel: () => void;
@@ -177,19 +178,35 @@ interface OfflineSignOutConfirmDialogProps {
 export function OfflineSignOutConfirmDialog({
   open,
   unsyncedCount,
+  draftCount = 0,
   busy = false,
   error,
   onCancel,
   onKeepAndSignOut,
   onDiscardAndSignOut,
 }: OfflineSignOutConfirmDialogProps) {
+  const parts: string[] = [];
+  if (unsyncedCount > 0) {
+    parts.push(`${unsyncedCount} unsynced expense${unsyncedCount === 1 ? '' : 's'}`);
+  }
+  if (draftCount > 0) {
+    parts.push(`${draftCount} local draft${draftCount === 1 ? '' : 's'}`);
+  }
+  const summaryText = parts.join(' and ') || 'saved items';
+  const title =
+    unsyncedCount > 0 && draftCount > 0
+      ? 'Unsynced items & drafts'
+      : draftCount > 0
+        ? 'Saved local drafts'
+        : 'Unsynced offline expenses';
+
   return (
     <ModalDialog
       open={open}
       onClose={onCancel}
       disableClose={busy}
-      title="Unsynced offline expenses"
-      subtitle={`You have ${unsyncedCount} unsynced expense${unsyncedCount === 1 ? '' : 's'} on this device.`}
+      title={title}
+      subtitle={`You have ${summaryText} on this device.`}
     >
       <div className="form-stack">
         {error && (
@@ -198,12 +215,12 @@ export function OfflineSignOutConfirmDialog({
           </div>
         )}
         <p style={{ margin: 0 }}>
-          Keep them saved for your account on this device so they sync next time you sign in, or
-          discard them before signing out.
+          Keep them saved for your account on this device so they remain available next time you
+          sign in, or discard them before signing out.
         </p>
         <p className="hint" style={{ margin: 0 }}>
-          If a different account signs in on this browser, queued expenses from your account will be
-          cleared automatically.
+          If a different account signs in on this browser, queued expenses and drafts from your
+          account will be cleared automatically.
         </p>
         <div className="pending-sync-signout-actions">
           <button

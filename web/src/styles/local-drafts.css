@@ -1,0 +1,221 @@
+.local-drafts-card {
+  margin-block-end: 1rem;
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+}
+
+.local-drafts-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-block-end: 0.75rem;
+}
+
+.local-drafts-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.local-drafts-subtitle {
+  margin: 0.15rem 0 0;
+}
+
+.local-drafts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.local-draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+
+.local-draft-row.is-error {
+  border-color: color-mix(in srgb, var(--color-danger-fg) 45%, var(--color-border));
+}
+
+.local-draft-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-inline-size: 0;
+}
+
+.local-draft-topline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.local-draft-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: var(--color-surface);
+  color: var(--color-muted);
+}
+
+.local-draft-kind.kind-settlement {
+  border-color: color-mix(in srgb, var(--color-ok-fg) 40%, var(--color-border));
+  color: var(--color-ok-fg);
+}
+
+.local-draft-kind.kind-refund {
+  border-color: color-mix(in srgb, var(--color-warn-fg) 45%, var(--color-border));
+  color: var(--color-warn-fg);
+}
+
+.local-draft-kind.kind-delete_expense {
+  border-color: color-mix(in srgb, var(--color-danger-fg) 45%, var(--color-border));
+  color: var(--color-danger-fg);
+}
+
+.local-draft-kind.kind-edit_expense,
+.local-draft-kind.kind-expense {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  color: var(--color-accent);
+}
+
+.local-draft-title {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.local-draft-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  font-size: 0.78rem;
+  color: var(--color-muted);
+}
+
+.local-draft-chip {
+  padding: 0.05rem 0.38rem;
+  border: 1px solid color-mix(in srgb, var(--color-warn-fg) 38%, var(--color-border));
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
+  color: var(--color-warn-fg);
+}
+
+.local-draft-error {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  color: var(--color-danger-fg);
+}
+
+.local-draft-side {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.local-draft-amount {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.local-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.local-draft-discard {
+  color: var(--color-danger-fg);
+}
+
+.stack-xs {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .local-draft-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .local-draft-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .local-draft-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .local-draft-actions {
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 480px) {
+  dialog .form-actions {
+    gap: 0.35rem;
+  }
+
+  dialog .form-actions .btn {
+    padding-inline: 0.45rem;
+    font-size: 0.78rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .local-draft-actions .btn-sm,
+  .detail-actions .btn-sm,
+  .edit-panel .form-actions .btn-sm,
+  .alert .btn-sm,
+  .check-row {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .local-drafts-card,
+  .local-draft-row,
+  .local-draft-kind,
+  .local-draft-chip {
+    border: 1px solid CanvasText;
+  }
+
+  .local-draft-row.is-error {
+    border-style: dashed;
+    border-width: 2px;
+  }
+}
