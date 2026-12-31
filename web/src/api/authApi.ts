@@ -2,11 +2,13 @@ import { readApiError, request, safeFetch } from './http.ts';
 import type { components } from './schema';
 import type {
   MaintenanceStatusDTO,
+  MarkNotificationsReadDTO,
   OAuthAppDTO,
   PushConfigDTO,
   PushSubscriptionDTO,
   PushTestResultDTO,
   SubscribePushInput,
+  UnreadNotificationsDTO,
   UserDTO,
 } from './types.ts';
 
@@ -102,4 +104,26 @@ export const authApi = {
     request<PushTestResultDTO>('/api/push/test', {
       method: 'POST',
     }),
+
+  getUnreadNotifications: async (signal?: AbortSignal): Promise<UnreadNotificationsDTO> => {
+    const res = await request<UnreadNotificationsDTO>('/api/notifications/unread', { signal });
+    return {
+      total_unread: res.total_unread ?? 0,
+      by_group: res.by_group ?? {},
+      ...(res.seen_at ? { seen_at: res.seen_at } : {}),
+    };
+  },
+
+  markNotificationsRead: async (): Promise<MarkNotificationsReadDTO> => {
+    const res = await request<MarkNotificationsReadDTO>('/api/notifications/read', {
+      method: 'POST',
+    });
+    return {
+      total_unread: res.total_unread ?? 0,
+      by_group: res.by_group ?? {},
+      cleared_total: res.cleared_total ?? 0,
+      cleared_by_group: res.cleared_by_group ?? {},
+      seen_at: res.seen_at ?? '',
+    };
+  },
 };

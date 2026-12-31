@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { GroupSummaryDTO, UserDTO } from '../../api/client';
+import { formatBadgeCount, otherGroupsUnreadTotal } from '../../lib/appBadge';
 import { UserAvatar } from './UserAvatar';
 
 interface AppMenuProps {
@@ -8,6 +9,7 @@ interface AppMenuProps {
   onClose: () => void;
   groups: GroupSummaryDTO[];
   activeGroupId: string | null;
+  unreadByGroup?: Record<string, number>;
   onSelectGroup: (groupId: string) => void;
   onNewGroup: () => void;
   devUsers: UserDTO[];
@@ -26,6 +28,7 @@ export function AppMenu({
   onClose,
   groups,
   activeGroupId,
+  unreadByGroup,
   onSelectGroup,
   onNewGroup,
   devUsers,
@@ -39,6 +42,7 @@ export function AppMenu({
 }: AppMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const otherUnread = unreadByGroup ? otherGroupsUnreadTotal(unreadByGroup, activeGroupId) : 0;
 
   useEffect(() => {
     if (!open) {
@@ -77,7 +81,11 @@ export function AppMenu({
         ref={triggerRef}
         type="button"
         className="app-menu-trigger"
-        aria-label="Open menu"
+        aria-label={
+          otherUnread > 0
+            ? `Open menu (${otherUnread} unread ${otherUnread === 1 ? 'notification' : 'notifications'} in other groups)`
+            : 'Open menu'
+        }
         aria-expanded={open}
         aria-controls="app-menu-panel"
         onClick={onToggle}
@@ -112,6 +120,7 @@ export function AppMenu({
             <line x1="4" y1="18" x2="20" y2="18" />
           </svg>
         )}
+        {!open && otherUnread > 0 && <span className="app-menu-unread-dot" aria-hidden="true" />}
       </button>
 
       {open && (
@@ -122,6 +131,7 @@ export function AppMenu({
               <div className="app-menu-list" role="group" aria-label="Groups">
                 {groups.map((g) => {
                   const isActive = g.id === activeGroupId;
+                  const groupUnread = unreadByGroup?.[g.id] ?? 0;
                   return (
                     <button
                       key={g.id}
@@ -141,6 +151,18 @@ export function AppMenu({
                         </>
                       ) : null}
                       <span className="app-menu-item-label">{g.name}</span>
+                      {groupUnread > 0 && (
+                        <>
+                          <span className="tab-count tab-count-notify tabular" aria-hidden="true">
+                            {formatBadgeCount(groupUnread)}
+                          </span>
+                          <span className="visually-hidden">
+                            {' '}
+                            ({groupUnread} unread{' '}
+                            {groupUnread === 1 ? 'notification' : 'notifications'})
+                          </span>
+                        </>
+                      )}
                       {isActive && (
                         <span className="app-menu-item-check" aria-hidden="true">
                           ✓

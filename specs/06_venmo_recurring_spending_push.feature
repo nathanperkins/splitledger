@@ -161,3 +161,16 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     And pending debounced pushes are flushed
     Then "Sam" receives a Web Push notification for the confirmed "Water Bill"
     And NO Web Push notification is sent to "Alex"
+
+  @phase3 @api
+  Scenario: Server-tracked unread notification counts drive push badge_count and clear on read
+    Given "Sam" has enabled Web Push notifications on an installed PWA device
+    And "Sam" marks all notifications as read
+    And "Alex" has enabled Web Push notifications on an installed PWA device
+    When "Alex" adds an expense "Brunch" for "$45.00" split equally
+    And pending debounced pushes are flushed
+    Then "Sam" has 1 unread notification in the active group
+    And "Alex" has 0 unread notifications in the active group
+    And "Sam"'s latest Web Push payload includes badge_count 1
+    When "Sam" marks all notifications as read
+    Then "Sam" has 0 unread notifications in the active group

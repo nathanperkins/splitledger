@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 88,
-      "reason": "Extracted cohesive internal/api/receipt_attachments.go for shared expense/refund receipt helpers and refund receipt scanning"
+      "limit": 89,
+      "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
     },
     "internal_api_prod_lines": {
-      "limit": 50799,
-      "reason": "Added post-creation expense/refund receipt attachments, refund receipt scan handler, receipt_count audit helpers, and membership re-check in internal/api/receipt_attachments.go and refunds.go"
+      "limit": 51016,
+      "reason": "Added server-tracked notification read-state endpoints, unread/read rate limiters, atomic runReadTx snapshot, and no-op upsert skip in internal/api/notifications.go and router.go"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

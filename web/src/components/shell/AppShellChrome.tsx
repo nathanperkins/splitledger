@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { GroupSummaryDTO, UserDTO } from '../../api/client';
+import { formatBadgeCount } from '../../lib/appBadge';
 import { AppMenu } from '../ui/AppMenu';
 import type { ActiveTab } from './shellHelpers';
 
@@ -18,6 +19,7 @@ interface AppTopBarProps {
   onCloseMenu: () => void;
   groups: GroupSummaryDTO[];
   activeGroupId: string | null;
+  unreadByGroup?: Record<string, number>;
   onSelectGroup: (groupId: string) => void;
   onNewGroup: () => void;
   devUsers: UserDTO[];
@@ -47,6 +49,7 @@ export function AppTopBar({
   onCloseMenu,
   groups,
   activeGroupId,
+  unreadByGroup,
   onSelectGroup,
   onNewGroup,
   devUsers,
@@ -82,6 +85,7 @@ export function AppTopBar({
           onClose={onCloseMenu}
           groups={groups}
           activeGroupId={activeGroupId}
+          unreadByGroup={unreadByGroup}
           onSelectGroup={onSelectGroup}
           onNewGroup={onNewGroup}
           devUsers={devUsers}
@@ -158,6 +162,7 @@ interface AppTabBarProps {
   tabBarVisible: boolean;
   uncachedTabsDisabled: boolean;
   importDraftCount: number;
+  unreadActivityCount?: number;
   pendingScrollToRecurringRef: MutableRefObject<boolean>;
   pendingScrollToBackupsRef: MutableRefObject<boolean>;
   onSwitchTab: (nextTab: ActiveTab) => void;
@@ -168,6 +173,7 @@ export function AppTabBar({
   tabBarVisible,
   uncachedTabsDisabled,
   importDraftCount,
+  unreadActivityCount = 0,
   pendingScrollToRecurringRef,
   pendingScrollToBackupsRef,
   onSwitchTab,
@@ -280,6 +286,18 @@ export function AppTabBar({
         onClick={() => onSwitchTab('activity')}
       >
         Activity
+        {unreadActivityCount > 0 && (
+          <>
+            <span className="tab-count tab-count-notify tabular" aria-hidden="true">
+              {formatBadgeCount(unreadActivityCount)}
+            </span>
+            <span className="visually-hidden">
+              {' '}
+              ({unreadActivityCount} unread{' '}
+              {unreadActivityCount === 1 ? 'notification' : 'notifications'})
+            </span>
+          </>
+        )}
       </button>
       <button
         ref={importTabRef}

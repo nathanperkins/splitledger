@@ -71,6 +71,7 @@ interface AppMainContentProps {
   uncachedTabsDisabled: boolean;
   tab: ActiveTab;
   tabBarVisible: boolean;
+  unreadActivityCount?: number;
   syncedGroup: GroupDetailDTO | null;
   syncedLedger: LedgerResponse | null;
   syncedRecurringRules: RecurringRuleDTO[];
@@ -119,6 +120,7 @@ export function AppMainContent({
   uncachedTabsDisabled,
   tab,
   tabBarVisible,
+  unreadActivityCount = 0,
   syncedGroup,
   syncedLedger,
   syncedRecurringRules,
@@ -325,6 +327,7 @@ export function AppMainContent({
             tabBarVisible={tabBarVisible}
             uncachedTabsDisabled={uncachedTabsDisabled}
             importDraftCount={syncedImportDrafts.length}
+            unreadActivityCount={unreadActivityCount}
             pendingScrollToRecurringRef={nav.pendingScrollToRecurringRef}
             pendingScrollToBackupsRef={nav.pendingScrollToBackupsRef}
             onSwitchTab={(nextTab) => nav.switchTab(nextTab)}
