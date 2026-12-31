@@ -115,5 +115,8 @@ test('clearGroupSessionUnread clears only the targeted group and returns same re
     liveByGroup: { g3: 4 },
   });
   assert.equal(clearGroupSessionUnread(cleared, 'g1'), cleared);
-  assert.equal(clearGroupSessionUnread(EMPTY_NOTIFICATION_BADGE_STATE, ''), EMPTY_NOTIFICATION_BADGE_STATE);
+  assert.equal(
+    clearGroupSessionUnread(EMPTY_NOTIFICATION_BADGE_STATE, ''),
+    EMPTY_NOTIFICATION_BADGE_STATE,
+  );
 });

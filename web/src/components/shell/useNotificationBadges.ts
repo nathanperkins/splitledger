@@ -91,8 +91,7 @@ export function useNotificationBadges({
         inSessionByGroup: prev.inSessionByGroup,
         liveByGroup,
       }));
-      const isHidden =
-        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
       if (isHidden) {
         void syncAppBadge(res.total_unread);
       } else {
@@ -132,7 +131,11 @@ export function useNotificationBadges({
             ? (activeGroupIdRef.current ?? opts?.skipGroupId ?? null)
             : (opts?.skipGroupId ?? null);
         setBadgeState((prev) =>
-          mergeClearedIntoSession(prev.inSessionByGroup, res.cleared_by_group, effectiveSkipGroupId),
+          mergeClearedIntoSession(
+            prev.inSessionByGroup,
+            res.cleared_by_group,
+            effectiveSkipGroupId,
+          ),
         );
       } catch {
         // Non-critical badge sync failure; leave existing badge state intact.
@@ -184,8 +187,7 @@ export function useNotificationBadges({
     if (initializedForUserRef.current === currentUserId) {
       return;
     }
-    const isVisible =
-      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     if (!isVisible) {
       return;
     }
@@ -234,8 +236,7 @@ export function useNotificationBadges({
     if (!canSync) {
       return;
     }
-    const isVisible =
-      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     if (isVisible && tabRef.current === 'activity' && activeGroupIdRef.current) {
       void markReadAndClearBadge({ skipGroupId: activeGroupIdRef.current });
       return;
@@ -253,8 +254,7 @@ export function useNotificationBadges({
       if (!msg || !canSyncRef.current) {
         return;
       }
-      const isVisible =
-        typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
       const activeId = activeGroupIdRef.current;
       const isActiveGroupActivity =
         isVisible &&

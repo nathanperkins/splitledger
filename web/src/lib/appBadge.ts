@@ -26,7 +26,9 @@ function defaultNavigator(): AppBadgeNavigator | null {
 }
 
 export function isAppBadgeSupported(nav: AppBadgeNavigator | null = defaultNavigator()): boolean {
-  return Boolean(nav && typeof nav.setAppBadge === 'function' && typeof nav.clearAppBadge === 'function');
+  return Boolean(
+    nav && typeof nav.setAppBadge === 'function' && typeof nav.clearAppBadge === 'function',
+  );
 }
 
 export function syncAppBadge(
@@ -52,7 +54,9 @@ export function syncAppBadge(
   }
 }
 
-export function clearAppBadge(nav: AppBadgeNavigator | null = defaultNavigator()): Promise<boolean> {
+export function clearAppBadge(
+  nav: AppBadgeNavigator | null = defaultNavigator(),
+): Promise<boolean> {
   if (!nav || typeof nav.clearAppBadge !== 'function') {
     return Promise.resolve(false);
   }
@@ -73,7 +77,9 @@ export function formatBadgeCount(count: number): string {
   return n > 99 ? '99+' : String(n);
 }
 
-function normalizeCountsMap(raw: Record<string, number> | undefined | null): Record<string, number> {
+function normalizeCountsMap(
+  raw: Record<string, number> | undefined | null,
+): Record<string, number> {
   if (!raw || typeof raw !== 'object') {
     return {};
   }
