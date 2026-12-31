@@ -68,11 +68,6 @@ export function useAppShell() {
   const [importRefreshTick, setImportRefreshTick] = useState(0);
   const bumpImportDrafts = useCallback(() => setImportRefreshTick((t) => t + 1), []);
   const dialogs = useShellDialogs();
-  const [pendingSettleAction, setPendingSettleAction] = useState<{
-    groupId: string;
-    toUserId: string | null;
-  } | null>(null);
-  const [settleDeepLinkNotice, setSettleDeepLinkNotice] = useState('');
 
   const [offlineSnapshotSavedAt, setOfflineSnapshotSavedAt] = useState<string | null>(null);
   const offlineSnapshotSavedAtRef = useRef<string | null>(null);
@@ -291,8 +286,6 @@ export function useAppShell() {
       resetLedgerDataState();
       setPendingLiveUpdate(false);
       setInlineEditActive(false);
-      setPendingSettleAction(null);
-      setSettleDeepLinkNotice('');
     },
     [
       resetDetailNavigationState,
@@ -412,7 +405,6 @@ export function useAppShell() {
     closeConnectedAppsDialog: dialogs.closeConnectedAppsDialog,
     closeAllShellDialogsForLogout,
     onUnauthorizedCloseAddExpense: dialogs.closeAddExpenseDialog,
-    setPendingSettleAction,
   });
 
   usePopStateSync({
@@ -561,39 +553,6 @@ export function useAppShell() {
     tab,
   ]);
 
-  const { openSettleUp } = dialogs;
-  useEffect(() => {
-    if (!pendingSettleAction) {
-      return;
-    }
-    if (
-      !syncedGroup ||
-      !syncedLedger ||
-      syncedGroup.id !== pendingSettleAction.groupId ||
-      syncedLedger.group_id !== pendingSettleAction.groupId
-    ) {
-      return;
-    }
-    if (offlineSnapshotSavedAt || !isBrowserOnline) {
-      return;
-    }
-    const action = pendingSettleAction;
-    setPendingSettleAction(null);
-    if (syncedLedger.your_balance_minor === 0) {
-      setSettleDeepLinkNotice(`You're already settled up in ${syncedGroup.name}.`);
-      return;
-    }
-    setSettleDeepLinkNotice('');
-    openSettleUp(action.toUserId);
-  }, [
-    pendingSettleAction,
-    syncedGroup,
-    syncedLedger,
-    offlineSnapshotSavedAt,
-    isBrowserOnline,
-    openSettleUp,
-  ]);
-
   return {
     auth,
     setAuth,
@@ -663,7 +622,5 @@ export function useAppShell() {
     syncedImportDrafts,
     activeGroupCurrency,
     hasFinancialHistory,
-    settleDeepLinkNotice,
-    setSettleDeepLinkNotice,
   };
 }

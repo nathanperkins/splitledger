@@ -24,18 +24,6 @@ import {
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { FxRateFields, useFxRate } from '../expenses/FxRateFields';
 import { ModalDialog } from '../ui/ModalDialog';
-import { useCopyFeedback } from '../ui/useCopyFeedback';
-import {
-  buildSettleReminderMessage,
-  buildSettleReminderUrl,
-  resolveSettleUpDefaultTransfer,
-} from '../../lib/settleReminder';
-import {
-  CheckIcon,
-  CopyIcon,
-  LinkIcon,
-  type RemindSettleInitialSelection,
-} from './RemindSettleDialog';
 
 interface SettleUpDialogProps {
   open: boolean;
@@ -43,8 +31,6 @@ interface SettleUpDialogProps {
   group: GroupDetailDTO;
   ledger: LedgerResponse;
   currentUserId: string;
-  initialToUserId?: string | null;
-  onOpenRemind?: (selection: RemindSettleInitialSelection) => void;
   onSettled: () => void;
 }
 
@@ -54,8 +40,6 @@ export function SettleUpDialog({
   group,
   ledger,
   currentUserId,
-  initialToUserId,
-  onOpenRemind,
   onSettled,
 }: SettleUpDialogProps) {
   const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
@@ -101,8 +85,6 @@ export function SettleUpDialog({
           group={group}
           ledger={ledger}
           currentUserId={currentUserId}
-          initialToUserId={initialToUserId}
-          onOpenRemind={onOpenRemind}
           onDirtyChange={setIsDirty}
           onSubmittingChange={setSubmitting}
           onCancel={requestClose}
@@ -131,8 +113,6 @@ function SettleUpForm({
   group,
   ledger,
   currentUserId,
-  initialToUserId,
-  onOpenRemind,
   onDirtyChange,
   onSubmittingChange,
   onCancel,
@@ -141,8 +121,6 @@ function SettleUpForm({
   group: GroupDetailDTO;
   ledger: LedgerResponse;
   currentUserId: string;
-  initialToUserId?: string | null;
-  onOpenRemind?: (selection: RemindSettleInitialSelection) => void;
   onDirtyChange: (dirty: boolean) => void;
   onSubmittingChange: (submitting: boolean) => void;
   onCancel: () => void;
@@ -150,8 +128,11 @@ function SettleUpForm({
 }) {
   const groupCurrency = normalizeCurrency(ledger.currency ?? group.currency);
 
-  // Pick the most relevant simplified transfer involving currentUser (honoring deep-link target).
-  const defaultTransfer = resolveSettleUpDefaultTransfer(ledger, currentUserId, initialToUserId);
+  // Pick the most relevant simplified transfer involving currentUser.
+  const defaultTransfer =
+    ledger.simplified_transfers.find((t) => t.from_user_id === currentUserId) ??
+    ledger.simplified_transfers.find((t) => t.to_user_id === currentUserId) ??
+    ledger.simplified_transfers[0];
 
   const fallbackOther =
     group.members.find((m) => m.id !== currentUserId)?.id ?? group.members[0]?.id ?? '';
@@ -181,8 +162,6 @@ function SettleUpForm({
   const [venmoErr, setVenmoErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const reminderCopy = useCopyFeedback();
-  const reminderLinkCopy = useCopyFeedback();
 
   const serializeSettleForm = (vals: {
     fromUserId: string;
@@ -628,89 +607,6 @@ function SettleUpForm({
           )}
         </div>
       )}
-
-      {toUserId === currentUserId &&
-        fromUserId !== currentUserId &&
-        amountMinor > 0 &&
-        ledger.simplified_transfers.some(
-          (t) =>
-            t.from_user_id === fromUserId && t.to_user_id === currentUserId && t.amount_minor > 0,
-        ) &&
-        (() => {
-          const payerName = group.members.find((m) => m.id === fromUserId)?.name ?? 'them';
-          const remindUrl = buildSettleReminderUrl(group.id, currentUserId);
-          const remindMsg = buildSettleReminderMessage({
-            debtorName: payerName,
-            amountMinor,
-            currency,
-            groupName: group.name,
-            settleUrl: remindUrl,
-          });
-          return (
-            <div className="venmo-box remind-box">
-              <div style={{ fontSize: '0.82rem' }}>
-                Need to nudge <strong>{payerName}</strong> to pay{' '}
-                <strong className="mono tabular">{formatMinor(amountMinor, currency)}</strong>?
-              </div>
-              <div className="venmo-links">
-                <span className="copy-wrap">
-                  <button
-                    type="button"
-                    className="btn btn-sm copy-button"
-                    data-copied={reminderCopy.copyState === 'copied' ? '' : undefined}
-                    data-failed={reminderCopy.copyState === 'failed' ? '' : undefined}
-                    onClick={() => void reminderCopy.copy(remindMsg)}
-                  >
-                    {reminderCopy.copyState === 'copied' ? <CheckIcon /> : <CopyIcon />}
-                    <span>
-                      {reminderCopy.copyState === 'copied'
-                        ? 'Copied'
-                        : reminderCopy.copyState === 'failed'
-                          ? 'Copy failed'
-                          : 'Copy Reminder'}
-                    </span>
-                  </button>
-                  <span className="visually-hidden" role="status" aria-live="polite">
-                    {reminderCopy.announcement}
-                  </span>
-                </span>
-                <span className="copy-wrap">
-                  <button
-                    type="button"
-                    className="btn btn-sm copy-button"
-                    data-copied={reminderLinkCopy.copyState === 'copied' ? '' : undefined}
-                    data-failed={reminderLinkCopy.copyState === 'failed' ? '' : undefined}
-                    onClick={() => void reminderLinkCopy.copy(remindUrl)}
-                  >
-                    {reminderLinkCopy.copyState === 'copied' ? <CheckIcon /> : <LinkIcon />}
-                    <span>
-                      {reminderLinkCopy.copyState === 'copied'
-                        ? 'Copied'
-                        : reminderLinkCopy.copyState === 'failed'
-                          ? 'Copy failed'
-                          : 'Copy Link'}
-                    </span>
-                  </button>
-                  <span className="visually-hidden" role="status" aria-live="polite">
-                    {reminderLinkCopy.announcement}
-                  </span>
-                </span>
-                {onOpenRemind && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onOpenRemind({ fromUserId, amountMinor, currency })}
-                  >
-                    Customize…
-                  </button>
-                )}
-              </div>
-              <span className="hint">
-                Link opens SplitLedger directly to Settle Up with their live balance.
-              </span>
-            </div>
-          );
-        })()}
 
       <div className="form-actions">
         <button type="button" className="btn" disabled={submitting} onClick={onCancel}>

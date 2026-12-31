@@ -34,8 +34,6 @@ interface AppTopBarProps {
   onRetryOffline: () => void;
   shareIntakeBanner: string;
   onDismissShareBanner: () => void;
-  settleDeepLinkNotice: string;
-  onDismissSettleDeepLinkNotice: () => void;
   authError: string;
   groupsError: string;
   ledgerError: string;
@@ -65,8 +63,6 @@ export function AppTopBar({
   onRetryOffline,
   shareIntakeBanner,
   onDismissShareBanner,
-  settleDeepLinkNotice,
-  onDismissSettleDeepLinkNotice,
   authError,
   groupsError,
   ledgerError,
@@ -134,18 +130,6 @@ export function AppTopBar({
         <div className="alert alert-warn flex-between" role="alert">
           <span>{shareIntakeBanner}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onDismissShareBanner}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {settleDeepLinkNotice && (
-        <div className="alert alert-ok flex-between" role="status" aria-live="polite">
-          <span>{settleDeepLinkNotice}</span>
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={onDismissSettleDeepLinkNotice}
-          >
             Dismiss
           </button>
         </div>

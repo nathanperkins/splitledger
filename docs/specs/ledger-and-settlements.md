@@ -159,16 +159,6 @@ flowchart TD
 - Also supports recording `zelle`, `cash`, or `bank` transfers (full or partial, in `USD` or `JPY`).
 - After completing the external transfer, the user clicks **Mark as Settled** to post the settlement entry (and stamp a settlement line when `net[U] == 0`).
 
-### Settle-Up Reminders
-
-- Strictly client-side (no backend persistence, push notifications, or MCP tools) and available even while viewing a cached ledger offline.
-- Only members who currently owe the signed-in user (`to_user_id === currentUserId && amount_minor > 0` in `simplified_transfers`) can be reminded.
-- **Entry points:**
-  - `BalanceCard`: displays **Remind to Settle** beside **Record Payment** when `your_balance_minor > 0`, and makes owed-to-you simplified transfer chips clickable (`Remind`) in 3+ member groups.
-  - `SettleUpDialog`: when the signed-in user is the recipient of a positive payment amount, renders a reminder box with **Copy Reminder**, **Copy Link**, and **Customize…** (passing the selected payer and amount into the modal).
-- **Preview & copy modal:** Offers a recipient picker (when more than one member owes you), an editable method-agnostic message textarea (`Hey <FirstName>! Friendly reminder to settle up <Amount> for <Group> on SplitLedger: <Link>`, omitting Venmo handles so the recipient chooses how to pay inside SplitLedger) with a **Reset** button, a read-only settle-up link field with **Copy Link**, **Copy Message**, and native **Share…** (`navigator.share`, when supported).
-- **Deep link (`/groups/:groupId/ledger?action=settle&to=:creditorUserId`):** Preserved across sign-in redirects via `sessionStorage` (`splitledger.pending_route`), stripped via `replaceState` once consumed, auto-opens `SettleUpDialog` pre-selected to the matching live transfer, and shows a dismissible `"You're already settled up in <Group>."` notice when the signed-in user's balance is already zero.
-
 ---
 
 ## 6. Target Core Schema
