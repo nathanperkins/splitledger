@@ -32,6 +32,7 @@ export interface PushRefreshMessage {
   url?: string;
   tag?: string;
   groupId?: string;
+  badgeCount?: number;
 }
 
 /**
@@ -186,11 +187,16 @@ export function parsePushRefreshMessage(data: unknown): PushRefreshMessage | nul
   const explicitGroupId =
     explicitRaw && isValidGroupIdSegment(explicitRaw) ? explicitRaw : undefined;
   const groupId = explicitGroupId ?? extractGroupIdFromRouteURL(url);
+  const badgeCount =
+    typeof rec.badgeCount === 'number' && Number.isInteger(rec.badgeCount) && rec.badgeCount >= 0
+      ? rec.badgeCount
+      : undefined;
   return {
     type: PUSH_REFRESH_MESSAGE_TYPE,
     ...(url ? { url } : {}),
     ...(tag ? { tag } : {}),
     ...(groupId ? { groupId } : {}),
+    ...(badgeCount !== undefined ? { badgeCount } : {}),
   };
 }
 

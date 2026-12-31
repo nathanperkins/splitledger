@@ -58,10 +58,11 @@ var ErrSubscriptionGone = errors.New("push subscription gone")
 
 // Message is the JSON notification payload sent to subscribed PWA devices.
 type Message struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	URL   string `json:"url"`
-	Tag   string `json:"tag,omitempty"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	URL        string `json:"url"`
+	Tag        string `json:"tag,omitempty"`
+	BadgeCount *int   `json:"badge_count,omitempty"`
 }
 
 // Subscription represents a persisted Web Push device subscription.
@@ -217,7 +218,7 @@ func filterTargets(subs []Subscription, excludeUserID string) []Subscription {
 
 // deliverSubscriptions fans out msg to validated targets with bounded concurrency,
 // prunes gone subscriptions, and returns delivery summary counts.
-func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscription, msg Message, urlForUser func(userID string) string, perSubTimeout, deleteTimeout time.Duration) Result {
+func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscription, msg Message, urlForUser func(userID string) string, badgeForUser func(userID string) *int, perSubTimeout, deleteTimeout time.Duration) Result {
 	res := Result{Targets: len(targets)}
 	if len(targets) == 0 {
 		return res
@@ -259,6 +260,12 @@ func (s *Service) deliverSubscriptions(ctx context.Context, targets []Subscripti
 			targetMsg := msg
 			if urlForUser != nil {
 				targetMsg.URL = ValidateRelativeURL(urlForUser(target.UserID))
+			}
+			if targetMsg.BadgeCount == nil && badgeForUser != nil {
+				if count := badgeForUser(target.UserID); count != nil {
+					v := *count
+					targetMsg.BadgeCount = &v
+				}
 			}
 
 			perSubCtx, perSubCancel := context.WithTimeout(ctx, perSubTimeout)
@@ -343,7 +350,21 @@ func (s *Service) notifyGroupWithURL(ctx context.Context, groupID, actorUserID s
 	}
 
 	targets := filterTargets(subs, actorUserID)
-	res := s.deliverSubscriptions(notifyCtx, targets, msg, urlForUser, perSubTimeout, deleteTimeout)
+	var badgeForUser func(userID string) *int
+	if msg.BadgeCount == nil {
+		resolved := resolveRecipientBadges(notifyCtx, s.store, targets, perSubTimeout)
+		if len(resolved) > 0 {
+			badgeForUser = func(userID string) *int {
+				count, found := resolved[userID]
+				if !found {
+					return nil
+				}
+				v := count
+				return &v
+			}
+		}
+	}
+	res := s.deliverSubscriptions(notifyCtx, targets, msg, urlForUser, badgeForUser, perSubTimeout, deleteTimeout)
 	log.Printf("push: group=%s targets=%d sent=%d gone=%d failed=%d", groupID, res.Targets, res.Sent, res.Gone, res.Failed)
 }
 
@@ -378,7 +399,7 @@ func (s *Service) NotifyUser(ctx context.Context, userID string, msg Message) (r
 	}
 
 	targets := filterTargets(subs, "")
-	res = s.deliverSubscriptions(notifyCtx, targets, msg, nil, perSubTimeout, deleteTimeout)
+	res = s.deliverSubscriptions(notifyCtx, targets, msg, nil, nil, perSubTimeout, deleteTimeout)
 	log.Printf("push: test user=%s targets=%d sent=%d gone=%d failed=%d", userID, res.Targets, res.Sent, res.Gone, res.Failed)
 	return res
 }

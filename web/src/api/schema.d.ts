@@ -1500,6 +1500,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read
+         * @description Monotonically advances the authenticated user's notification read watermark and returns the counts cleared.
+         */
+        post: operations["mark-notifications-read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get unread notification counts
+         * @description Returns per-group and total unread activity notification counts for the authenticated user.
+         */
+        get: operations["get-unread-notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/push/config": {
         parameters: {
             query?: never;
@@ -3284,6 +3324,34 @@ export interface components {
             /** @description UTC RFC3339 timestamp when maintenance state was last updated */
             updated_at: string;
         };
+        MarkNotificationsReadDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/MarkNotificationsReadDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Unread notifications remaining per group (empty) */
+            by_group: {
+                [key: string]: number;
+            };
+            /** @description Unread notifications cleared per group by this request */
+            cleared_by_group: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Total unread notifications cleared by this request
+             */
+            cleared_total: number;
+            /** @description Updated monotonic RFC3339 notification read watermark */
+            seen_at: string;
+            /**
+             * Format: int64
+             * @description Total unread notifications remaining (0)
+             */
+            total_unread: number;
+        };
         MatchedRefundItem: {
             expense_item_id: string;
             /** Format: int64 */
@@ -4751,6 +4819,25 @@ export interface components {
             to_name: string;
             to_user_id: string;
             to_venmo_handle: string;
+        };
+        UnreadNotificationsDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UnreadNotificationsDTO.json
+             */
+            readonly $schema?: string;
+            /** @description Unread notification counts keyed by group ID */
+            by_group: {
+                [key: string]: number;
+            };
+            /** @description Last recorded RFC3339 notification read watermark */
+            seen_at?: string;
+            /**
+             * Format: int64
+             * @description Total unread notifications across all groups
+             */
+            total_unread: number;
         };
         UnsubscribePushInputBody: {
             /**
@@ -9013,6 +9100,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaintenanceStatusDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "mark-notifications-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkNotificationsReadDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-unread-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadNotificationsDTO"];
                 };
             };
             /** @description Error */

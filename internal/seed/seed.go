@@ -11,7 +11,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"strconv"
 	"strings"
 
 	"github.com/nathanperkins/splitledger/internal/auth"
@@ -28,21 +27,6 @@ type Options struct {
 	Router         http.Handler
 	DevAuthEnabled bool
 	SeedDemoEnv    string
-}
-
-func isSeedDemoDisabled(raw string) bool {
-	trimmed := strings.ToLower(strings.TrimSpace(raw))
-	if trimmed == "" {
-		return false
-	}
-	if trimmed == "no" || trimmed == "off" {
-		return true
-	}
-	enabled, err := strconv.ParseBool(trimmed)
-	if err != nil {
-		return false
-	}
-	return !enabled
 }
 
 // RunIfDevEmpty seeds rich demo users, groups (Household, Tahoe Trip, Costa Rica
@@ -188,6 +172,9 @@ func RunIfDevEmpty(ctx context.Context, opts Options) (seeded bool, retErr error
 	if err != nil {
 		return false, err
 	}
+	if err := markSeededNotificationsRead(ctx, opts.Queries, createdUserIDs); err != nil {
+		return false, err
+	}
 
 	succeeded = true
 	return true, nil
@@ -247,6 +234,7 @@ func cleanupPartialSeed(ctx context.Context, sqlDB *sql.DB, userIDs, groupIDs []
 			query string
 			args  []any
 		}{
+			{"user_notification_state", "DELETE FROM user_notification_state WHERE user_id = ?", []any{uid}},
 			{"push_subscriptions", "DELETE FROM push_subscriptions WHERE user_id = ?", []any{uid}},
 			{"import_drafts_by_owner", "DELETE FROM import_drafts WHERE owner_user_id = ?", []any{uid}},
 			{"users", "DELETE FROM users WHERE id = ?", []any{uid}},

@@ -2,6 +2,7 @@ package bdd_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -66,6 +67,9 @@ func registerPushSteps(ctx *godog.ScenarioContext, sc *scenarioContext) {
 	ctx.Step(`^"([^"]*)" immediately receives a settlement Web Push without needing a debounce flush$`, sc.thenUserReceivesImmediateSettlementPush)
 	ctx.Step(`^"([^"]*)" confirms the due "([^"]*)" bill for "([^"]*)"$`, sc.whenActorConfirmsDueBillPush)
 	ctx.Step(`^"([^"]*)" receives a Web Push notification for the confirmed "([^"]*)"$`, sc.thenUserReceivesConfirmedRecurringPush)
+	ctx.Step(`^"([^"]*)" marks all notifications as read$`, sc.whenUserMarksAllNotificationsRead)
+	ctx.Step(`^"([^"]*)" has (\d+) unread notifications? in the active group$`, sc.thenUserHasUnreadNotificationsInActiveGroup)
+	ctx.Step(`^"([^"]*)"'s latest Web Push payload includes badge_count (\d+)$`, sc.thenUserLatestPushIncludesBadgeCount)
 }
 
 func (sc *scenarioContext) givenUserEnabledWebPush(userName string) error {
@@ -382,4 +386,57 @@ func (sc *scenarioContext) thenUserReceivesConfirmedRecurringPush(userName, rule
 		}
 	}
 	return fmt.Errorf("no push for %s mentioned %q: %+v", userName, ruleDesc, deliveries)
+}
+
+func (sc *scenarioContext) whenUserMarksAllNotificationsRead(userName string) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodPost, "/api/notifications/read", map[string]any{}, u.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("mark notifications read for %q failed (%d): %s %v", userName, code, string(body), err)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenUserHasUnreadNotificationsInActiveGroup(userName string, want int) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	code, body, _, err := sc.do(http.MethodGet, "/api/notifications/unread", nil, u.ID)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("get unread notifications for %q failed (%d): %s %v", userName, code, string(body), err)
+	}
+	var resp struct {
+		ByGroup map[string]int64 `json:"by_group"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("decode unread notifications for %q: %w", userName, err)
+	}
+	got := int(resp.ByGroup[sc.activeGroup])
+	if got != want {
+		return fmt.Errorf("expected %d unread notifications for %s in group %s, got %d (by_group=%+v)", want, userName, sc.activeGroup, got, resp.ByGroup)
+	}
+	return nil
+}
+
+func (sc *scenarioContext) thenUserLatestPushIncludesBadgeCount(userName string, want int) error {
+	u, err := sc.userByName(userName)
+	if err != nil {
+		return err
+	}
+	deliveries := sc.pushSender.forUser(u.ID)
+	if len(deliveries) == 0 {
+		return fmt.Errorf("expected at least 1 push delivery for %s, got none", userName)
+	}
+	latest := deliveries[len(deliveries)-1].msg
+	if latest.BadgeCount == nil {
+		return fmt.Errorf("expected latest push for %s to include badge_count %d, got nil (%+v)", userName, want, latest)
+	}
+	if *latest.BadgeCount != want {
+		return fmt.Errorf("expected latest push for %s badge_count %d, got %d (%+v)", userName, want, *latest.BadgeCount, latest)
+	}
+	return nil
 }

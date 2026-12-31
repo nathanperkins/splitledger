@@ -493,3 +493,9 @@ type UserCheckpoint struct {
 	SettledDate  string `json:"settled_date"`
 	CreatedAt    string `json:"created_at"`
 }
+
+type UserNotificationState struct {
+	UserID     string `json:"user_id"`
+	LastSeenAt string `json:"last_seen_at"`
+	UpdatedAt  string `json:"updated_at"`
+}

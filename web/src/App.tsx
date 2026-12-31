@@ -73,6 +73,7 @@ export function App() {
     setPendingLiveUpdate,
     topOpenDialog,
     applyLiveRefreshNow,
+    notificationBadges,
     offlineSync,
     spendingNav,
     shareIntake,
@@ -261,6 +262,7 @@ export function App() {
         onCloseMenu={dialogs.closeMenu}
         groups={groups}
         activeGroupId={activeGroupId}
+        unreadByGroup={notificationBadges.unreadByGroup}
         onSelectGroup={handleSelectGroup}
         onNewGroup={() => dialogs.setNewGroupOpen(true)}
         devUsers={visibleDevUsers}
@@ -298,6 +300,7 @@ export function App() {
         uncachedTabsDisabled={uncachedTabsDisabled}
         tab={tab}
         tabBarVisible={tabBarVisible}
+        unreadActivityCount={notificationBadges.unreadActivityCount}
         syncedGroup={syncedGroup}
         syncedLedger={syncedLedger}
         syncedRecurringRules={syncedRecurringRules}

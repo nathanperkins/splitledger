@@ -24,6 +24,7 @@ import { useGroupSecondaryData } from './useGroupSecondaryData';
 import { useLedgerData } from './useLedgerData';
 import { useLiveRefresh } from './useLiveRefresh';
 import { useMaintenanceMode } from './useMaintenanceMode';
+import { useNotificationBadges } from './useNotificationBadges';
 import { useOfflineSync } from './useOfflineSync';
 import { usePopStateSync } from './usePopStateSync';
 import { useShareIntake } from './useShareIntake';
@@ -131,6 +132,7 @@ export function useAppShell() {
     refreshTick,
     bumpRefresh,
     bumpMutationRefresh,
+    authLost,
     setAuthLost,
     setInlineEditActive,
     pendingLiveUpdate,
@@ -139,6 +141,20 @@ export function useAppShell() {
     applyLiveRefreshNow,
     resetLiveRefreshForAuthChange,
   } = liveRefresh;
+
+  const notificationBadges = useNotificationBadges({
+    authenticated: auth.kind === 'signed_in',
+    authLost,
+    currentUserId,
+    activeGroupId,
+    activeGroupIdRef,
+    tab,
+    tabRef,
+    isBrowserOnline,
+    maintenanceBlocksCurrentUser,
+    offlineSnapshotSavedAt,
+    refreshTick,
+  });
 
   const offlineSync = useOfflineSync({
     currentUserId,
@@ -603,6 +619,7 @@ export function useAppShell() {
     setPendingLiveUpdate,
     topOpenDialog,
     applyLiveRefreshNow,
+    notificationBadges,
     offlineSync,
     spendingNav,
     shareIntake,

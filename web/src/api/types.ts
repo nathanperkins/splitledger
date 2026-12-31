@@ -465,3 +465,17 @@ export interface SpendingExportFilters {
   untagged?: boolean;
   involvedOnly?: boolean;
 }
+
+export interface UnreadNotificationsDTO {
+  total_unread: number;
+  by_group: Record<string, number>;
+  seen_at?: string;
+}
+
+export interface MarkNotificationsReadDTO {
+  total_unread: number;
+  by_group: Record<string, number>;
+  cleared_total: number;
+  cleared_by_group: Record<string, number>;
+  seen_at: string;
+}

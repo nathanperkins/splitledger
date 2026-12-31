@@ -43,7 +43,9 @@ def assert_single_row_tab_bar(page: Page, label: str) -> None:
     assert info["overflowX"] == "auto", f"{label}: expected overflow-x: auto tab bar, got {info}"
     expected_labels = ["Ledger", "Spending", "Activity", "Import", "Recurring", "Settings"]
     actual_labels = [
-        re.sub(r"\d+.*$", "", r["text"] or "").strip() if (r["text"] or "").startswith("Import") else r["text"]
+        re.sub(r"\d+.*$", "", r["text"] or "").strip()
+        if (r["text"] or "").startswith(("Import", "Activity"))
+        else r["text"]
         for r in info["rects"]
     ]
     assert actual_labels == expected_labels, f"{label}: expected tab order {expected_labels}, got {actual_labels}"

@@ -75,6 +75,12 @@ Each group provides a **Spending** tab (`/groups/:groupId/spending`) supporting 
   - Group settings or default split updated, stub member merged
   - Member joined via invite (immediate)
   - Monthly budget `80%` / `100%` threshold crossed in the current UTC month (immediate, deduplicated via `budget_alert_events`, sent to all subscribed group members)
+- **App icon & in-app notification badges (`user_notification_state`):**
+  - Unread counts are tracked server-side per user as `activity_logs` created by other users (`actor_user_id <> caller.id`) at or after `group_members.joined_at` and strictly after `user_notification_state.last_seen_at` (existing non-stub users are backfilled at `0` unread on upgrade).
+  - `GET /api/notifications/unread` returns `{ total_unread, by_group, seen_at }`.
+  - `POST /api/notifications/read` monotonically advances `last_seen_at` to `max(now, max_activity_created_at, existing.last_seen_at)` and returns `{ total_unread: 0, by_group: {}, cleared_total, cleared_by_group, seen_at }`.
+  - Group Web Push deliveries resolve each recipient's live cross-group total unread count into `badge_count` (never blocking delivery on lookup failures). The Service Worker calls `navigator.setAppBadge(badge_count)` when no same-origin window is focused, and clears the OS badge on focused push, `notificationclick`, and app open/focus.
+  - Opening or focusing the app immediately clears the OS badge and calls `POST /api/notifications/read`; cleared counts remain visible in-app on the **Activity** tab (and as a group badge/menu dot for other groups) until the user opens each group's **Activity** tab, without double-counting subsequent live updates.
 
 ### Target Schema
 - `group_budgets(group_id, scope_key, category, target_minor, alerts_enabled, updated_by_user_id, updated_at)`
@@ -83,3 +89,4 @@ Each group provides a **Spending** tab (`/groups/:groupId/spending`) supporting 
 - `expenses(..., recurring_rule_id REFERENCES recurring_rules(id) ON DELETE SET NULL, ...)`
 - `push_subscriptions(id, user_id, endpoint UNIQUE, p256dh, auth, user_agent, created_at, updated_at)`
 - `pending_push_notifications` (per `(group_id, actor_user_id)` debounce/coalesce queue)
+- `user_notification_state(user_id PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, last_seen_at, updated_at)`

@@ -183,6 +183,7 @@ body {
 }
 
 .app-menu-trigger {
+  position: relative;
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -199,6 +200,26 @@ body {
     background-color 120ms ease,
     border-color 120ms ease,
     color 120ms ease;
+}
+
+.app-menu-unread-dot {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  inline-size: 0.45rem;
+  block-size: 0.45rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .app-menu-unread-dot {
+    background-color: Highlight;
+    border: 1px solid HighlightText;
+    forced-color-adjust: none;
+  }
 }
 
 .app-menu-trigger:hover {
@@ -640,6 +661,7 @@ body {
 
 .tab-count {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   min-inline-size: 1.25rem;
@@ -652,6 +674,21 @@ body {
   background-color: var(--color-accent-soft);
   border: 1px solid var(--color-accent);
   color: var(--color-accent);
+}
+
+.tab-count-notify {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+@media (forced-colors: active) {
+  .tab-count-notify {
+    background-color: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
 }
 
 @media (max-width: 480px) {

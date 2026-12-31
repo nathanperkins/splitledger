@@ -71,6 +71,8 @@ type server struct {
 	importLimiter             *receiptRateLimiter
 	pushSubLimiter            *receiptRateLimiter
 	pushTestLimiter           *receiptRateLimiter
+	notificationUnreadLimiter *receiptRateLimiter
+	notificationReadLimiter   *receiptRateLimiter
 	inviteCreateLimiter       *receiptRateLimiter
 	inviteAccessLimiter       *receiptRateLimiter
 	dupCheckLimiter           *receiptRateLimiter
@@ -161,39 +163,41 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		shutdownCtx = context.Background()
 	}
 	s := &server{
-		deps:                     deps,
-		devAuthEnabled:           deps.DevAuth && IsDevEnv(normEnv),
-		isProd:                   isProd,
-		publicURL:                publicURL,
-		mcpIconURL:               strings.TrimSpace(deps.MCPIconURL),
-		mcpHistoryDays:           mcpHistoryDays,
-		mcpSchemaCache:           mcp.NewSchemaCache(),
-		allowedEmails:            normalizeEmailSet(deps.AllowedEmails),
-		adminEmails:              normalizeEmailSet(deps.AdminEmails),
-		receiptSem:               make(chan struct{}, maxConcurrentReceiptScans),
-		receiptLimiter:           newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
-		importSem:                make(chan struct{}, maxConcurrentImportParses),
-		importLimiter:            newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
-		pushSubLimiter:           newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
-		pushTestLimiter:          newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
-		inviteCreateLimiter:      newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
-		inviteAccessLimiter:      newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
-		dupCheckLimiter:          newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
-		avatarLimiter:            newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
-		fxUserLimiter:            newReceiptRateLimiter(quotaCfg.FXUserPerMinLimit, time.Minute),
-		oauthRegisterLimiter:     newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
-		oauthAuthorizeLimiter:    newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
-		oauthTokenLimiter:        newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
-		mcpLimiter:               newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
-		reconciliationRunLimiter: newReceiptRateLimiter(reconciliationRunLimit, reconciliationRunCooldown),
-		reconciliationGuard:      reconcileGuard,
-		groupEvents:              groupEvents,
-		shutdownCtx:              shutdownCtx,
-		sseHeartbeatInterval:     defaultSSEHeartbeatInterval,
-		geminiQuota:              newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
-		uploadQuota:              newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
-		maxAttachmentsBytes:      quotaCfg.MaxAttachmentsBytes,
-		mcpLastUsedAt:            make(map[string]time.Time),
+		deps:                      deps,
+		devAuthEnabled:            deps.DevAuth && IsDevEnv(normEnv),
+		isProd:                    isProd,
+		publicURL:                 publicURL,
+		mcpIconURL:                strings.TrimSpace(deps.MCPIconURL),
+		mcpHistoryDays:            mcpHistoryDays,
+		mcpSchemaCache:            mcp.NewSchemaCache(),
+		allowedEmails:             normalizeEmailSet(deps.AllowedEmails),
+		adminEmails:               normalizeEmailSet(deps.AdminEmails),
+		receiptSem:                make(chan struct{}, maxConcurrentReceiptScans),
+		receiptLimiter:            newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		importSem:                 make(chan struct{}, maxConcurrentImportParses),
+		importLimiter:             newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
+		pushSubLimiter:            newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),
+		pushTestLimiter:           newReceiptRateLimiter(maxPushTestsPerMin, pushTestRateWindow),
+		notificationUnreadLimiter: newReceiptRateLimiter(maxNotificationUnreadPerMin, notificationUnreadRateWindow),
+		notificationReadLimiter:   newReceiptRateLimiter(maxNotificationReadsPerMin, notificationReadRateWindow),
+		inviteCreateLimiter:       newReceiptRateLimiter(maxInviteCreatesPerHour, inviteCreateRateWindow),
+		inviteAccessLimiter:       newReceiptRateLimiter(maxInviteAccessesPerMin, inviteAccessRateWindow),
+		dupCheckLimiter:           newReceiptRateLimiter(maxDuplicateChecksPerMin, duplicateCheckRateWindow),
+		avatarLimiter:             newReceiptRateLimiter(maxAvatarUploadsMin, avatarRateWindow),
+		fxUserLimiter:             newReceiptRateLimiter(quotaCfg.FXUserPerMinLimit, time.Minute),
+		oauthRegisterLimiter:      newReceiptRateLimiter(maxOAuthRegistersPerHour, oauthRegisterRateWindow),
+		oauthAuthorizeLimiter:     newReceiptRateLimiter(maxOAuthAuthorizeReqsPerMin, oauthAuthorizeRateWindow),
+		oauthTokenLimiter:         newReceiptRateLimiter(maxOAuthTokenReqsPerMin, oauthTokenRateWindow),
+		mcpLimiter:                newReceiptRateLimiter(maxMCPReqsPerMin, mcpRateWindow),
+		reconciliationRunLimiter:  newReceiptRateLimiter(reconciliationRunLimit, reconciliationRunCooldown),
+		reconciliationGuard:       reconcileGuard,
+		groupEvents:               groupEvents,
+		shutdownCtx:               shutdownCtx,
+		sseHeartbeatInterval:      defaultSSEHeartbeatInterval,
+		geminiQuota:               newGeminiQuota(quotaCfg.GeminiUserHourlyLimit, quotaCfg.GeminiUserDailyLimit, quotaCfg.GeminiGlobalDailyLimit),
+		uploadQuota:               newUploadQuota(quotaCfg.UploadUserHourlyCount, quotaCfg.UploadUserDailyBytes),
+		maxAttachmentsBytes:       quotaCfg.MaxAttachmentsBytes,
+		mcpLastUsedAt:             make(map[string]time.Time),
 	}
 
 	r := chi.NewRouter()
@@ -229,6 +233,7 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 	s.registerLiveRefreshRoutes(r)
 	s.registerInviteRoutes(humaAPI)
 	s.registerPushRoutes(humaAPI)
+	s.registerNotificationRoutes(humaAPI)
 	s.registerFXRoutes(humaAPI)
 	s.registerExpenseRoutes(humaAPI)
 	s.registerDuplicateRoutes(humaAPI)

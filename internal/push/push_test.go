@@ -613,3 +613,167 @@ func TestNotifyGroupWithURL(t *testing.T) {
 		t.Fatalf("evil url = %q, want sanitized '/'", gotByUser["u_evil"])
 	}
 }
+
+type badgeMemStore struct {
+	*memStore
+	counts map[string]int64
+	errs   map[string]error
+	mu     sync.Mutex
+	calls  map[string]int
+}
+
+func (b *badgeMemStore) CountUnreadNotificationsForUser(_ context.Context, userID string) (int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.calls == nil {
+		b.calls = make(map[string]int)
+	}
+	b.calls[userID]++
+	if err, ok := b.errs[userID]; ok {
+		return 0, err
+	}
+	return b.counts[userID], nil
+}
+
+func TestNotifyGroupBadgeCountPerRecipientAndFallback(t *testing.T) {
+	store := &badgeMemStore{
+		memStore: &memStore{
+			subs: []Subscription{
+				{ID: "s_alex", UserID: "u_alex", Endpoint: "https://push.example.com/alex", P256dh: "k", Auth: "a"},
+				{ID: "s_sam_1", UserID: "u_sam", Endpoint: "https://push.example.com/sam-1", P256dh: "k", Auth: "a"},
+				{ID: "s_sam_2", UserID: "u_sam", Endpoint: "https://push.example.com/sam-2", P256dh: "k", Auth: "a"},
+				{ID: "s_jordan_1", UserID: "u_jordan", Endpoint: "https://push.example.com/jordan-1", P256dh: "k", Auth: "a"},
+				{ID: "s_jordan_2", UserID: "u_jordan", Endpoint: "https://push.example.com/jordan-2", P256dh: "k", Auth: "a"},
+				{ID: "s_pat", UserID: "u_pat", Endpoint: "https://push.example.com/pat", P256dh: "k", Auth: "a"},
+			},
+		},
+		counts: map[string]int64{
+			"u_sam": 4,
+			"u_pat": 0,
+		},
+		errs: map[string]error{
+			"u_jordan": errors.New("db hiccup"),
+		},
+	}
+	sender := &stubSender{}
+	svc := NewService(store, sender, "test-vapid-pub")
+
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{
+		Title: "Household",
+		Body:  "Alex added Lunch",
+		URL:   "/groups/g_home/ledger",
+	})
+
+	if len(sender.calls) != 5 {
+		t.Fatalf("expected 5 deliveries (excluding actor), got %d", len(sender.calls))
+	}
+	// Each recipient should be queried once even with multiple devices or errors.
+	for _, uid := range []string{"u_sam", "u_jordan", "u_pat"} {
+		if got := store.calls[uid]; got != 1 {
+			t.Fatalf("badge lookup count for %s = %d, want 1", uid, got)
+		}
+	}
+	for _, c := range sender.calls {
+		switch c.sub.UserID {
+		case "u_sam":
+			if c.msg.BadgeCount == nil || *c.msg.BadgeCount != 4 {
+				t.Fatalf("sam badge_count = %v, want 4", c.msg.BadgeCount)
+			}
+		case "u_pat":
+			if c.msg.BadgeCount == nil || *c.msg.BadgeCount != 0 {
+				t.Fatalf("pat badge_count = %v, want 0", c.msg.BadgeCount)
+			}
+		case "u_jordan":
+			if c.msg.BadgeCount != nil {
+				t.Fatalf("jordan badge_count = %v, want nil on lookup error", *c.msg.BadgeCount)
+			}
+		}
+	}
+
+	// NotifyUser (test push) must not populate a synthetic badge_count.
+	sender.calls = nil
+	svc.NotifyUser(context.Background(), "u_sam", Message{Title: "SplitLedger", Body: "Test", URL: "/"})
+	if len(sender.calls) != 2 {
+		t.Fatalf("expected 2 NotifyUser deliveries, got %d", len(sender.calls))
+	}
+	for _, c := range sender.calls {
+		if c.msg.BadgeCount != nil {
+			t.Fatalf("NotifyUser unexpectedly set badge_count=%d", *c.msg.BadgeCount)
+		}
+	}
+
+	// Stores without BadgeCounter omit badge_count cleanly.
+	plainSender := &stubSender{}
+	plainSvc := NewService(&memStore{subs: []Subscription{
+		{ID: "s_sam", UserID: "u_sam", Endpoint: "https://push.example.com/sam", P256dh: "k", Auth: "a"},
+	}}, plainSender, "test-vapid-pub")
+	plainSvc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Hi", URL: "/"})
+	if len(plainSender.calls) != 1 || plainSender.calls[0].msg.BadgeCount != nil {
+		t.Fatalf("expected nil badge_count without BadgeCounter, got %+v", plainSender.calls)
+	}
+}
+
+type batchBadgeMemStore struct {
+	*memStore
+	counts     map[string]int64
+	err        error
+	batchCalls int
+	lastUsers  []string
+}
+
+func (b *batchBadgeMemStore) CountUnreadNotificationsForUsers(_ context.Context, userIDs []string) (map[string]int64, error) {
+	b.batchCalls++
+	b.lastUsers = append([]string(nil), userIDs...)
+	if b.err != nil {
+		return nil, b.err
+	}
+	return b.counts, nil
+}
+
+func TestNotifyGroupBatchBadgeCounter(t *testing.T) {
+	store := &batchBadgeMemStore{
+		memStore: &memStore{
+			subs: []Subscription{
+				{ID: "s_sam_1", UserID: "u_sam", Endpoint: "https://push.example.com/sam-1", P256dh: "k", Auth: "a"},
+				{ID: "s_sam_2", UserID: "u_sam", Endpoint: "https://push.example.com/sam-2", P256dh: "k", Auth: "a"},
+				{ID: "s_jordan", UserID: "u_jordan", Endpoint: "https://push.example.com/jordan", P256dh: "k", Auth: "a"},
+			},
+		},
+		counts: map[string]int64{"u_sam": 3, "u_jordan": -2},
+	}
+	sender := &stubSender{}
+	svc := NewService(store, sender, "test-vapid-pub")
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Hi", URL: "/"})
+
+	if store.batchCalls != 1 {
+		t.Fatalf("expected 1 batched lookup, got %d", store.batchCalls)
+	}
+	if len(store.lastUsers) != 2 {
+		t.Fatalf("expected 2 unique user IDs, got %v", store.lastUsers)
+	}
+	for _, c := range sender.calls {
+		switch c.sub.UserID {
+		case "u_sam":
+			if c.msg.BadgeCount == nil || *c.msg.BadgeCount != 3 {
+				t.Fatalf("sam badge_count = %v, want 3", c.msg.BadgeCount)
+			}
+		case "u_jordan":
+			if c.msg.BadgeCount == nil || *c.msg.BadgeCount != 0 {
+				t.Fatalf("jordan badge_count = %v, want clamped 0", c.msg.BadgeCount)
+			}
+		}
+	}
+
+	// Error fallback still delivers pushes with nil badge_count.
+	store.err = errors.New("sqlite busy")
+	sender.calls = nil
+	svc.NotifyGroup(context.Background(), "g_home", "u_alex", Message{Title: "Household", Body: "Hi", URL: "/"})
+	if len(sender.calls) != 3 {
+		t.Fatalf("expected 3 deliveries on batch error, got %d", len(sender.calls))
+	}
+	for _, c := range sender.calls {
+		if c.msg.BadgeCount != nil {
+			t.Fatalf("expected nil badge_count on batch error, got %d", *c.msg.BadgeCount)
+		}
+	}
+}

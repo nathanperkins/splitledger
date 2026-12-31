@@ -319,30 +319,78 @@ function extractGroupIdFromUrl(rawUrl) {
   }
 }
 
-function notifyOpenClientsForPush(message) {
-  return self.clients
-    .matchAll({ type: 'window', includeUncontrolled: true })
-    .then((clientList) => {
-      for (const client of clientList) {
-        let sameOrigin = false;
-        try {
-          sameOrigin = new URL(client.url).origin === self.location.origin;
-        } catch {
-          sameOrigin = false;
-        }
-        if (!sameOrigin || typeof client.postMessage !== 'function') {
-          continue;
-        }
-        try {
-          client.postMessage(message);
-        } catch {
-          // Ignore individual client postMessage failures.
-        }
-      }
-    })
-    .catch(() => {
-      // Never block notification display if client enumeration fails.
-    });
+function setAppBadgeSafe(count) {
+  try {
+    if (
+      self.navigator &&
+      typeof self.navigator.setAppBadge === 'function' &&
+      typeof count === 'number' &&
+      Number.isInteger(count) &&
+      count > 0
+    ) {
+      return Promise.resolve(self.navigator.setAppBadge(count)).catch(() => {});
+    }
+  } catch {
+    // Ignore Badging API errors on unsupported platforms.
+  }
+  return Promise.resolve();
+}
+
+function clearAppBadgeSafe() {
+  try {
+    if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+      return Promise.resolve(self.navigator.clearAppBadge()).catch(() => {});
+    }
+  } catch {
+    // Ignore Badging API errors on unsupported platforms.
+  }
+  return Promise.resolve();
+}
+
+function parseBadgeCount(raw) {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) {
+    return raw;
+  }
+  return undefined;
+}
+
+function syncBadgeForPush(clientList, badgeCount) {
+  const hasVisibleClient = clientList.some((client) => {
+    try {
+      return (
+        new URL(client.url).origin === self.location.origin &&
+        (client.focused === true || client.visibilityState === 'visible')
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (hasVisibleClient) {
+    return clearAppBadgeSafe();
+  }
+  if (badgeCount === undefined) {
+    return Promise.resolve();
+  }
+  return badgeCount > 0 ? setAppBadgeSafe(badgeCount) : clearAppBadgeSafe();
+}
+
+function notifyOpenClientsForPush(clientList, message) {
+  for (const client of clientList) {
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(client.url).origin === self.location.origin;
+    } catch {
+      sameOrigin = false;
+    }
+    if (!sameOrigin || typeof client.postMessage !== 'function') {
+      continue;
+    }
+    try {
+      client.postMessage(message);
+    } catch {
+      // Ignore individual client postMessage failures.
+    }
+  }
 }
 
 self.addEventListener('push', (event) => {
@@ -352,6 +400,7 @@ self.addEventListener('push', (event) => {
     url: '/',
     tag: 'splitledger-update',
     groupId: undefined,
+    badgeCount: undefined,
   };
   if (event.data) {
     try {
@@ -377,6 +426,7 @@ self.addEventListener('push', (event) => {
           explicitGroupId && isValidGroupIdSegment(explicitGroupId)
             ? explicitGroupId
             : undefined;
+        payload.badgeCount = parseBadgeCount(parsed.badge_count);
       }
     } catch {
       try {
@@ -397,6 +447,7 @@ self.addEventListener('push', (event) => {
     url: safeUrl,
     tag: payload.tag,
     ...(groupId ? { groupId } : {}),
+    ...(payload.badgeCount !== undefined ? { badgeCount: payload.badgeCount } : {}),
   };
 
   event.waitUntil(
@@ -408,7 +459,15 @@ self.addEventListener('push', (event) => {
         tag: payload.tag,
         data: { url: safeUrl },
       }),
-      notifyOpenClientsForPush(refreshMsg),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          notifyOpenClientsForPush(clientList, refreshMsg);
+          return syncBadgeForPush(clientList, payload.badgeCount);
+        })
+        .catch(() => {
+          // Never block notification display if client enumeration fails.
+        }),
     ]),
   );
 });
@@ -419,27 +478,30 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = new URL(targetPath, self.location.origin).href;
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          let sameOrigin = false;
-          try {
-            sameOrigin = new URL(client.url).origin === self.location.origin;
-          } catch {
-            sameOrigin = false;
-          }
-          if (sameOrigin) {
-            if ('navigate' in client) {
-              return client
-                .navigate(targetUrl)
-                .then((navigated) => (navigated || client).focus())
-                .catch(() => self.clients.openWindow(targetUrl));
+    Promise.all([
+      clearAppBadgeSafe(),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            let sameOrigin = false;
+            try {
+              sameOrigin = new URL(client.url).origin === self.location.origin;
+            } catch {
+              sameOrigin = false;
             }
-            return client.focus();
+            if (sameOrigin) {
+              if ('navigate' in client) {
+                return client
+                  .navigate(targetUrl)
+                  .then((navigated) => (navigated || client).focus())
+                  .catch(() => self.clients.openWindow(targetUrl));
+              }
+              return client.focus();
+            }
           }
-        }
-        return self.clients.openWindow(targetUrl);
-      }),
+          return self.clients.openWindow(targetUrl);
+        }),
+    ]),
   );
 });
