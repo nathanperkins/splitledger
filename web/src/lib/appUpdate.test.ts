@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { extractEntryScriptSrc, isNewerBuild, pickPreferredEntryScriptSrc } from './appUpdate.ts';
+import {
+  APP_UPDATE_RELOAD_FALLBACK_MS,
+  classifyBuildComparison,
+  extractEntryScriptSrc,
+  isNewerBuild,
+  pickPreferredEntryScriptSrc,
+} from './appUpdate.ts';
 
 describe('extractEntryScriptSrc', () => {
   it('extracts standard Vite production module script src', () => {
@@ -110,5 +116,33 @@ describe('pickPreferredEntryScriptSrc', () => {
       '/assets/vendor-111.js',
     );
     assert.equal(pickPreferredEntryScriptSrc([null, undefined, '/@vite/client']), null);
+  });
+});
+
+describe('classifyBuildComparison', () => {
+  const buildAHtml = '<script type="module" crossorigin src="/assets/index-aaa111.js"></script>';
+  const buildBHtml = '<script type="module" crossorigin src="/assets/index-bbb222.js"></script>';
+  const devHtml = '<script type="module" src="/src/main.tsx"></script>';
+
+  it('returns same when current and fetched entry scripts match', () => {
+    assert.equal(classifyBuildComparison('/assets/index-aaa111.js', buildAHtml), 'same');
+  });
+
+  it('returns newer when both entry scripts are valid and differ', () => {
+    assert.equal(classifyBuildComparison('/assets/index-aaa111.js', buildBHtml), 'newer');
+  });
+
+  it('returns unknown when either entry script is missing or invalid', () => {
+    assert.equal(classifyBuildComparison(null, buildBHtml), 'unknown');
+    assert.equal(classifyBuildComparison('', buildBHtml), 'unknown');
+    assert.equal(classifyBuildComparison('/src/main.tsx', buildBHtml), 'unknown');
+    assert.equal(classifyBuildComparison('/assets/index-aaa111.js', devHtml), 'unknown');
+    assert.equal(classifyBuildComparison('/assets/index-aaa111.js', ''), 'unknown');
+  });
+});
+
+describe('APP_UPDATE_RELOAD_FALLBACK_MS', () => {
+  it('gives waiting workers 4 seconds to complete SKIP_WAITING before forced reload', () => {
+    assert.equal(APP_UPDATE_RELOAD_FALLBACK_MS, 4_000);
   });
 });

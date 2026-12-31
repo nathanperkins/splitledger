@@ -490,20 +490,22 @@ export function App() {
         signOutConfirmDialog={signOutConfirmDialog}
       />
 
-      <AppUpdatePill
-        visible={appUpdate.updateAvailable}
-        isRefreshing={appUpdate.isRefreshing}
-        aboveLiveRefresh={pendingLiveUpdate}
-        topOpenDialog={topOpenDialog}
-        onRefresh={appUpdate.applyUpdate}
-        onDismiss={appUpdate.dismissUpdate}
-      />
-      <LiveRefreshPill
-        visible={pendingLiveUpdate}
-        topOpenDialog={topOpenDialog}
-        onRefresh={applyLiveRefreshNow}
-        onDismiss={() => setPendingLiveUpdate(false)}
-      />
+      <div className="floating-pills-stack">
+        <AppUpdatePill
+          visible={appUpdate.updateAvailable}
+          isRefreshing={appUpdate.isRefreshing}
+          aboveLiveRefresh={pendingLiveUpdate}
+          topOpenDialog={topOpenDialog}
+          onRefresh={appUpdate.applyUpdate}
+          onDismiss={appUpdate.dismissUpdate}
+        />
+        <LiveRefreshPill
+          visible={pendingLiveUpdate}
+          topOpenDialog={topOpenDialog}
+          onRefresh={applyLiveRefreshNow}
+          onDismiss={() => setPendingLiveUpdate(false)}
+        />
+      </div>
     </div>
   );
 }

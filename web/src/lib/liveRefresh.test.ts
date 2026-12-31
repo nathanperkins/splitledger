@@ -12,6 +12,7 @@ import {
   shouldDeferLiveRefresh,
   shouldFlushPendingRefresh,
   shouldMaintainEventStream,
+  shouldTriggerFocusRevalidation,
 } from './liveRefresh.ts';
 
 describe('computeReconnectDelayMs', () => {
@@ -236,5 +237,12 @@ describe('live refresh deferral helpers', () => {
     assert.equal(shouldFlushPendingRefresh(true, true, false), false);
     assert.equal(shouldFlushPendingRefresh(true, false, true), false);
     assert.equal(shouldFlushPendingRefresh(true, false, false), true);
+  });
+
+  it('triggers speculative focus revalidation only when no dialog or inline edit is open', () => {
+    assert.equal(shouldTriggerFocusRevalidation(false, false), true);
+    assert.equal(shouldTriggerFocusRevalidation(true, false), false);
+    assert.equal(shouldTriggerFocusRevalidation(false, true), false);
+    assert.equal(shouldTriggerFocusRevalidation(true, true), false);
   });
 });

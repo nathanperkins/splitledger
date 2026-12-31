@@ -253,3 +253,17 @@ export function shouldFlushPendingRefresh(
 ): boolean {
   return hasPendingUpdate && !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit);
 }
+
+/**
+ * Returns true when focus/visibility events may run a speculative silent
+ * revalidation. Deferred while dialogs or inline edits are open so refocusing
+ * the window (e.g. closing a file picker or switching apps) never raises a
+ * false-positive update pill; SSE catch-up (`?since=&epoch=`) and Web Push
+ * still surface genuine server updates.
+ */
+export function shouldTriggerFocusRevalidation(
+  hasOpenDialog: boolean,
+  hasActiveInlineEdit: boolean,
+): boolean {
+  return !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit);
+}

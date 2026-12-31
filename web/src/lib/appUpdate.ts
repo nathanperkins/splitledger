@@ -1,6 +1,6 @@
 export const APP_UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
 export const APP_UPDATE_POLL_INTERVAL_MS = 20 * 60_000;
-export const APP_UPDATE_RELOAD_FALLBACK_MS = 1_500;
+export const APP_UPDATE_RELOAD_FALLBACK_MS = 4_000;
 
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const SCRIPT_TAG_RE = /<script\b([^>]*)>/gi;
@@ -70,17 +70,32 @@ export function extractEntryScriptSrc(html: string): string | null {
   return pickPreferredEntryScriptSrc(candidates);
 }
 
+export type BuildComparison = 'same' | 'newer' | 'unknown';
+
+/**
+ * Compares the current page entry script against fetched HTML:
+ * - `'unknown'` when either side is missing or not a valid `/assets/*.m?js` path
+ * - `'same'` when both match
+ * - `'newer'` when both are valid and differ
+ */
+export function classifyBuildComparison(
+  currentEntrySrc: string | null,
+  fetchedHtml: string,
+): BuildComparison {
+  if (!isValidAssetScriptSrc(currentEntrySrc)) {
+    return 'unknown';
+  }
+  const fetchedEntrySrc = extractEntryScriptSrc(fetchedHtml);
+  if (!fetchedEntrySrc) {
+    return 'unknown';
+  }
+  return fetchedEntrySrc === currentEntrySrc ? 'same' : 'newer';
+}
+
 /**
  * Returns true only when both the current page entry script and the fetched HTML
  * entry script are valid `/assets/*.js` (or `.mjs`) paths and differ.
  */
 export function isNewerBuild(currentEntrySrc: string | null, fetchedHtml: string): boolean {
-  if (!isValidAssetScriptSrc(currentEntrySrc)) {
-    return false;
-  }
-  const fetchedEntrySrc = extractEntryScriptSrc(fetchedHtml);
-  if (!fetchedEntrySrc) {
-    return false;
-  }
-  return fetchedEntrySrc !== currentEntrySrc;
+  return classifyBuildComparison(currentEntrySrc, fetchedHtml) === 'newer';
 }
