@@ -64,7 +64,7 @@ export function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
 }
 
 export function buildSplitDraftFromQueuedPayload(
-  item: QueuedExpenseItem,
+  item: Pick<QueuedExpenseItem, 'payload' | 'fxPending'>,
   group: GroupDetailDTO,
   groupCurrency: SupportedCurrency,
 ): { overrideSplit: boolean; splitDraft: SplitDraftState } {

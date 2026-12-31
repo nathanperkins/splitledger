@@ -45,14 +45,19 @@ export function isNetworkError(err: unknown): boolean {
   );
 }
 
-function stripEmails<T>(value: T): T {
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function stripEmails<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripEmails(item)) as unknown as T;
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = k === 'email' ? '' : stripEmails(v);
+      if (FORBIDDEN_KEYS.has(k)) {
+        continue;
+      }
+      out[k] = k.toLowerCase() === 'email' ? '' : stripEmails(v);
     }
     return out as T;
   }

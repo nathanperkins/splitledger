@@ -8,6 +8,7 @@ import {
   formatMinor,
   minorToInputValue,
 } from '../../lib/money';
+import type { LocalExpenseDraft } from '../../lib/localDrafts';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
@@ -28,10 +29,15 @@ interface AddExpenseDialogProps {
   suggestedMetadataKeys?: string[];
   duplicateExpense?: ExpenseDetailDTO | null;
   editingQueuedItem?: QueuedExpenseItem | null;
+  editingLocalDraft?: LocalExpenseDraft | null;
   sessionKey?: number;
   readOnlyOffline?: boolean;
   onCreated: (created: ExpenseDetailDTO) => void;
   onQueued?: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
+  onSaveLocalDraft?: (
+    draft: LocalExpenseDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onLocalDraftPosted?: (draftId: string) => void;
 }
 
 export function AddExpenseDialog({
@@ -43,10 +49,13 @@ export function AddExpenseDialog({
   suggestedMetadataKeys = [],
   duplicateExpense = null,
   editingQueuedItem = null,
+  editingLocalDraft = null,
   sessionKey = 0,
   readOnlyOffline = false,
   onCreated,
   onQueued,
+  onSaveLocalDraft,
+  onLocalDraftPosted,
 }: AddExpenseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -73,6 +82,7 @@ export function AddExpenseDialog({
 
   const isDuplicate = duplicateExpense !== null;
   const isEditingQueued = editingQueuedItem !== null;
+  const isEditingLocalDraft = !isEditingQueued && editingLocalDraft !== null;
 
   return (
     <>
@@ -91,34 +101,43 @@ export function AddExpenseDialog({
         title={
           isEditingQueued
             ? 'Edit Queued Expense'
-            : isDuplicate
-              ? 'Duplicate Expense'
-              : readOnlyOffline
-                ? 'Add Expense (Offline)'
-                : 'Add Expense'
+            : isEditingLocalDraft
+              ? readOnlyOffline
+                ? 'Edit Expense Draft'
+                : 'Review Expense Draft'
+              : isDuplicate
+                ? 'Duplicate Expense'
+                : readOnlyOffline
+                  ? 'Add Expense (Offline)'
+                  : 'Add Expense'
         }
         subtitle={
           isEditingQueued
             ? editingQueuedItem.errorMessage
               ? `Last sync error: ${editingQueuedItem.errorMessage}`
               : 'Saved offline — update details and save to retry sync.'
-            : isDuplicate
-              ? 'Review and edit before saving — nothing is saved automatically.'
-              : readOnlyOffline
-                ? 'Offline — expense will be queued on this device and synced automatically.'
-                : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
+            : isEditingLocalDraft
+              ? readOnlyOffline
+                ? 'Saved as a local draft — it will not auto-sync until you review and post online.'
+                : 'Reviewing saved draft — confirm details and click Post Expense.'
+              : isDuplicate
+                ? 'Review and edit before saving — nothing is saved automatically.'
+                : readOnlyOffline
+                  ? 'Offline — expense will be queued on this device and synced automatically.'
+                  : `Group default: ${defaultSplitRatioLabel(group)} (can override in More options)`
         }
         wide
       >
         {open && (
           <AddExpenseForm
-            key={`${group.id}:${sessionKey}:${editingQueuedItem?.id ?? duplicateExpense?.id ?? 'new'}`}
+            key={`${group.id}:${sessionKey}:${editingQueuedItem?.id ?? editingLocalDraft?.id ?? duplicateExpense?.id ?? 'new'}`}
             group={group}
             currentUserId={currentUserId}
             suggestedTags={suggestedTags}
             suggestedMetadataKeys={suggestedMetadataKeys}
             duplicateExpense={duplicateExpense}
             editingQueuedItem={editingQueuedItem}
+            editingLocalDraft={isEditingLocalDraft ? editingLocalDraft : null}
             readOnlyOffline={readOnlyOffline}
             onSubmittingChange={setSubmitting}
             onDirtyChange={setIsDirty}
@@ -137,6 +156,23 @@ export function AddExpenseDialog({
               setConfirmDiscardOpen(false);
               onQueued?.(item, mode);
             }}
+            onSaveLocalDraft={
+              onSaveLocalDraft
+                ? (draft) => {
+                    const res = onSaveLocalDraft(draft);
+                    if (!res || res.ok) {
+                      if (!isDuplicate && !isEditingLocalDraft) {
+                        clearExpenseDraft(currentUserId, group.id);
+                      }
+                      setIsDirty(false);
+                      setConfirmDiscardOpen(false);
+                      onClose();
+                    }
+                    return res;
+                  }
+                : undefined
+            }
+            onLocalDraftPosted={onLocalDraftPosted}
           />
         )}
       </ModalDialog>
@@ -144,7 +180,7 @@ export function AddExpenseDialog({
         open={open && confirmDiscardOpen}
         onKeepEditing={() => setConfirmDiscardOpen(false)}
         onDiscard={() => {
-          if (!isDuplicate && !isEditingQueued) {
+          if (!isDuplicate && !isEditingQueued && !isEditingLocalDraft) {
             clearExpenseDraft(currentUserId, group.id);
           }
           setConfirmDiscardOpen(false);
@@ -163,12 +199,15 @@ function AddExpenseForm({
   suggestedMetadataKeys,
   duplicateExpense,
   editingQueuedItem,
+  editingLocalDraft,
   readOnlyOffline,
   onSubmittingChange,
   onDirtyChange,
   onCancel,
   onCreated,
   onQueued,
+  onSaveLocalDraft,
+  onLocalDraftPosted,
 }: {
   group: GroupDetailDTO;
   currentUserId: string;
@@ -176,28 +215,35 @@ function AddExpenseForm({
   suggestedMetadataKeys: string[];
   duplicateExpense: ExpenseDetailDTO | null;
   editingQueuedItem: QueuedExpenseItem | null;
+  editingLocalDraft: LocalExpenseDraft | null;
   readOnlyOffline: boolean;
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
   onCreated: (created: ExpenseDetailDTO) => void;
   onQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
+  onSaveLocalDraft?: (
+    draft: LocalExpenseDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onLocalDraftPosted?: (draftId: string) => void;
 }) {
   const form = useAddExpenseForm({
     group,
     currentUserId,
     duplicateExpense,
     editingQueuedItem,
+    editingLocalDraft,
     readOnlyOffline,
     onSubmittingChange,
     onDirtyChange,
   });
 
-  const { handleSubmit } = useAddExpenseSubmit({
+  const { handleSubmit, handleSaveLocalDraft } = useAddExpenseSubmit({
     group,
     currentUserId,
     groupCurrency: form.groupCurrency,
     editingQueuedItem,
+    editingLocalDraft,
     readOnlyOffline,
     payee: form.payee,
     description: form.description,
@@ -236,6 +282,8 @@ function AddExpenseForm({
     setMoreOptionsOpen: form.setMoreOptionsOpen,
     onCreated,
     onQueued,
+    onSaveLocalDraft,
+    onLocalDraftPosted,
   });
 
   const { handleRequestReplace, handleConfirmReplace, handleCancelReplace } = useAddExpenseReplace({
@@ -302,6 +350,13 @@ function AddExpenseForm({
       onSubmit={handleSubmit}
       onInvalidCapture={form.handleFormInvalidCapture}
     >
+      {editingLocalDraft && (
+        <div className={`alert ${readOnlyOffline ? 'alert-warn' : 'alert-ok'}`} role="status">
+          {readOnlyOffline
+            ? 'Editing local draft — saved drafts do not auto-sync until you review and post online.'
+            : 'Reviewing saved draft — confirm details and click Post Expense.'}
+        </div>
+      )}
       {form.pendingDraft && (
         <div className="alert alert-warn flex-between" role="status">
           <span>
@@ -622,6 +677,16 @@ function AddExpenseForm({
         <button type="button" className="btn" disabled={form.submitting} onClick={onCancel}>
           Cancel
         </button>
+        {!editingQueuedItem && onSaveLocalDraft && (!editingLocalDraft || !readOnlyOffline) && (
+          <button
+            type="button"
+            className="btn"
+            disabled={form.submitting || form.replacingId !== null}
+            onClick={handleSaveLocalDraft}
+          >
+            {editingLocalDraft ? 'Update Draft' : 'Save as Draft'}
+          </button>
+        )}
         <button
           type="submit"
           className="btn btn-primary"
@@ -631,15 +696,23 @@ function AddExpenseForm({
             ? readOnlyOffline
               ? 'Save Changes'
               : 'Save & Sync'
-            : readOnlyOffline
-              ? 'Save Offline'
-              : form.submitting
-                ? form.dupCheck.checking
-                  ? 'Checking…'
-                  : 'Adding…'
-                : form.dupCheck.hasMatches
-                  ? 'Add Anyway'
-                  : 'Add Expense'}
+            : editingLocalDraft
+              ? readOnlyOffline
+                ? 'Update Draft'
+                : form.submitting
+                  ? form.dupCheck.checking
+                    ? 'Checking…'
+                    : 'Posting…'
+                  : 'Post Expense'
+              : readOnlyOffline
+                ? 'Save Offline'
+                : form.submitting
+                  ? form.dupCheck.checking
+                    ? 'Checking…'
+                    : 'Adding…'
+                  : form.dupCheck.hasMatches
+                    ? 'Add Anyway'
+                    : 'Add Expense'}
         </button>
       </div>
     </form>

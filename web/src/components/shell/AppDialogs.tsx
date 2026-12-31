@@ -13,10 +13,12 @@ import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import { formatFrequencyAdjective, formatFrequencyPerUnit } from '../../lib/recurring';
 import { AddMemberDialog, CreateGroupDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
+import { DeleteDraftReviewDialog } from '../ledger/DeleteDraftReviewDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ModalDialog } from '../ui/ModalDialog';
 import type { useGroupActions } from './useGroupActions';
+import type { useLocalDrafts } from './useLocalDrafts';
 import type { useShellDialogs } from './useShellDialogs';
 
 const scanReceiptDialogLazy = createLazyModule(() =>
@@ -28,6 +30,9 @@ const addExpenseDialogLazy = createLazyModule(() =>
 const settleUpDialogLazy = createLazyModule(() =>
   import('../ledger/SettleUpDialog').then((m) => ({ default: m.SettleUpDialog })),
 );
+const addRefundDialogLazy = createLazyModule(() =>
+  import('../expenses/AddRefundDialog').then((m) => ({ default: m.AddRefundDialog })),
+);
 const profileSettingsDialogLazy = createLazyModule(() =>
   import('../groups/ProfileSettingsDialog').then((m) => ({ default: m.ProfileSettingsDialog })),
 );
@@ -38,6 +43,7 @@ const connectedAppsDialogLazy = createLazyModule(() =>
 const ScanReceiptDialog = scanReceiptDialogLazy.Component;
 const AddExpenseDialog = addExpenseDialogLazy.Component;
 const SettleUpDialog = settleUpDialogLazy.Component;
+const AddRefundDialog = addRefundDialogLazy.Component;
 const ProfileSettingsDialog = profileSettingsDialogLazy.Component;
 const ConnectedAppsDialog = connectedAppsDialogLazy.Component;
 
@@ -52,8 +58,10 @@ interface AppDialogsProps {
   groupSuggestions: { groupId: string; tags: string[]; metadataKeys: string[] } | null;
   knownTags: string[];
   isOffline: boolean;
+  offlineSnapshotSavedAt: string | null;
   actions: ReturnType<typeof useGroupActions>;
   dialogs: ReturnType<typeof useShellDialogs>;
+  localDrafts: ReturnType<typeof useLocalDrafts>;
   onCloseScanReceipt: () => void;
   onSelectGroupInScanDialog: (groupId: string) => void;
   sharedReceiptFiles: File[] | undefined;
@@ -86,8 +94,10 @@ export function AppDialogs({
   groupSuggestions,
   knownTags,
   isOffline,
+  offlineSnapshotSavedAt,
   actions,
   dialogs,
+  localDrafts,
   onCloseScanReceipt,
   onSelectGroupInScanDialog,
   sharedReceiptFiles,
@@ -144,14 +154,16 @@ export function AppDialogs({
   );
   const hasSyncedGroup = Boolean(syncedGroup);
 
-  // Warm AddExpenseDialog on idle while online so offline expense queuing works
-  // even if the user goes offline before ever opening the dialog.
+  // Warm AddExpenseDialog and SettleUpDialog on idle while online so offline drafting works
+  // even if the user goes offline before ever opening the dialogs.
   useEffect(() => {
     if (!hasSyncedGroup || isOffline) {
       return;
     }
     const prefetch = () => {
       addExpenseDialogLazy.prefetch();
+      settleUpDialogLazy.prefetch();
+      addRefundDialogLazy.prefetch();
     };
     if (typeof window.requestIdleCallback === 'function') {
       const id = window.requestIdleCallback(prefetch, { timeout: 3000 });
@@ -215,10 +227,13 @@ export function AppDialogs({
                 }
                 duplicateExpense={duplicateExpense}
                 editingQueuedItem={editingQueuedItem}
+                editingLocalDraft={localDrafts.activeExpenseDraft}
                 sessionKey={addExpenseSession}
                 readOnlyOffline={isOffline}
                 onCreated={onExpenseCreated}
                 onQueued={onExpenseQueued}
+                onSaveLocalDraft={localDrafts.handleSaveDraft}
+                onLocalDraftPosted={localDrafts.handleDraftPosted}
               />
             </LazyBoundary>
           )}
@@ -229,15 +244,56 @@ export function AppDialogs({
               loadingLabel="Loading settlement form…"
               errorLabel="the settlement dialog"
               onReset={settleUpDialogLazy.reset}
-              onCloseDialog={() => setSettleUpOpen(false)}
+              onCloseDialog={() => {
+                localDrafts.setActiveSettlementDraft(null);
+                setSettleUpOpen(false);
+              }}
             >
               <SettleUpDialog
+                key={localDrafts.activeSettlementDraft?.id ?? 'new-settlement'}
                 open={settleUpOpen}
-                onClose={() => setSettleUpOpen(false)}
+                onClose={() => {
+                  localDrafts.setActiveSettlementDraft(null);
+                  setSettleUpOpen(false);
+                }}
                 group={syncedGroup}
                 ledger={syncedLedger}
                 currentUserId={user.id}
-                onSettled={onSettled}
+                offline={isOffline}
+                snapshotSavedAt={offlineSnapshotSavedAt}
+                draft={localDrafts.activeSettlementDraft}
+                onSaveDraft={localDrafts.handleSaveDraft}
+                onDraftPosted={localDrafts.handleDraftPosted}
+                onSettled={() => {
+                  localDrafts.setActiveSettlementDraft(null);
+                  onSettled();
+                }}
+              />
+            </LazyBoundary>
+          )}
+
+          {localDrafts.activeRefundReview && (
+            <LazyBoundary
+              dialogTitle="Review Refund Draft"
+              loadingLabel="Loading refund form…"
+              errorLabel="the refund dialog"
+              onReset={addRefundDialogLazy.reset}
+              onCloseDialog={() => localDrafts.setActiveRefundReview(null)}
+            >
+              <AddRefundDialog
+                key={localDrafts.activeRefundReview.draft.id}
+                open
+                onClose={() => localDrafts.setActiveRefundReview(null)}
+                groupId={localDrafts.activeRefundReview.draft.groupId}
+                expense={localDrafts.activeRefundReview.expense}
+                members={syncedGroup.members}
+                currentUserId={user.id}
+                offline={isOffline}
+                offlineSummaryFallback={localDrafts.activeRefundReview.offlineSummaryFallback}
+                draft={localDrafts.activeRefundReview.draft}
+                onSaveDraft={localDrafts.handleSaveDraft}
+                onDraftPosted={localDrafts.handleDraftPosted}
+                onCreated={() => localDrafts.setActiveRefundReview(null)}
               />
             </LazyBoundary>
           )}
@@ -385,6 +441,30 @@ export function AppDialogs({
           />
         </LazyBoundary>
       )}
+      <DeleteDraftReviewDialog
+        key={localDrafts.activeDeleteReview?.draft.id ?? 'none'}
+        review={localDrafts.activeDeleteReview}
+        currentUserId={user.id}
+        onClose={() => localDrafts.setActiveDeleteReview(null)}
+        onDiscard={(draftId) => localDrafts.handleDiscardDraft(draftId)}
+        onDeleted={(draftId) => localDrafts.handleDraftPosted(draftId)}
+      />
+
+      <ConfirmDialog
+        open={localDrafts.staleConflictDialog !== null}
+        title="Draft can no longer be posted"
+        description={localDrafts.staleConflictDialog?.message ?? ''}
+        cancelLabel="Keep Draft"
+        confirmLabel="Discard Draft"
+        confirmVariant="danger"
+        onCancel={() => localDrafts.setStaleConflictDialog(null)}
+        onConfirm={() => {
+          if (localDrafts.staleConflictDialog) {
+            localDrafts.handleDiscardDraft(localDrafts.staleConflictDialog.draft.id);
+          }
+        }}
+      />
+
       {adminMaintenanceDialog}
       {signOutConfirmDialog}
     </>

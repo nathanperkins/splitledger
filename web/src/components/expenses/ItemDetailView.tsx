@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  api,
   type ExpenseDetailDTO,
   type GroupDetailDTO,
   type GroupMemberDTO,
+  type LedgerResponse,
   type RecurringRuleDTO,
   type RefundDTO,
 } from '../../api/client';
 import { formatExpenseTitle, formatRefundTitle } from '../../lib/expenseLabel';
+import type {
+  LocalDeleteExpenseDraft,
+  LocalEditExpenseDraft,
+  LocalRefundDraft,
+} from '../../lib/localDrafts';
 import { normalizeCurrency } from '../../lib/money';
+import {
+  removeOfflineExpenseDetail,
+  saveOfflineExpenseDetail,
+} from '../../lib/offlineExpenseCache';
 import { CopyLinkButton } from '../ui/CopyLinkButton';
+import { buildDeleteExpenseDraftRecord } from './editExpenseDraftHelpers';
 import { ItemDetailDialogs } from './ItemDetailDialogs';
 import { ItemDetailEditForm } from './ItemDetailEditForm';
 import { ItemDetailHeader } from './ItemDetailHeader';
@@ -18,6 +28,7 @@ import { ItemDetailLineItems } from './ItemDetailLineItems';
 import { ItemDetailReceiptLightbox, ItemDetailReceipts } from './ItemDetailReceipts';
 import { ItemDetailRefunds } from './ItemDetailRefunds';
 import { ItemDetailSocial } from './ItemDetailSocial';
+import { useExpenseDetailLoader } from './useExpenseDetailLoader';
 import { useItemDetailActions } from './useItemDetailActions';
 import { useItemDetailEdit } from './useItemDetailEdit';
 
@@ -46,6 +57,19 @@ interface ItemDetailViewProps {
   refreshTick?: number;
   onEditingChange?: (editing: boolean) => void;
   offline?: boolean;
+  cachedLedger?: LedgerResponse | null;
+  reviewingEditDraft?: LocalEditExpenseDraft | null;
+  onClearReviewingEditDraft?: () => void;
+  onSaveRefundDraft?: (
+    draft: LocalRefundDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onSaveEditDraft?: (
+    draft: LocalEditExpenseDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onSaveDeleteDraft?: (
+    draft: LocalDeleteExpenseDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onDraftPosted?: (draftId: string) => void;
 }
 
 export function ItemDetailView({
@@ -73,13 +97,22 @@ export function ItemDetailView({
   refreshTick = 0,
   onEditingChange,
   offline = false,
+  cachedLedger = null,
+  reviewingEditDraft = null,
+  onClearReviewingEditDraft,
+  onSaveRefundDraft,
+  onSaveEditDraft,
+  onSaveDeleteDraft,
+  onDraftPosted,
 }: ItemDetailViewProps) {
   const [detail, setDetail] = useState<ExpenseDetailDTO | null>(null);
+  const [offlineSource, setOfflineSource] = useState<'cache' | 'summary' | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
-  const detailLoadedRef = useRef(false);
+  const [draftSavedNotice, setDraftSavedNotice] = useState('');
   const lastScrolledRefundRef = useRef<string | null>(null);
+  const appliedReviewDraftKeyRef = useRef<string | null>(null);
   const refreshSeqRef = useRef(0);
 
   // Guard async handlers against stale groupId/expenseId switches or unmounts.
@@ -109,7 +142,23 @@ export function ItemDetailView({
     detail,
     setDetail,
     members,
+    currentUserId,
     offline,
+    offlineSummaryFallback: offlineSource === 'summary',
+    reviewingEditDraft,
+    onClearReviewingEditDraft,
+    onSaveEditDraft: onSaveEditDraft
+      ? (draft) => {
+          const res = onSaveEditDraft(draft);
+          if (!res || res.ok) {
+            setDraftSavedNotice(
+              'Edit draft saved — open Drafts on the ledger to review and post when ready.',
+            );
+          }
+          return res;
+        }
+      : undefined,
+    onDraftPosted,
     setActionError,
     onMutated,
     onBack,
@@ -132,8 +181,50 @@ export function ItemDetailView({
     onMutated,
   });
 
+  // Persist live/mutated details cleanly after commit (never inside a React setState updater).
+  useEffect(() => {
+    if (!detail || detail.id !== expenseId || detail.group_id !== groupId) {
+      return;
+    }
+    if (detail.deleted_at) {
+      removeOfflineExpenseDetail(currentUserId, groupId, detail.id);
+    } else if (!offline && offlineSource === null) {
+      saveOfflineExpenseDetail(currentUserId, groupId, detail);
+    }
+  }, [detail, currentUserId, groupId, expenseId, offline, offlineSource]);
+
   const { resetActionState } = actions;
-  const { resetEditState, isEditingRef } = edit;
+  const { resetEditState, isEditingRef, openEditFromDraft } = edit;
+
+  useExpenseDetailLoader({
+    groupId,
+    expenseId,
+    currentUserId,
+    offline,
+    cachedLedger,
+    members,
+    groupCurrencyProp,
+    refreshTick,
+    activeKeyRef,
+    refreshSeqRef,
+    isEditingRef,
+    setDetail,
+    setOfflineSource,
+    setLoading,
+    setLoadError,
+    resetActionState,
+    resetEditState,
+    onResetViewState: () => {
+      setDraftSavedNotice('');
+      setAddRefundOpen(false);
+      setConvertToRefundOpen(false);
+      setCreateRecurringOpen(false);
+      setReceiptModalIdx(0);
+      setLightboxTarget(null);
+      setFailedAttachmentIds({});
+      setActionError('');
+    },
+  });
 
   useEffect(() => {
     if (!focusRefundId) {
@@ -147,8 +238,7 @@ export function ItemDetailView({
     if (lastScrolledRefundRef.current === targetKey) {
       return;
     }
-    const exists = detail.refunds.some((r) => r.id === focusRefundId);
-    if (!exists) {
+    if (!detail.refunds.some((r) => r.id === focusRefundId)) {
       return;
     }
     const el = document.getElementById(`refund-${focusRefundId}`);
@@ -163,68 +253,22 @@ export function ItemDetailView({
   }, [focusRefundId, detail]);
 
   useEffect(() => {
-    const mountedKey = `${groupId}:${expenseId}`;
-    activeKeyRef.current = mountedKey;
-    refreshSeqRef.current += 1;
-    resetActionState();
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError('');
-    resetEditState();
-    setAddRefundOpen(false);
-    setConvertToRefundOpen(false);
-    setCreateRecurringOpen(false);
-    setReceiptModalIdx(0);
-    setLightboxTarget(null);
-    setFailedAttachmentIds({});
-    setActionError('');
-    detailLoadedRef.current = false;
-    api
-      .getExpense(groupId, expenseId, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted && activeKeyRef.current === mountedKey) {
-          detailLoadedRef.current = true;
-          setDetail(res);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || activeKeyRef.current !== mountedKey) {
-          return;
-        }
-        setLoadError(err instanceof Error ? err.message : 'Failed to load expense.');
-        setLoading(false);
-      });
-    return () => {
-      activeKeyRef.current = '';
-      controller.abort();
-    };
-  }, [groupId, expenseId, resetActionState, resetEditState]);
-
-  useEffect(() => {
-    if (refreshTick <= 0 || !detailLoadedRef.current || isEditingRef.current) {
+    if (
+      !reviewingEditDraft ||
+      !detail ||
+      loading ||
+      reviewingEditDraft.expenseId !== detail.id ||
+      reviewingEditDraft.groupId !== groupId
+    ) {
       return;
     }
-    const mountedKey = `${groupId}:${expenseId}`;
-    const seq = ++refreshSeqRef.current;
-    const controller = new AbortController();
-    api
-      .getExpense(groupId, expenseId, controller.signal)
-      .then((res) => {
-        if (
-          !controller.signal.aborted &&
-          activeKeyRef.current === mountedKey &&
-          refreshSeqRef.current === seq &&
-          !isEditingRef.current
-        ) {
-          setDetail(res);
-        }
-      })
-      .catch(() => {
-        // Leave existing detail intact during silent live refreshes.
-      });
-    return () => controller.abort();
-  }, [groupId, expenseId, refreshTick, isEditingRef]);
+    const reviewKey = `${reviewingEditDraft.id}:${reviewingEditDraft.updatedAt}:${detail.id}`;
+    if (appliedReviewDraftKeyRef.current === reviewKey) {
+      return;
+    }
+    appliedReviewDraftKeyRef.current = reviewKey;
+    openEditFromDraft(detail, reviewingEditDraft);
+  }, [reviewingEditDraft, detail, loading, groupId, openEditFromDraft]);
 
   const attachmentKey = detail
     ? [
@@ -376,7 +420,15 @@ export function ItemDetailView({
 
         {offline && (
           <div className="alert alert-warn" role="status" aria-live="polite">
-            Offline — reconnect to edit, comment, or modify this expense.
+            {offlineSource === 'summary'
+              ? 'Offline (cached summary) — full line items, comments, and receipts require a connection. You can still draft an edit, refund, or delete.'
+              : 'Offline (cached details) — comments, reactions, and receipts require a connection. You can still draft an edit, refund, or delete.'}
+          </div>
+        )}
+
+        {draftSavedNotice && (
+          <div className="alert alert-ok" role="status" aria-live="polite">
+            {draftSavedNotice}
           </div>
         )}
 
@@ -469,10 +521,14 @@ export function ItemDetailView({
             editAmountMinor={edit.editAmountMinor}
             editDiffersFromSnapshot={edit.editDiffersFromSnapshot}
             revertNotice={edit.revertNotice}
+            draftReviewNotice={edit.draftReviewNotice}
+            draftReviewNoticeIsConflict={edit.draftReviewNoticeIsConflict}
+            isReviewingDraft={Boolean(reviewingEditDraft)}
             preview={edit.preview}
             previewNote={edit.previewNote}
             onRevertToSettled={edit.handleRevertToSettled}
             onSubmit={edit.handleSaveEdit}
+            onSaveDraft={onSaveEditDraft ? edit.handleSaveEditDraft : undefined}
             onRequestCancel={edit.handleRequestCancelEdit}
           />
         )}
@@ -575,12 +631,29 @@ export function ItemDetailView({
         linkedRuleId={linkedRuleId}
         linkedRuleTitle={linkedRuleTitle}
         offline={offline}
+        offlineSummaryFallback={offlineSource === 'summary'}
         addRefundOpen={addRefundOpen}
         onCloseAddRefund={() => setAddRefundOpen(false)}
+        onSaveRefundDraft={
+          onSaveRefundDraft
+            ? (draft) => {
+                const res = onSaveRefundDraft(draft);
+                if (!res || res.ok) {
+                  setAddRefundOpen(false);
+                  setDraftSavedNotice(
+                    'Refund draft saved — open Drafts on the ledger to review and post when ready.',
+                  );
+                }
+                return res;
+              }
+            : undefined
+        }
         onRefundCreated={() => {
           setAddRefundOpen(false);
-          onMutated();
-          void actions.refreshDetail();
+          if (!offline) {
+            onMutated();
+            void actions.refreshDetail();
+          }
         }}
         convertToRefundOpen={convertToRefundOpen}
         onCloseConvertToRefund={() => setConvertToRefundOpen(false)}
@@ -603,6 +676,28 @@ export function ItemDetailView({
         mutatingDelete={actions.mutatingDelete}
         deleteExpenseError={actions.deleteExpenseError}
         onConfirmDeleteExpense={actions.handleDeleteOrRestore}
+        onSaveDeleteDraft={
+          onSaveDeleteDraft
+            ? () => {
+                const record = buildDeleteExpenseDraftRecord({
+                  groupId,
+                  expense: detail,
+                  currency: groupCurrency,
+                  fromOfflineSummary: offlineSource === 'summary',
+                });
+                const res = onSaveDeleteDraft(record);
+                if (res && !res.ok) {
+                  actions.setDeleteExpenseError(res.error);
+                  return;
+                }
+                actions.setConfirmDeleteExpenseOpen(false);
+                actions.setDeleteExpenseError('');
+                setDraftSavedNotice(
+                  'Delete draft saved — open Drafts on the ledger to review and confirm when ready.',
+                );
+              }
+            : undefined
+        }
         onCancelDeleteExpense={() => {
           actions.setConfirmDeleteExpenseOpen(false);
           actions.setDeleteExpenseError('');

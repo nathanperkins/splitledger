@@ -23,6 +23,7 @@ import { useGroupBootstrap } from './useGroupBootstrap';
 import { useGroupSecondaryData } from './useGroupSecondaryData';
 import { useLedgerData } from './useLedgerData';
 import { useLiveRefresh } from './useLiveRefresh';
+import { useLocalDrafts } from './useLocalDrafts';
 import { useMaintenanceMode } from './useMaintenanceMode';
 import { useNotificationBadges } from './useNotificationBadges';
 import { useOfflineSync } from './useOfflineSync';
@@ -279,6 +280,23 @@ export function useAppShell() {
     bumpMutationRefresh,
   });
 
+  const localDrafts = useLocalDrafts({
+    currentUserId,
+    isOffline: Boolean(offlineSnapshotSavedAt) || !isBrowserOnline,
+    syncedGroup,
+    syncedLedger,
+    onOpenExpenseDialog: dialogs.openNewExpense,
+    onOpenSettleUpDialog: () => dialogs.setSettleUpOpen(true),
+    onClearEditingQueuedItem: () => offlineSync.setEditingQueuedItem(null),
+    onOpenExpenseDetail: (groupId, expenseId) => {
+      if (activeGroupIdRef.current !== groupId) {
+        return;
+      }
+      nav.handleOpenExpense(expenseId, 'ledger');
+    },
+    onDraftMutatedOnline: bumpMutationRefresh,
+  });
+
   const { resetSpendingFilters } = spendingNav;
   const { resetDetailNavigationState } = nav;
   const { resetLedgerDataState } = ledgerData;
@@ -287,6 +305,7 @@ export function useAppShell() {
     actions;
   const { setSharedReceiptFiles } = shareIntake;
   const { resetGroupDialogs, closeAllShellDialogs } = dialogs;
+  const { clearAllActiveReviews: clearLocalDraftReviews } = localDrafts;
 
   const resetGroupViewState = useCallback(
     (opts?: { preserveScanReceipt?: boolean }) => {
@@ -298,12 +317,14 @@ export function useAppShell() {
       resetDetailNavigationState();
       resetGroupActionState();
       resetGroupDialogs(preserveScan);
+      clearLocalDraftReviews();
       if (!preserveScan) setSharedReceiptFiles(undefined);
       resetLedgerDataState();
       setPendingLiveUpdate(false);
       setInlineEditActive(false);
     },
     [
+      clearLocalDraftReviews,
       resetDetailNavigationState,
       resetGroupActionState,
       resetGroupDialogs,
@@ -319,12 +340,14 @@ export function useAppShell() {
   const setMaintenanceDialogOpenRef = useRef<(open: boolean) => void>(() => {});
   const closeAllShellDialogsForLogout = useCallback(() => {
     closeAllShellDialogs();
+    clearLocalDraftReviews();
     setMaintenanceDialogOpenRef.current(false);
-  }, [closeAllShellDialogs]);
+  }, [clearLocalDraftReviews, closeAllShellDialogs]);
 
   const handleBlockedNonAdmin = useCallback(() => {
     switchSeqRef.current += 1;
     closeAllShellDialogs();
+    clearLocalDraftReviews();
     setStopConfirmTarget(null);
     setSkipConfirmTarget(null);
     setSkipConfirmError('');
@@ -334,6 +357,7 @@ export function useAppShell() {
     setActiveGroupId(null);
     setGroupsReadyForUser(null);
   }, [
+    clearLocalDraftReviews,
     closeAllShellDialogs,
     resetGroupViewState,
     setSkipConfirmError,
@@ -382,6 +406,8 @@ export function useAppShell() {
     offlineAuthPausedRef: offlineSync.offlineAuthPausedRef,
     setOfflineQueue: offlineSync.setOfflineQueue,
     setEditingQueuedItem: offlineSync.setEditingQueuedItem,
+    setLocalDrafts: localDrafts.setLocalDrafts,
+    clearLocalDraftReviews,
     currentUserId,
     currentUserIdRef,
     activeGroupIdRef,
@@ -621,6 +647,7 @@ export function useAppShell() {
     applyLiveRefreshNow,
     notificationBadges,
     offlineSync,
+    localDrafts,
     spendingNav,
     shareIntake,
     secondaryData,

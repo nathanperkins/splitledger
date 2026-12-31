@@ -13,6 +13,7 @@ import {
   type ExpenseDetailDTO,
   type GroupMemberDTO,
 } from '../../api/client';
+import type { LocalEditExpenseDraft } from '../../lib/localDrafts';
 import {
   convertMinorWithRate,
   isSupportedCurrency,
@@ -22,6 +23,8 @@ import {
   parseDecimalToMinor,
   type SupportedCurrency,
 } from '../../lib/money';
+import { saveOfflineExpenseDetail } from '../../lib/offlineExpenseCache';
+import { buildEditExpenseDraftRecord, hydrateEditFormFromDraft } from './editExpenseDraftHelpers';
 import { useFxRate } from './FxRateFields';
 import { activeSplitsMatch, buildEditPayload, serializeExpenseEditForm } from './itemDetailHelpers';
 import { createMetadataPairsFromRecord, type MetadataPairRow } from './MetadataPairsEditor';
@@ -44,7 +47,15 @@ interface UseItemDetailEditParams {
   detail: ExpenseDetailDTO | null;
   setDetail: (detail: ExpenseDetailDTO) => void;
   members: GroupMemberDTO[];
+  currentUserId: string;
   offline: boolean;
+  offlineSummaryFallback: boolean;
+  reviewingEditDraft?: LocalEditExpenseDraft | null;
+  onClearReviewingEditDraft?: () => void;
+  onSaveEditDraft?: (
+    draft: LocalEditExpenseDraft,
+  ) => { ok: true } | { ok: false; error: string } | void;
+  onDraftPosted?: (draftId: string) => void;
   setActionError: (msg: string) => void;
   onMutated: () => void;
   onBack: () => void;
@@ -61,7 +72,13 @@ export function useItemDetailEdit({
   detail,
   setDetail,
   members,
+  currentUserId,
   offline,
+  offlineSummaryFallback,
+  reviewingEditDraft = null,
+  onClearReviewingEditDraft,
+  onSaveEditDraft,
+  onDraftPosted,
   setActionError,
   onMutated,
   onBack,
@@ -93,12 +110,14 @@ export function useItemDetailEdit({
   const [editInitialSnapshot, setEditInitialSnapshot] = useState('');
   const [pendingDiscardAction, setPendingDiscardAction] = useState<'cancel' | 'back' | null>(null);
   const [revertNotice, setRevertNotice] = useState('');
+  const [draftReviewNotice, setDraftReviewNotice] = useState('');
+  const [draftReviewNoticeIsConflict, setDraftReviewNoticeIsConflict] = useState(false);
   const [preview, setPreview] = useState<EditPreviewResponse | null>(null);
   const [previewNote, setPreviewNote] = useState('');
   const [saving, setSaving] = useState(false);
 
   const editIsForeign = isEditing && editCurrency !== groupCurrency;
-  const editFx = useFxRate(editCurrency, groupCurrency, editDate, editIsForeign);
+  const editFx = useFxRate(editCurrency, groupCurrency, editDate, editIsForeign && !offline);
 
   useEffect(() => {
     isEditingRef.current = isEditing;
@@ -116,8 +135,11 @@ export function useItemDetailEdit({
     setEditInitialSnapshot('');
     setPendingDiscardAction(null);
     setRevertNotice('');
+    setDraftReviewNotice('');
+    setDraftReviewNoticeIsConflict(false);
     setPreview(null);
     setPreviewNote('');
+    onClearReviewingEditDraft?.();
   };
 
   const resetEditState = useCallback(() => {
@@ -127,6 +149,8 @@ export function useItemDetailEdit({
     setEditInitialSnapshot('');
     setPendingDiscardAction(null);
     setRevertNotice('');
+    setDraftReviewNotice('');
+    setDraftReviewNoticeIsConflict(false);
     setPreview(null);
     setPreviewNote('');
     setSaving(false);
@@ -189,15 +213,65 @@ export function useItemDetailEdit({
     );
     setPendingDiscardAction(null);
     setRevertNotice('');
+    setDraftReviewNotice('');
     setPreview(null);
     setPreviewNote('');
     setActionError('');
     setIsEditing(true);
   };
 
+  const openEditFromDraft = useCallback(
+    (targetDetail: ExpenseDetailDTO, draft: LocalEditExpenseDraft) => {
+      const hydrated = hydrateEditFormFromDraft(
+        targetDetail,
+        draft,
+        members,
+        groupCurrencyProp,
+        offline,
+      );
+      setEditPayee(hydrated.payee);
+      setEditDesc(hydrated.desc);
+      setEditDate(hydrated.date);
+      setEditCurrency(hydrated.currency);
+      setEditManualRate(hydrated.manualRate);
+      setEditDollars(hydrated.dollars);
+      setEditPaidBy(hydrated.paidBy);
+      setEditCategory(hydrated.category);
+      setEditIcon(hydrated.icon);
+      setEditTags(hydrated.tags);
+      setEditMetadataPairs(hydrated.metadataPairs);
+      setEditSplit(hydrated.split);
+      setEditInitialSnapshot(
+        serializeExpenseEditForm({
+          payee: hydrated.payee,
+          desc: hydrated.desc,
+          date: hydrated.date,
+          currency: hydrated.currency,
+          manualRate: hydrated.manualRate,
+          dollars: hydrated.dollars,
+          paidBy: hydrated.paidBy,
+          category: hydrated.category,
+          icon: hydrated.icon,
+          tags: hydrated.tags,
+          metadataPairs: hydrated.metadataPairs,
+          split: hydrated.split,
+        }),
+      );
+      setPendingDiscardAction(null);
+      setRevertNotice('');
+      setDraftReviewNotice(hydrated.reviewNotice);
+      setDraftReviewNoticeIsConflict(hydrated.reviewNoticeIsConflict);
+      setPreview(null);
+      setPreviewNote('');
+      setActionError('');
+      setIsEditing(true);
+    },
+    [members, groupCurrencyProp, offline, setActionError],
+  );
+
   // Debounced live edit preview against POST .../preview-edit (non-blocking).
   useEffect(() => {
-    if (!isEditing || !detail) {
+    if (!isEditing || !detail || offline) {
       return;
     }
     const compiled = buildEditPayload(
@@ -255,6 +329,7 @@ export function useItemDetailEdit({
   }, [
     isEditing,
     detail,
+    offline,
     groupId,
     expenseId,
     contextKey,
@@ -277,10 +352,70 @@ export function useItemDetailEdit({
     members,
   ]);
 
+  const handleSaveEditDraft = () => {
+    if (!detail || !onSaveEditDraft || saving) {
+      return;
+    }
+    setEditMissingName(false);
+    const isForeign = editCurrency !== groupCurrency;
+    const hasManual = editManualRate.trim() !== '';
+    const compiled = buildEditPayload(
+      editPayee,
+      editDesc,
+      editDate,
+      editPaidBy,
+      editCategory,
+      editIcon,
+      editTags,
+      editMetadataPairs,
+      editSplit,
+      members,
+      editDollars,
+      editCurrency,
+      groupCurrency,
+      editManualRate,
+      editFx.fetchedRate?.rate ?? null,
+      editFx.error,
+      detail,
+      { deferFx: true },
+    );
+    if (compiled.error || !compiled.body) {
+      if (compiled.error === 'Enter a payee, a description, or both.') {
+        setEditMissingName(true);
+        editPayeeRef.current?.focus();
+      }
+      setActionError(compiled.error ?? 'Please fix invalid fields.');
+      return;
+    }
+    const payload = { ...compiled.body };
+    const fxPending = isForeign && !hasManual;
+    if (fxPending) {
+      delete payload.fx_rate;
+      delete payload.fx_rate_date;
+    }
+    const record = buildEditExpenseDraftRecord({
+      existingDraft: reviewingEditDraft,
+      groupId,
+      expense: detail,
+      currency: editCurrency,
+      fromOfflineSummary: offlineSummaryFallback,
+      payload,
+      fxPending,
+    });
+    const res = onSaveEditDraft(record);
+    if (res && !res.ok) {
+      setActionError(res.error);
+      return;
+    }
+    onClearReviewingEditDraft?.();
+    closeEditMode();
+    setActionError('');
+  };
+
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
     if (offline) {
-      setActionError("You're offline — reconnect to save changes.");
+      handleSaveEditDraft();
       return;
     }
     const keyAtStart = contextKey;
@@ -322,7 +457,12 @@ export function useItemDetailEdit({
       if (!isCurrent()) {
         return;
       }
+      saveOfflineExpenseDetail(currentUserId, groupId, updated);
       setDetail(updated);
+      if (reviewingEditDraft) {
+        onDraftPosted?.(reviewingEditDraft.id);
+        onClearReviewingEditDraft?.();
+      }
       closeEditMode();
       onMutated();
     } catch (err) {
@@ -538,6 +678,8 @@ export function useItemDetailEdit({
     pendingDiscardAction,
     setPendingDiscardAction,
     revertNotice,
+    draftReviewNotice,
+    draftReviewNoticeIsConflict,
     preview,
     previewNote,
     saving,
@@ -551,6 +693,8 @@ export function useItemDetailEdit({
     closeEditMode,
     resetEditState,
     startEdit,
+    openEditFromDraft,
+    handleSaveEditDraft,
     handleSaveEdit,
     handleRequestCancelEdit,
     handleRequestBack,
