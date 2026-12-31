@@ -27,7 +27,7 @@ func TestMCPGetSpendingSummary_PeriodsScopesFiltersAndPrivacy(t *testing.T) {
 	qEndMonth := qStartMonth + 2
 	prevMonthTime := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
 	prevMonth := prevMonthTime.Format("2006-01")
-	oldDate := now.AddDate(0, 0, -60).Format("2006-01-02")
+	oldDate := prevMonthTime.AddDate(0, -1, 0).Format("2006-01-02")
 	prevDate := prevMonth + "-10"
 	curDate := curMonth + "-01"
 	if curDate > now.Format("2006-01-02") {
