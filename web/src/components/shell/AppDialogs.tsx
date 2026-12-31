@@ -13,6 +13,7 @@ import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import { formatFrequencyAdjective, formatFrequencyPerUnit } from '../../lib/recurring';
 import { AddMemberDialog, CreateGroupDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
+import { RemindSettleDialog } from '../ledger/RemindSettleDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ModalDialog } from '../ui/ModalDialog';
@@ -114,7 +115,6 @@ export function AppDialogs({
     duplicateExpense,
     addExpenseSession,
     settleUpOpen,
-    setSettleUpOpen,
     invitePartnerOpen,
     setInvitePartnerOpen,
     addMemberOpen,
@@ -229,17 +229,30 @@ export function AppDialogs({
               loadingLabel="Loading settlement form…"
               errorLabel="the settlement dialog"
               onReset={settleUpDialogLazy.reset}
-              onCloseDialog={() => setSettleUpOpen(false)}
+              onCloseDialog={dialogs.closeSettleUp}
             >
               <SettleUpDialog
                 open={settleUpOpen}
-                onClose={() => setSettleUpOpen(false)}
+                onClose={dialogs.closeSettleUp}
                 group={syncedGroup}
                 ledger={syncedLedger}
                 currentUserId={user.id}
+                initialToUserId={dialogs.settleUpToUserId}
+                onOpenRemind={dialogs.openRemindSettle}
                 onSettled={onSettled}
               />
             </LazyBoundary>
+          )}
+
+          {dialogs.remindSettleOpen && syncedLedger && (
+            <RemindSettleDialog
+              open={dialogs.remindSettleOpen}
+              onClose={dialogs.closeRemindSettle}
+              group={syncedGroup}
+              ledger={syncedLedger}
+              currentUserId={user.id}
+              initialSelection={dialogs.remindSelection}
+            />
           )}
 
           <InvitePartnerDialog

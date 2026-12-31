@@ -83,6 +83,7 @@ interface UseGroupBootstrapParams {
   closeConnectedAppsDialog: () => void;
   closeAllShellDialogsForLogout: () => void;
   onUnauthorizedCloseAddExpense: () => void;
+  setPendingSettleAction: (action: { groupId: string; toUserId: string | null } | null) => void;
 }
 
 export function useGroupBootstrap({
@@ -139,6 +140,7 @@ export function useGroupBootstrap({
   closeConnectedAppsDialog,
   closeAllShellDialogsForLogout,
   onUnauthorizedCloseAddExpense,
+  setPendingSettleAction,
 }: UseGroupBootstrapParams) {
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signOutUnsyncedCount, setSignOutUnsyncedCount] = useState(0);
@@ -349,6 +351,7 @@ export function useGroupBootstrap({
         let targetSpendingUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
+        let targetSettleAction: { groupId: string; toUserId: string | null } | null = null;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
           groupId: targetGroupId,
@@ -425,7 +428,25 @@ export function useGroupBootstrap({
                   Boolean(currentRoute.involvedOnly)
                 : undefined;
             targetLedgerView = currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
-            canonicalRoute = currentRoute;
+            if (currentRoute.tab === 'ledger') {
+              if (currentRoute.ledgerAction === 'settle') {
+                targetSettleAction = {
+                  groupId: targetGroupId,
+                  toUserId: currentRoute.settleTo ?? null,
+                };
+              }
+              canonicalRoute =
+                currentRoute.ledgerView === 'chronological'
+                  ? {
+                      kind: 'tab',
+                      groupId: targetGroupId,
+                      tab: 'ledger',
+                      ledgerView: 'chronological',
+                    }
+                  : { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
+            } else {
+              canonicalRoute = currentRoute;
+            }
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
             targetExpenseId = currentRoute.expenseId;
@@ -437,6 +458,9 @@ export function useGroupBootstrap({
         if (activeGroupIdRef.current !== targetGroupId) {
           switchSeqRef.current += 1;
           resetGroupViewState();
+        }
+        if (targetSettleAction) {
+          setPendingSettleAction(targetSettleAction);
         }
         setActiveGroupId(targetGroupId);
         if (!preserveTabOnSameExpense) {
@@ -524,6 +548,7 @@ export function useGroupBootstrap({
     setSettlementBackLabel,
     setSettlementLabel,
     setTab,
+    setPendingSettleAction,
     switchSeqRef,
   ]);
 

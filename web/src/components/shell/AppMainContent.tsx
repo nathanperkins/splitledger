@@ -96,6 +96,7 @@ interface AppMainContentProps {
   onOpenAddExpense: () => void;
   onOpenScanReceipt: () => void;
   onOpenSettleUp: () => void;
+  onOpenRemindToSettle: (fromUserId?: string) => void;
   onOpenInvitePartner: () => void;
   onOpenAddMember: () => void;
   onDuplicateExpense: (expense: ExpenseDetailDTO) => void;
@@ -144,6 +145,7 @@ export function AppMainContent({
   onOpenAddExpense,
   onOpenScanReceipt,
   onOpenSettleUp,
+  onOpenRemindToSettle,
   onOpenInvitePartner,
   onOpenAddMember,
   onDuplicateExpense,
@@ -317,6 +319,7 @@ export function AppMainContent({
               onAddExpense={onOpenAddExpense}
               onScanReceipt={onOpenScanReceipt}
               onSettleUp={onOpenSettleUp}
+              onRemindToSettle={onOpenRemindToSettle}
             />
           )}
 
