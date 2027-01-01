@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 
 from playwright.sync_api import Page, expect, sync_playwright
@@ -270,6 +271,19 @@ def run() -> None:
                     "participants": [alex_id, sam_id],
                 },
             )
+            current_year_exp = api_post(
+                page,
+                base_url,
+                f"/api/groups/{group_id}/expenses",
+                {
+                    "payee": "Local Cafe",
+                    "description": "Current Year Coffee",
+                    "expense_date": datetime.date.today().isoformat(),
+                    "amount_minor": 1500,
+                    "paid_by_user_id": alex_id,
+                    "split_mode": "personal",
+                },
+            )
             page.goto(f"{base_url}/groups/{group_id}/ledger", wait_until="networkidle")
             bookshelf_card = page.locator(".ledger-card").filter(has_text=parent_2024["description"]).filter(has_not_text=rev_2024["description"]).first
             bookshelf_card.scroll_into_view_if_needed()
@@ -278,7 +292,8 @@ def run() -> None:
             expect(badge_2024).to_contain_text("JUN")
             expect(badge_2024).to_contain_text("20")
             expect(badge_2024.locator(".date-badge-year")).to_have_text("2024")
-            current_card = page.locator(".ledger-card").filter(has_text="Parking Ticket").first
+            current_card = page.locator(".ledger-card").filter(has_text=current_year_exp["description"]).first
+            expect(current_card).to_be_visible()
             expect(current_card.locator(".date-badge-year")).to_have_count(0)
             maybe_shot(page, shot_dir, "380-381-after-ledger-date-badge.png")
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime
 import pathlib
 
 from playwright.sync_api import Page, expect, sync_playwright
@@ -10,6 +11,7 @@ from playwright.sync_api import Page, expect, sync_playwright
 from harness import (
     assert_no_horizontal_overflow,
     attach_error_listeners,
+    format_short_date,
     get_shot_dir,
     maybe_shot,
     run_server,
@@ -77,7 +79,11 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(page.locator(".recurring-trend-block")).to_contain_text("Recent trend (newest → oldest")
             expect(page.locator(".recurring-trend-list")).to_be_visible()
             expect(page.locator(".recurring-trend-item .recurring-trend-date")).to_have_text(
-                ["Dec 8", "Nov 26", "Oct 18"]
+                [
+                    format_short_date("2026-12-08"),
+                    format_short_date("2026-11-26"),
+                    format_short_date("2026-10-18"),
+                ]
             )
             expect(page.locator(".recurring-instance-row")).to_have_count(3)
             expect(page.locator(".recurring-kpi-card").filter(has_text="Total")).to_contain_text("$248.00")
@@ -250,7 +256,9 @@ def run_create_recurring_flows_test(
         # Fill valid standalone recurring bill without creating any expense instance
         dialog.get_by_label("Payee (optional)").fill("Equinox")
         dialog.get_by_label("Description (optional)").fill("Gym Membership")
-        dialog.get_by_label("Start / next due date").fill("2027-02-01")
+        dialog.get_by_label("Start / next due date").fill(
+            (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=30)).isoformat()
+        )
         dialog.get_by_role("button", name="Create Recurring Bill").click()
         expect(page.locator("dialog[open]")).to_have_count(0)
 

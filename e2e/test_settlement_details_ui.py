@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 from harness import (
     assert_no_horizontal_overflow,
     attach_error_listeners,
+    format_short_date,
     get_shot_dir,
     maybe_shot,
     run_server,
@@ -47,7 +48,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             top_line_btn = page.locator(".settlement-line button.settlement-pill-btn").first
             expect(top_line_btn).to_be_visible()
             expect(top_line_btn).to_contain_text(
-                "Settled up · Dec 15 · You paid Alex $90.00 via Venmo"
+                f"Settled up · {format_short_date('2026-12-15')} · You paid Alex $90.00 via Venmo"
             )
             top_line_btn.click()
 

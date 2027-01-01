@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import pathlib
 import socket
@@ -18,6 +19,29 @@ from playwright.sync_api import ConsoleMessage, Page, Response
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "splitledger"
+_SHORT_MONTHS = (
+    "",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+
+def format_short_date(iso_date: str, *, reference_year: int | None = None) -> str:
+    """Format YYYY-MM-DD to match web/src/lib/dates.ts formatShortDate (omits year when matching local current year)."""
+    parsed = datetime.date.fromisoformat(iso_date.strip())
+    ref_year = datetime.date.today().year if reference_year is None else reference_year
+    base = f"{_SHORT_MONTHS[parsed.month]} {parsed.day}"
+    return base if parsed.year == ref_year else f"{base}, {parsed.year}"
 
 
 @dataclass(frozen=True)

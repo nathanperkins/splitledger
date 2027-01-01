@@ -72,6 +72,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
     today_utc = datetime.datetime.now(datetime.timezone.utc).date()
     today_iso = today_utc.isoformat()
+    sonic_next_label = format_date_with_year(advance_one_month_clamped(today_utc.replace(day=1)))
     spotify_next = advance_one_month_clamped(today_utc)
     spotify_next_label = format_date_with_year(spotify_next)
 
@@ -246,8 +247,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     "currency": "USD",
                     "paid_by_user_id": alex_id,
                     "split_mode": "default",
-                    "day_of_month": 5,
-                    "next_run_date": "2026-12-05",
+                    "day_of_month": today_utc.day,
+                    "next_run_date": today_iso,
                 },
             )
             assert create_due_resp.status == 201, f"Failed to seed Water Bill rule: {create_due_resp.text()}"
@@ -255,7 +256,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.reload(wait_until="networkidle")
             water_card = page.locator(".ledger-card-recurring").filter(has_text="Water Bill")
             expect(water_card).to_be_visible()
-            expect(water_card).to_contain_text("Repeats monthly (day 5)")
+            expect(water_card).to_contain_text(f"Repeats monthly (day {today_utc.day})")
             expect(page.locator(".balance-amount")).to_have_text("$185.60 owed to you")
 
             water_card.locator("button.card-click").click()
@@ -320,7 +321,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # --- 4. Spending tab: scoped Export CSV & Export JSON confirmation dialog + full exports in Settings ---
             page.get_by_role("tab", name="Spending").click()
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
-            export_ym = "2026-12"
+            export_ym = today_utc.strftime("%Y-%m")
             navigate_spending_to_month(page, export_ym)
             expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
@@ -537,8 +538,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(sonic_row).to_be_visible()
             expect(water_row).to_be_visible()
             expect(spotify_row).to_be_visible()
-            expect(sonic_row).to_contain_text("Jan 1, 2027")
-            expect(water_row).to_contain_text("Jan 5, 2027")
+            expect(sonic_row).to_contain_text(sonic_next_label)
+            expect(water_row).to_contain_text(spotify_next_label)
             expect(spotify_row).to_contain_text(spotify_next_label)
 
             spotify_row.get_by_role("button", name="Stop repeating").click()
