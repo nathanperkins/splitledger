@@ -98,7 +98,8 @@ export function AutocompleteInput({
   );
 
   const isOpen = open && !disabled && options.length > 0;
-  const safeActiveIndex = isOpen && activeIndex >= 0 && activeIndex < options.length ? activeIndex : -1;
+  const safeActiveIndex =
+    isOpen && activeIndex >= 0 && activeIndex < options.length ? activeIndex : -1;
 
   useEffect(() => {
     if (isOpen && wrapperRef.current) {

@@ -35,15 +35,19 @@ import { EmojiField } from '../ui/EmojiPicker';
 import { ModalDialog } from '../ui/ModalDialog';
 import {
   compileSplitDraft,
-  createInitialSplitDraft,
   serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
 } from '../expenses/SplitEditor';
-import { EMPTY_SUGGESTIONS, lookupPayeeDescriptions, type TextSuggestionsData } from '../../lib/textSuggestions';
+import {
+  EMPTY_SUGGESTIONS,
+  lookupPayeeDescriptions,
+  type TextSuggestionsData,
+} from '../../lib/textSuggestions';
 import { AutocompleteInput } from '../expenses/AutocompleteInput';
 import { parseTagsText, TagsAutocompleteInput } from '../expenses/TagsAutocompleteInput';
+import { buildInitialSplitState, dayFromISODate } from './createRecurringHelpers';
 
 export interface CreateRecurringResult {
   rule: RecurringRuleDTO;
@@ -64,88 +68,6 @@ interface CreateRecurringDialogProps {
   currentUserId: string;
   sourceExpense?: ExpenseDetailDTO | null;
   onCreated: (result: CreateRecurringResult) => void;
-}
-
-function buildInitialSplitState(
-  sourceExpense: ExpenseDetailDTO | null | undefined,
-  members: GroupMemberDTO[],
-  currency: SupportedCurrency,
-): {
-  useDefaultSplit: boolean;
-  splitDraft: SplitDraftState;
-  itemizedFallbackNote: boolean;
-} {
-  if (!sourceExpense) {
-    return {
-      useDefaultSplit: true,
-      splitDraft: createInitialSplitDraft(members, 'equal', { currency }),
-      itemizedFallbackNote: false,
-    };
-  }
-
-  const rawMode = sourceExpense.split_mode;
-  if (rawMode === 'itemized') {
-    const exacts: Record<string, number> = {};
-    for (const sp of sourceExpense.splits) {
-      exacts[sp.user_id] = sp.owed_minor;
-    }
-    return {
-      useDefaultSplit: true,
-      splitDraft: createInitialSplitDraft(members, 'exact', {
-        exacts: Object.keys(exacts).length > 0 ? exacts : undefined,
-        amountMinor: sourceExpense.amount_minor,
-        currency,
-      }),
-      itemizedFallbackNote: true,
-    };
-  }
-
-  const mode: SplitMode =
-    rawMode === 'equal' ||
-    rawMode === 'exact' ||
-    rawMode === 'percent' ||
-    rawMode === 'shares' ||
-    rawMode === 'personal'
-      ? rawMode
-      : 'equal';
-
-  const participants: string[] = [];
-  const percents: Record<string, number> = {};
-  const shares: Record<string, number> = {};
-  const exacts: Record<string, number> = {};
-
-  for (const sp of sourceExpense.splits) {
-    participants.push(sp.user_id);
-    if (mode === 'percent') {
-      percents[sp.user_id] = sp.share_value;
-    } else if (mode === 'shares') {
-      shares[sp.user_id] = sp.share_value;
-    } else if (mode === 'exact') {
-      exacts[sp.user_id] = sp.owed_minor;
-    }
-  }
-
-  return {
-    useDefaultSplit: false,
-    splitDraft: createInitialSplitDraft(members, mode, {
-      participants: mode === 'equal' && participants.length > 0 ? participants : undefined,
-      percents: mode === 'percent' && Object.keys(percents).length > 0 ? percents : undefined,
-      shares: mode === 'shares' && Object.keys(shares).length > 0 ? shares : undefined,
-      exacts: mode === 'exact' && Object.keys(exacts).length > 0 ? exacts : undefined,
-      amountMinor: sourceExpense.amount_minor,
-      currency,
-    }),
-    itemizedFallbackNote: false,
-  };
-}
-
-function dayFromISODate(isoDate: string): number {
-  const match = /^\d{4}-\d{2}-(\d{2})$/.exec(isoDate.trim());
-  if (!match) {
-    return 1;
-  }
-  const n = Number(match[1]);
-  return Number.isInteger(n) && n >= 1 && n <= 31 ? n : 1;
 }
 
 export function CreateRecurringDialog({
@@ -585,9 +507,15 @@ function CreateRecurringForm({
   };
 
   const clearNameErr = (p: string, d: string) => {
-    if (invalidField === 'name' && (p.trim() || d.trim())) { setInvalidField(null); setError(''); }
+    if (invalidField === 'name' && (p.trim() || d.trim())) {
+      setInvalidField(null);
+      setError('');
+    }
   };
-  const prioritizedDescs = useMemo(() => lookupPayeeDescriptions(textSuggestions, payee), [textSuggestions, payee]);
+  const prioritizedDescs = useMemo(
+    () => lookupPayeeDescriptions(textSuggestions, payee),
+    [textSuggestions, payee],
+  );
 
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
@@ -612,7 +540,10 @@ function CreateRecurringForm({
             listboxLabel="Payee suggestions"
             value={payee}
             suggestions={textSuggestions?.payees ?? EMPTY_SUGGESTIONS}
-            onChange={(next) => { setPayee(next); clearNameErr(next, description); }}
+            onChange={(next) => {
+              setPayee(next);
+              clearNameErr(next, description);
+            }}
           />
         </div>
         <div className="field">
@@ -628,7 +559,10 @@ function CreateRecurringForm({
             value={description}
             suggestions={textSuggestions?.descriptions ?? EMPTY_SUGGESTIONS}
             prioritized={prioritizedDescs}
-            onChange={(next) => { setDescription(next); clearNameErr(payee, next); }}
+            onChange={(next) => {
+              setDescription(next);
+              clearNameErr(payee, next);
+            }}
           />
         </div>
       </div>
