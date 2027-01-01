@@ -1,14 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FormEvent,
-} from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { shiftYearMonth, todayPlainDate } from '../../lib/dates';
+import { useAnchoredPopover } from './useAnchoredPopover';
 import {
   ALL_LEDGER_DATE_RANGE,
   AROUND_DAY_PRESETS,
@@ -55,7 +47,6 @@ const QUICK_PRESETS: readonly { id: LedgerDatePreset; label: string }[] = [
   { id: 'this_year', label: 'This year' },
 ];
 
-const VIEWPORT_MARGIN = 8;
 const PANEL_WIDTH = 368;
 const ESTIMATED_PANEL_HEIGHT = 340;
 
@@ -66,8 +57,6 @@ interface LedgerDateRangeControlProps {
 }
 
 export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateRangeControlProps) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const popoverId = useId();
   const monthSelectId = useId();
   const yearSelectId = useId();
@@ -79,7 +68,6 @@ export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateR
   const customErrorId = useId();
 
   const [open, setOpen] = useState(false);
-  const [panelStyle, setPanelStyle] = useState<CSSProperties | undefined>(undefined);
   const [mode, setMode] = useState<RangeMode>('month');
   const [draftMonth, setDraftMonth] = useState(() => todayPlainDate().slice(0, 7));
   const [aroundDate, setAroundDate] = useState(() => todayPlainDate());
@@ -94,11 +82,8 @@ export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateR
   const isActive = range.kind !== 'all';
   const triggerLabel = isActive ? formatLedgerDateTriggerLabel(range, today) : 'Date: All';
 
-  const closePopover = useCallback((restoreFocus: boolean) => {
+  const handleClose = useCallback(() => {
     setOpen(false);
-    if (restoreFocus) {
-      triggerRef.current?.focus();
-    }
   }, []);
 
   const openPopover = useCallback(() => {
@@ -149,106 +134,13 @@ export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateR
     aroundPreviewBounds && aroundTotalDays !== null && !aroundError,
   );
 
-  const updatePosition = useCallback(() => {
-    const anchor = triggerRef.current;
-    if (!anchor) {
-      return;
-    }
-    const rect = anchor.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const panelWidth = Math.min(PANEL_WIDTH, Math.max(240, vw - VIEWPORT_MARGIN * 2));
-    const measuredHeight = panelRef.current?.offsetHeight || ESTIMATED_PANEL_HEIGHT;
-
-    let left = rect.left;
-    if (left + panelWidth > vw - VIEWPORT_MARGIN) {
-      left = rect.right - panelWidth;
-    }
-    left = Math.max(VIEWPORT_MARGIN, Math.min(left, vw - panelWidth - VIEWPORT_MARGIN));
-
-    const availableHeight = Math.max(0, vh - VIEWPORT_MARGIN * 2);
-    const availableBelow = vh - (rect.bottom + 6) - VIEWPORT_MARGIN;
-    const availableAbove = rect.top - 6 - VIEWPORT_MARGIN;
-    const preferBelow = availableBelow >= measuredHeight || availableBelow >= availableAbove;
-
-    let top: number;
-    let maxHeight: number;
-    if (preferBelow && availableBelow >= 200) {
-      top = Math.max(VIEWPORT_MARGIN, rect.bottom + 6);
-      maxHeight = Math.min(availableHeight, availableBelow);
-    } else if (!preferBelow && availableAbove >= 200) {
-      maxHeight = Math.min(availableHeight, availableAbove);
-      const effectiveHeight = Math.min(measuredHeight, maxHeight);
-      top = Math.max(VIEWPORT_MARGIN, rect.top - 6 - effectiveHeight);
-    } else {
-      maxHeight = Math.max(160, availableHeight);
-      const effectiveHeight = Math.min(measuredHeight, maxHeight);
-      top = Math.max(
-        VIEWPORT_MARGIN,
-        Math.min(rect.bottom + 6, vh - effectiveHeight - VIEWPORT_MARGIN),
-      );
-    }
-
-    const nextStyle: CSSProperties = {
-      position: 'fixed',
-      top: `${Math.round(top)}px`,
-      left: `${Math.round(left)}px`,
-      inlineSize: `${Math.round(panelWidth)}px`,
-      maxBlockSize: `${Math.round(maxHeight)}px`,
-    };
-    setPanelStyle((prev) =>
-      prev &&
-      prev.top === nextStyle.top &&
-      prev.left === nextStyle.left &&
-      prev.inlineSize === nextStyle.inlineSize &&
-      prev.maxBlockSize === nextStyle.maxBlockSize
-        ? prev
-        : nextStyle,
-    );
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      return;
-    }
-    updatePosition();
-    const handleReposition = () => updatePosition();
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
-    return () => {
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
-    };
-  }, [open, mode, aroundError, customError, showAroundPreview, updatePosition]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) {
-        return;
-      }
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) {
-        return;
-      }
-      closePopover(false);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        closePopover(true);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [open, closePopover]);
+  const { triggerRef, panelRef, panelStyle, closePopover } = useAnchoredPopover({
+    open,
+    onClose: handleClose,
+    panelWidth: PANEL_WIDTH,
+    estimatedPanelHeight: ESTIMATED_PANEL_HEIGHT,
+    repositionKey: `${mode}|${aroundError}|${customError}|${showAroundPreview}`,
+  });
 
   useEffect(() => {
     if (offline && open) {
@@ -340,7 +232,7 @@ export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateR
       <button
         ref={triggerRef}
         type="button"
-        className={`input ledger-date-trigger${isActive ? ' is-active' : ''}`}
+        className={`input ledger-filter-trigger ledger-date-trigger${isActive ? ' is-active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
@@ -365,9 +257,15 @@ export function LedgerDateRangeControl({ range, onChange, offline }: LedgerDateR
           <line x1="3" y1="10" x2="21" y2="10" />
         </svg>
         <span className="ledger-date-trigger-text">{triggerLabel}</span>
-        <span className="ledger-date-trigger-caret" aria-hidden="true">
-          ▾
-        </span>
+        <svg
+          className="ledger-filter-caret"
+          width={10}
+          height={6}
+          viewBox="0 0 10 6"
+          aria-hidden="true"
+        >
+          <path d="M0 0.5L5 5.5L10 0.5Z" fill="currentColor" />
+        </svg>
       </button>
 
       {open && (

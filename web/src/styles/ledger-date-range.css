@@ -1,35 +1,60 @@
-/* Ledger Date Range Popover & Active Strip */
+/* Ledger Filter Controls & Popovers (Category, Tags, Date Range) */
+.filter-top-row {
+  gap: 0.5rem;
+}
+
 .filter-top-row .search-input {
-  flex: 1 1 11rem;
+  flex: 1 1 10rem;
 }
 
 .filter-top-row .ledger-category-select {
   flex: 0 1 auto;
   inline-size: auto;
-  max-inline-size: 11.5rem;
+  max-inline-size: 10.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.filter-top-row .ledger-category-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.ledger-tag-control {
+  position: relative;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 10.5rem;
 }
 
 .ledger-date-control {
   position: relative;
   flex: 0 0 auto;
+  min-inline-size: 0;
 }
 
-.ledger-date-trigger {
+.filter-top-row .ledger-filter-trigger {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
   inline-size: auto;
   max-inline-size: 100%;
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
+  text-align: start;
   cursor: pointer;
 }
 
-.ledger-date-trigger.is-active {
+.filter-top-row .ledger-category-select.is-active,
+.filter-top-row .ledger-filter-trigger.is-active {
   border-color: var(--color-accent);
   background-color: var(--color-accent-soft);
   color: var(--color-accent);
+}
+
+.filter-top-row .ledger-filter-trigger[aria-expanded='true'] {
+  border-color: var(--color-accent);
 }
 
 .ledger-date-trigger:disabled {
@@ -37,17 +62,20 @@
   cursor: not-allowed;
 }
 
+.ledger-filter-trigger-text,
 .ledger-date-trigger-text {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.ledger-date-trigger-caret {
-  font-size: 0.72rem;
-  opacity: 0.8;
+.ledger-filter-caret {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 
-.ledger-date-popover {
+.ledger-date-popover,
+.ledger-tag-popover {
   z-index: 70;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -60,8 +88,56 @@
   gap: 0.5rem;
 }
 
+.ledger-tag-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 1.5rem;
+}
+
+.ledger-tag-popover .tag-chips {
+  max-block-size: 13rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+  margin-inline: -0.25rem;
+}
+
+.ledger-tag-popover .tag-chips:empty {
+  display: none;
+}
+
+.tag-filter-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.ledger-tag-popover .tag-filter-search {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding-block: 0.35rem;
+  font-size: 0.8125rem;
+}
+
+.tag-filter-search-count {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.tag-filter-empty {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .ledger-date-popover {
+  .ledger-date-popover,
+  .ledger-tag-popover {
     opacity: 1;
     translate: 0 0;
     transition:
@@ -70,7 +146,8 @@
   }
 
   @starting-style {
-    .ledger-date-popover {
+    .ledger-date-popover,
+    .ledger-tag-popover {
       opacity: 0;
       translate: 0 -0.25rem;
     }
@@ -289,7 +366,7 @@
   margin-inline-start: auto;
 }
 
-.ledger-date-trigger:focus-visible,
+.filter-top-row .ledger-filter-trigger:focus-visible,
 .ledger-date-preset-btn:focus-visible,
 .ledger-date-mode-btn:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -297,8 +374,13 @@
 }
 
 @media (max-width: 520px) {
-  .filter-top-row .ledger-category-select {
-    flex: 1 1 auto;
+  .filter-top-row .search-input {
+    flex: 1 1 100%;
+  }
+
+  .filter-top-row .ledger-category-select,
+  .ledger-tag-control {
+    flex: 1 1 calc(50% - 0.35rem);
     max-inline-size: none;
   }
 
@@ -306,9 +388,8 @@
     flex: 1 1 auto;
   }
 
-  .ledger-date-trigger {
+  .filter-top-row .ledger-filter-trigger {
     inline-size: 100%;
-    justify-content: space-between;
   }
 
   .ledger-date-around-row {
@@ -324,8 +405,17 @@
   }
 }
 
+@media (max-width: 600px), (pointer: coarse) {
+  .ledger-tag-popover .tag-filter-search {
+    font-size: max(1rem, 1em);
+  }
+}
+
 @media (pointer: coarse) {
-  .ledger-date-trigger,
+  .filter-top-row .ledger-category-select,
+  .filter-top-row .ledger-filter-trigger,
+  .ledger-tag-popover .tag-filter-search,
+  .ledger-tag-popover-head .btn-sm,
   .ledger-date-preset-btn,
   .ledger-date-mode-btn,
   .ledger-date-input,
@@ -339,7 +429,9 @@
 }
 
 @media (forced-colors: active) {
-  .ledger-date-trigger.is-active,
+  .filter-top-row .ledger-category-select.is-active,
+  .filter-top-row .ledger-filter-trigger.is-active,
+  .filter-top-row .ledger-filter-trigger[aria-expanded='true'],
   .ledger-date-preset-btn[aria-pressed='true'],
   .ledger-date-mode-btn[aria-pressed='true'] {
     border-color: Highlight;

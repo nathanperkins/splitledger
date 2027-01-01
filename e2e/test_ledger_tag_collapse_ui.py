@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Playwright E2E tests for collapsible Ledger tag filter disclosure, search, and clear pill."""
+"""Playwright E2E tests for unified Ledger filter toolbar (Category, All tags popover, Date popover)."""
 
 from __future__ import annotations
 
 import pathlib
-import re
 
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -111,6 +110,49 @@ def _seed_groups(page: Page) -> dict[str, str]:
     )
 
 
+def _assert_popover_in_viewport(page: Page, label: str) -> None:
+    box = page.locator(".ledger-tag-popover").bounding_box()
+    vw = page.evaluate("() => ({ w: window.innerWidth, h: window.innerHeight })")
+    assert box is not None, f"{label}: tag popover missing bounding box"
+    assert box["x"] >= 0 and box["y"] >= 0, f"{label}: popover clipped top/left: {box}"
+    assert box["x"] + box["width"] <= vw["w"] + 1, f"{label}: popover clipped right: {box} vs {vw}"
+    assert box["y"] + box["height"] <= vw["h"] + 1, f"{label}: popover clipped bottom: {box} vs {vw}"
+
+
+def _assert_unified_control_geometry(page: Page, label: str) -> dict[str, dict]:
+    metrics = page.evaluate(
+        """() => {
+            const read = (sel) => {
+                const el = document.querySelector(sel);
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                const cs = getComputedStyle(el);
+                return { x: r.x, y: r.y, w: r.width, h: r.height, radius: cs.borderTopLeftRadius };
+            };
+            const dateBtn = document.querySelector('.ledger-date-trigger');
+            const dateText = document.querySelector('.ledger-date-trigger-text');
+            const dateIcon = dateBtn?.querySelector('svg');
+            return {
+                search: read('#ledger-search'),
+                cat: read('#ledger-category-filter'),
+                tag: read('.ledger-tag-trigger'),
+                date: read('.ledger-date-trigger'),
+                view: read('.ledger-view-toggle'),
+                dateTextLeftGap: dateText && dateIcon
+                    ? dateText.getBoundingClientRect().left - dateIcon.getBoundingClientRect().right
+                    : null,
+            };
+        }"""
+    )
+    assert metrics["cat"] and metrics["tag"] and metrics["date"], f"{label}: missing controls {metrics}"
+    assert abs(metrics["cat"]["h"] - metrics["tag"]["h"]) <= 2, f"{label}: height mismatch cat vs tag: {metrics}"
+    assert abs(metrics["tag"]["h"] - metrics["date"]["h"]) <= 2, f"{label}: height mismatch tag vs date: {metrics}"
+    assert metrics["cat"]["radius"] == metrics["tag"]["radius"] == metrics["date"]["radius"], (
+        f"{label}: border-radius mismatch: {metrics}"
+    )
+    return metrics
+
+
 def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
     console_errors: list[str] = []
     page_errors: list[str] = []
@@ -132,125 +174,137 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             small_url = f"{base_url}/groups/{ids['smallId']}/ledger"
             none_url = f"{base_url}/groups/{ids['noneId']}/ledger"
 
-            # 1. Desktop (1280x800): collapsed by default, Escape clears search then closes & restores focus.
+            # 1. Desktop (1280x800): all 5 controls fit cleanly on ONE row with matched heights/radius.
             page.goto(many_url, wait_until="networkidle")
-            tags_toggle = page.get_by_role("button", name=re.compile(r"^Tags \(15\)"))
-            expect(tags_toggle).to_be_visible()
-            expect(tags_toggle).to_have_attribute("aria-expanded", "false")
-            expect(page.get_by_role("group", name="Filter by tag")).to_have_count(0)
-            assert_no_horizontal_overflow(page, "desktop-tags-collapsed")
-            maybe_shot(page, shot_dir, "after-desktop-collapsed.png", full_page=False)
+            tags_trigger = page.get_by_role("button", name="All tags")
+            expect(tags_trigger).to_be_visible()
+            expect(tags_trigger).to_have_attribute("aria-expanded", "false")
+            expect(page.get_by_role("dialog", name="Filter by tag")).to_have_count(0)
 
-            tags_toggle.click()
-            expect(tags_toggle).to_have_attribute("aria-expanded", "true")
-            tag_group = page.get_by_role("group", name="Filter by tag")
-            expect(tag_group).to_be_visible()
-            tag_search = page.get_by_label("Filter tags")
+            d_metrics = _assert_unified_control_geometry(page, "desktop")
+            assert d_metrics["cat"]["x"] < d_metrics["tag"]["x"] < d_metrics["date"]["x"], (
+                f"Expected Category -> Tags -> Date ordering on desktop: {d_metrics}"
+            )
+            for key in ("cat", "tag", "date", "view"):
+                assert abs(d_metrics["search"]["y"] - d_metrics[key]["y"]) <= 4, (
+                    f"Expected all 5 desktop controls on one row ({key}): {d_metrics}"
+                )
+            assert_no_horizontal_overflow(page, "desktop-unified-default")
+            maybe_shot(page, shot_dir, "after-desktop.png", full_page=False)
+
+            tags_trigger.click()
+            expect(tags_trigger).to_have_attribute("aria-expanded", "true")
+            popover = page.get_by_role("dialog", name="Filter by tag")
+            expect(popover).to_be_visible()
+            tag_search = popover.get_by_label("Filter tags")
             expect(tag_search).to_be_visible()
-            assert_no_horizontal_overflow(page, "desktop-tags-expanded")
-            wait_for_animations(page, ".tag-disclosure-panel")
-            maybe_shot(page, shot_dir, "after-desktop-expanded.png", full_page=False)
+            wait_for_animations(page, ".ledger-tag-popover")
+            _assert_popover_in_viewport(page, "desktop-popover")
+            assert_no_horizontal_overflow(page, "desktop-tags-popover")
+            maybe_shot(page, shot_dir, "after-desktop-popover.png", full_page=False)
 
-            # Escape clears non-empty search first without collapsing, second Escape collapses & restores focus.
+            # Escape clears non-empty search first without closing, second Escape closes & restores focus.
             tag_search.fill("groc")
-            expect(page.get_by_text("1 of 15", exact=True)).to_be_visible()
-            expect(tag_group.get_by_role("button", name="#groceries")).to_be_visible()
-            expect(tag_group.get_by_role("button", name="#all")).to_have_count(0)
+            expect(popover.get_by_text("1 of 15", exact=True)).to_be_visible()
+            expect(popover.get_by_role("button", name="#groceries")).to_be_visible()
+            expect(popover.get_by_role("button", name="#all")).to_have_count(0)
             tag_search.press("Escape")
             expect(tag_search).to_have_value("")
-            expect(tags_toggle).to_have_attribute("aria-expanded", "true")
+            expect(tags_trigger).to_have_attribute("aria-expanded", "true")
             tag_search.press("Escape")
-            expect(tags_toggle).to_have_attribute("aria-expanded", "false")
-            expect(tags_toggle).to_be_focused()
-
-            # Desktop dark mode sanity check on expanded panel.
-            page.emulate_media(color_scheme="dark")
-            tags_toggle.click()
-            expect(page.locator(".tag-disclosure-panel")).to_be_visible()
-            assert_no_horizontal_overflow(page, "desktop-tags-expanded-dark")
-            wait_for_animations(page, ".tag-disclosure-panel")
-            maybe_shot(page, shot_dir, "after-desktop-expanded-dark.png", full_page=False)
-            tags_toggle.click()
-            page.emulate_media(color_scheme="light")
+            expect(popover).to_have_count(0)
+            expect(tags_trigger).to_have_attribute("aria-expanded", "false")
+            expect(tags_trigger).to_be_focused()
 
             # 2. Small group (< 10 tags) omits search input.
             page.goto(small_url, wait_until="networkidle")
-            small_toggle = page.get_by_role("button", name=re.compile(r"^Tags \(3\)"))
-            expect(small_toggle).to_be_visible()
-            expect(small_toggle).to_have_attribute("aria-expanded", "false")
-            small_toggle.click()
-            expect(page.get_by_role("group", name="Filter by tag")).to_be_visible()
-            expect(page.get_by_label("Filter tags")).to_have_count(0)
+            small_trigger = page.get_by_role("button", name="All tags")
+            expect(small_trigger).to_be_visible()
+            small_trigger.click()
+            small_pop = page.get_by_role("dialog", name="Filter by tag")
+            expect(small_pop).to_be_visible()
+            expect(small_pop.get_by_label("Filter tags")).to_have_count(0)
+            expect(small_pop.get_by_text("Tags (3)")).to_be_visible()
 
-            # 3. Zero-tag group hides Tags disclosure completely.
+            # 3. Zero-tag group hides All tags trigger completely.
             page.goto(none_url, wait_until="networkidle")
-            expect(page.get_by_role("button", name=re.compile(r"^Tags \("))).to_have_count(0)
+            expect(page.get_by_role("button", name="All tags")).to_have_count(0)
+            ctx.close()
 
-            # 4. Mobile (390x844): collapsed height, search filtering, active clear pill, focus restore, dark mode.
-            page.set_viewport_size({"width": 390, "height": 844})
-            page.goto(many_url, wait_until="networkidle")
-            m_toggle = page.get_by_role("button", name=re.compile(r"^Tags \(15\)"))
-            expect(m_toggle).to_be_visible()
-            expect(m_toggle).to_have_attribute("aria-expanded", "false")
-            expect(page.locator(".balance-amount")).to_have_text("$150.00 owed to you")
-            collapsed_height = page.locator(".filter-bar").evaluate(
-                "el => el.getBoundingClientRect().height"
+            # 4. Mobile touch context (390x844, has_touch=True): Search Row 1, Cat+Tags Row 2, Date left-aligned Row 3.
+            mctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme="light",
+                has_touch=True,
             )
-            assert collapsed_height < 210, (
-                f"Expected compact collapsed mobile filter bar (<210px), got {collapsed_height:.1f}px"
-            )
-            assert_no_horizontal_overflow(page, "mobile-tags-collapsed")
-            maybe_shot(page, shot_dir, "after-mobile-collapsed.png", full_page=False)
+            mpage = mctx.new_page()
+            attach_error_listeners(mpage, console_errors, page_errors)
+            mpage.goto(base_url, wait_until="networkidle")
+            mpage.get_by_role("button", name="Alex").click()
+            expect(mpage.locator(".balance-amount")).to_be_visible()
+            mpage.goto(many_url, wait_until="networkidle")
 
-            m_toggle.click()
-            m_panel = page.locator(".tag-disclosure-panel")
-            expect(m_panel).to_be_visible()
-            m_group = page.get_by_role("group", name="Filter by tag")
+            m_metrics = _assert_unified_control_geometry(mpage, "mobile-touch")
+            assert m_metrics["search"]["y"] < m_metrics["cat"]["y"], f"Search must be Row 1: {m_metrics}"
+            assert abs(m_metrics["cat"]["y"] - m_metrics["tag"]["y"]) <= 4, (
+                f"Category and All tags must share Row 2 on mobile: {m_metrics}"
+            )
+            assert m_metrics["cat"]["x"] < m_metrics["tag"]["x"], f"All tags must follow Category: {m_metrics}"
+            assert m_metrics["date"]["y"] > m_metrics["cat"]["y"], f"Date must be Row 3: {m_metrics}"
+            assert abs(m_metrics["date"]["y"] - m_metrics["view"]["y"]) <= 4 and m_metrics["date"]["x"] < m_metrics["view"]["x"], (
+                f"Expected Date and view toggle to share Row 3: {m_metrics}"
+            )
+            assert m_metrics["dateTextLeftGap"] is not None and m_metrics["dateTextLeftGap"] <= 14, (
+                f"Expected Date: All text left-aligned next to icon, got gap {m_metrics['dateTextLeftGap']}"
+            )
+            assert m_metrics["tag"]["h"] >= 44, f"Expected >=44px touch target: {m_metrics['tag']}"
+            assert_no_horizontal_overflow(mpage, "mobile-unified-default")
+            maybe_shot(mpage, shot_dir, "after-mobile.png", full_page=False)
+
+            m_trigger = mpage.get_by_role("button", name="All tags")
+            m_trigger.click()
+            m_pop = mpage.get_by_role("dialog", name="Filter by tag")
+            expect(m_pop).to_be_visible()
+            wait_for_animations(mpage, ".ledger-tag-popover")
+            _assert_popover_in_viewport(mpage, "mobile-popover")
+            m_group = m_pop.get_by_role("group", name="Filter by tag")
             m_chips_metrics = m_group.evaluate(
                 "el => ({ maxH: getComputedStyle(el).maxBlockSize, overflowY: getComputedStyle(el).overflowY })"
             )
-            assert m_chips_metrics["overflowY"] == "auto" and m_chips_metrics["maxH"] == "176px", (
-                f"Expected bounded scrollable tag tray (176px): {m_chips_metrics}"
+            assert m_chips_metrics["overflowY"] == "auto" and m_chips_metrics["maxH"] == "208px", (
+                f"Expected bounded scrollable tag tray (208px): {m_chips_metrics}"
             )
-            assert_no_horizontal_overflow(page, "mobile-tags-expanded")
-            wait_for_animations(page, ".tag-disclosure-panel")
-            maybe_shot(page, shot_dir, "after-mobile-expanded.png", full_page=False)
+            assert_no_horizontal_overflow(mpage, "mobile-tags-popover")
+            maybe_shot(mpage, shot_dir, "after-mobile-popover.png", full_page=False)
 
-            # Search with leading '#' and verify empty state.
-            m_search = page.get_by_label("Filter tags")
+            # Search '#groc', empty state, select #groceries -> popover auto-closes & trigger turns active.
+            m_search = m_pop.get_by_label("Filter tags")
             m_search.fill("zzzz-no-match")
-            expect(page.get_by_role("status").filter(has_text="No tags matching")).to_be_visible()
+            expect(m_pop.get_by_role("status").filter(has_text="No tags matching")).to_be_visible()
             m_search.fill("#groc")
-            expect(page.get_by_text("1 of 15", exact=True)).to_be_visible()
+            expect(m_pop.get_by_text("1 of 15", exact=True)).to_be_visible()
             m_group.get_by_role("button", name="#groceries").click()
+            expect(m_pop).to_have_count(0)
+            expect(mpage.locator(".balance-amount")).to_have_text("$150.00 owed to you")
+            expect(mpage.locator(".ledger-card").filter(has_text="Expense 1")).to_be_visible()
+            expect(mpage.locator(".ledger-card").filter(has_text="Expense 5")).to_have_count(0)
+            m_active = mpage.get_by_role("button", name="#groceries, tag filter")
+            expect(m_active).to_be_visible()
+            maybe_shot(mpage, shot_dir, "after-mobile-active.png", full_page=False)
 
-            # Balance stays unchanged, ledger filters to Expense 1, clear pill appears & survives collapse.
-            expect(page.locator(".balance-amount")).to_have_text("$150.00 owed to you")
-            expect(page.locator(".ledger-card").filter(has_text="Expense 1")).to_be_visible()
-            expect(page.locator(".ledger-card").filter(has_text="Expense 5")).to_have_count(0)
-            clear_pill = page.get_by_role("button", name="#groceries, clear tag filter")
-            expect(clear_pill).to_be_visible()
-
-            m_toggle.click()
-            expect(m_toggle).to_have_attribute("aria-expanded", "false")
-            expect(clear_pill).to_be_visible()
-            assert_no_horizontal_overflow(page, "mobile-tags-active-collapsed")
-            maybe_shot(page, shot_dir, "after-mobile-active-collapsed.png", full_page=False)
-
-            # Tapping active clear pill clears filter and restores focus to Tags (15).
-            clear_pill.click()
-            expect(clear_pill).to_have_count(0)
-            expect(m_toggle).to_be_focused()
-            expect(page.locator(".ledger-card").filter(has_text="Expense 5")).to_be_visible()
-
-            # Mobile dark mode check.
-            page.emulate_media(color_scheme="dark")
-            m_toggle.click()
-            expect(m_panel).to_be_visible()
-            assert_no_horizontal_overflow(page, "mobile-tags-expanded-dark")
-            wait_for_animations(page, ".tag-disclosure-panel")
-            maybe_shot(page, shot_dir, "after-mobile-expanded-dark.png", full_page=False)
-            ctx.close()
+            # Reopen and click Clear -> resets filter & restores focus to All tags trigger.
+            m_active.click()
+            m_pop = mpage.get_by_role("dialog", name="Filter by tag")
+            clear_btn = m_pop.get_by_role("button", name="Clear")
+            clear_box = clear_btn.bounding_box()
+            assert clear_box is not None and clear_box["height"] >= 44, (
+                f"Expected >=44px touch target on Clear button, got {clear_box}"
+            )
+            clear_btn.click()
+            expect(m_pop).to_have_count(0)
+            expect(mpage.get_by_role("button", name="All tags")).to_be_focused()
+            expect(mpage.locator(".ledger-card").filter(has_text="Expense 5")).to_be_visible()
+            mctx.close()
         finally:
             browser.close()
 
