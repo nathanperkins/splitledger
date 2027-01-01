@@ -101,6 +101,7 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 				"tag":              map[string]any{"type": "string", "description": "Optional tag filter (mutually exclusive with untagged=true)."},
 				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true for untagged expenses and refunds only (mutually exclusive with tag)."},
 				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
+				"shared_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds."},
 				"include_by_payee": map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
 			},
 			"required":             []string{"group_id"},
@@ -889,74 +890,8 @@ type mcpGetSpendingSummaryInput struct {
 	Tag            string `json:"tag,omitempty"`
 	Untagged       bool   `json:"untagged,omitempty"`
 	InvolvedOnly   bool   `json:"involved_only,omitempty"`
+	SharedOnly     bool   `json:"shared_only,omitempty"`
 	IncludeByPayee bool   `json:"include_by_payee,omitempty"`
-}
-
-func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (ResolvedSpendingPeriod, error) {
-	periodNorm := strings.ToLower(strings.TrimSpace(in.Period))
-	if periodNorm == "" {
-		periodNorm = string(SpendingPeriodMonth)
-	}
-	rawMonth := strings.TrimSpace(in.Month)
-
-	var rawQuarter, rawYear string
-	switch SpendingPeriod(periodNorm) {
-	case SpendingPeriodMonth:
-		if in.Year != nil {
-			return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
-		}
-		if in.Quarter != nil {
-			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
-		}
-	case SpendingPeriodQuarter:
-		if rawMonth != "" {
-			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
-		}
-		if in.Quarter != nil && (*in.Quarter < 1 || *in.Quarter > 4) {
-			return ResolvedSpendingPeriod{}, errors.New("quarter must be between 1 and 4")
-		}
-		if in.Year != nil && (*in.Year < 1 || *in.Year > 9999) {
-			return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
-		}
-		if in.Year != nil || in.Quarter != nil {
-			y := now.UTC().Year()
-			if in.Year != nil {
-				y = *in.Year
-			}
-			q := (int(now.UTC().Month())-1)/3 + 1
-			if in.Quarter != nil {
-				q = *in.Quarter
-			}
-			rawQuarter = fmt.Sprintf("%04d-Q%d", y, q)
-		}
-	case SpendingPeriodYear:
-		if rawMonth != "" {
-			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
-		}
-		if in.Quarter != nil {
-			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
-		}
-		if in.Year != nil {
-			if *in.Year < 1 || *in.Year > 9999 {
-				return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
-			}
-			rawYear = fmt.Sprintf("%04d", *in.Year)
-		}
-	case SpendingPeriodAllTime:
-		if rawMonth != "" {
-			return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
-		}
-		if in.Year != nil {
-			return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
-		}
-		if in.Quarter != nil {
-			return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
-		}
-	default:
-		return ResolvedSpendingPeriod{}, fmt.Errorf("invalid period %q: expected month, quarter, year, or all_time", in.Period)
-	}
-
-	return parseSpendingPeriod(periodNorm, rawMonth, rawQuarter, rawYear, now)
 }
 
 func formatMCPCategorySpendingWithDeltas(rows []CategorySpendingDTO, curr string) []map[string]any {
@@ -1187,6 +1122,9 @@ func aggregateMCPByPayee(
 		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
 			continue
 		}
+		if opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		contrib, ok := resolveExpenseContribution(exp, itemsByExp[exp.ID], opts, canonicalCat)
 		if !ok {
 			continue
@@ -1244,6 +1182,9 @@ func aggregateMCPByPayee(
 		// Never read payee, description, category, tags, or items from an out-of-window or deleted parent.
 		parent, hasParent := expByID[r.ExpenseID]
 		parentVisible := hasParent && !parent.DeletedAt.Valid && expVisibleByID[r.ExpenseID]
+		if opts.ExcludePersonal && parentVisible && parent.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		var parentArg sqlc.Expense
 		var parentItems []sqlc.ExpenseItem
 		if parentVisible {
@@ -1412,6 +1353,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			FilterCategory:     filterCategory,
 			FilterTag:          filterTag,
 			FilterUntagged:     in.Untagged,
+			ExcludePersonal:    in.SharedOnly,
 			IncludeItems:       false,
 			IncludeTrends:      true,
 			SkipWrappedMembers: true,
@@ -1443,6 +1385,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			"active_tag":                  sum.ActiveTag,
 			"active_untagged":             sum.ActiveUntagged,
 			"involved_only":               sum.InvolvedOnly,
+			"shared_only":                 sum.SharedOnly,
 			"available_categories":        sum.AvailableCategories,
 			"available_tags":              sum.AvailableTags,
 			"has_untagged":                sum.HasUntagged,
@@ -1462,7 +1405,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"trends":                      formatMCPTrendBuckets(sum.Trends, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategory, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly),
+			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategory, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
 		}
 		if ins := formatMCPInsights(sum.Insights, curr); ins != nil {
 			payload["insights"] = ins

@@ -390,3 +390,36 @@ func resolveRefundContribution(
 		tags:             tags,
 	}, true
 }
+
+// SpendingExportFiltersDTO records the resolved period and filters applied to a scoped spending export.
+type SpendingExportFiltersDTO struct {
+	Period       string `json:"period"`
+	PeriodLabel  string `json:"period_label"`
+	FromDate     string `json:"from_date,omitempty"`
+	ToDate       string `json:"to_date,omitempty"`
+	Scope        string `json:"scope"`
+	Category     string `json:"category,omitempty"`
+	Tag          string `json:"tag,omitempty"`
+	Untagged     bool   `json:"untagged"`
+	InvolvedOnly bool   `json:"involved_only"`
+	SharedOnly   bool   `json:"shared_only"`
+}
+
+func buildSpendingExportFilename(groupName string, period ResolvedSpendingPeriod, scope SpendingScope, sharedOnly bool, format string) string {
+	slug := slugifyFilenamePart(groupName)
+	periodSlug := period.Key
+	if period.Period == SpendingPeriodAllTime {
+		periodSlug = "all-time"
+	}
+	scopeSuffix := ""
+	if scope == SpendingScopeMyShare {
+		scopeSuffix = "-my-share"
+	}
+	if sharedOnly {
+		scopeSuffix += "-shared-only"
+	}
+	if format == "json" {
+		return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s-spending.json", slug, periodSlug, scopeSuffix))
+	}
+	return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s.csv", slug, periodSlug, scopeSuffix))
+}

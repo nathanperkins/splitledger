@@ -32,6 +32,7 @@ export const spendingApi = {
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
+      sharedOnly?: boolean;
       includeItems?: boolean;
     } = {},
     signal?: AbortSignal,
@@ -64,6 +65,9 @@ export const spendingApi = {
     }
     if (params.scope !== 'my_share' && params.involvedOnly) {
       qs.set('involved_only', 'true');
+    }
+    if (params.sharedOnly) {
+      qs.set('shared_only', 'true');
     }
     if (params.includeItems) {
       qs.set('include_items', 'true');
@@ -124,6 +128,7 @@ export const spendingApi = {
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
+      sharedOnly?: boolean;
     } = {},
     signal?: AbortSignal,
   ): Promise<SpendingTrendsDTO> => {
@@ -142,6 +147,9 @@ export const spendingApi = {
     if (params.involvedOnly) {
       qs.set('involved_only', 'true');
     }
+    if (params.sharedOnly) {
+      qs.set('shared_only', 'true');
+    }
     return normSpendingTrends(
       await request<RawSpendingTrendsDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending/trends?${qs.toString()}`,
@@ -156,6 +164,7 @@ export const spendingApi = {
       tag?: string;
       untagged?: boolean;
       scope?: 'group' | 'my_share';
+      sharedOnly?: boolean;
       includeItems?: boolean;
     } = {},
     signal?: AbortSignal,
@@ -168,6 +177,9 @@ export const spendingApi = {
     }
     if (params.scope === 'my_share') {
       qs.set('scope', 'my_share');
+    }
+    if (params.sharedOnly) {
+      qs.set('shared_only', 'true');
     }
     if (params.includeItems === false) {
       qs.set('include_items', 'false');
@@ -207,6 +219,9 @@ export const spendingApi = {
     }
     if (filters.scope === 'group' && filters.involvedOnly) {
       qs.set('involved_only', 'true');
+    }
+    if (filters.sharedOnly) {
+      qs.set('shared_only', 'true');
     }
     const url = `/api/groups/${encodeURIComponent(groupId)}/spending/export?${qs.toString()}`;
     const fallbackName =

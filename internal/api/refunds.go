@@ -250,6 +250,7 @@ type SpendingSummaryDTO struct {
 	ActiveTag             string                     `json:"active_tag,omitempty"`
 	ActiveUntagged        bool                       `json:"active_untagged,omitempty"`
 	InvolvedOnly          bool                       `json:"involved_only,omitempty"`
+	SharedOnly            bool                       `json:"shared_only,omitempty"`
 	AvailableCategories   []string                   `json:"available_categories"`
 	AvailableTags         []string                   `json:"available_tags"`
 	HasUntagged           bool                       `json:"has_untagged,omitempty" doc:"True when any expense or refund in the period and scope has no tags"`
@@ -287,6 +288,7 @@ type SpendingTrendsDTO struct {
 	ActiveTag            string                  `json:"active_tag,omitempty"`
 	ActiveUntagged       bool                    `json:"active_untagged,omitempty"`
 	InvolvedOnly         bool                    `json:"involved_only,omitempty"`
+	SharedOnly           bool                    `json:"shared_only,omitempty"`
 	Points               []SpendingTrendPointDTO `json:"points"`
 	AverageNetSpendMinor int64                   `json:"average_net_spend_minor"`
 	DeltaVsPriorMinor    *int64                  `json:"delta_vs_prior_minor,omitempty"`
@@ -363,6 +365,7 @@ type spendingInput struct {
 	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
 	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool   `query:"involved_only" doc:"When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
+	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
 	IncludeItems bool   `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
 }
 
@@ -378,6 +381,7 @@ type spendingTrendsInput struct {
 	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
 	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
+	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
 }
 
 type spendingTrendsOutput struct {
@@ -389,6 +393,7 @@ type spendingTagsInput struct {
 	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag to summarize across all time (mutually exclusive with untagged=true)"`
 	Untagged     bool   `query:"untagged" doc:"When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag"`
 	Scope        string `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
+	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
 	IncludeItems bool   `query:"include_items" default:"true" doc:"When true (default), include matching expenses and linked refunds when a tag or untagged is selected"`
 }
 
@@ -439,7 +444,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending",
 		Summary:     "Get net spending summary",
-		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
+		Description: "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, shared_only, trend_months (1-12 for month period), and include_items=true.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpending)
 
@@ -448,7 +453,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending/trends",
 		Summary:     "Get multi-month net spending trends",
-		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
+		Description: "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, involved_only, and shared_only filters.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpendingTrends)
 
@@ -457,7 +462,7 @@ func (s *server) registerRefundRoutes(humaAPI huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/api/groups/{groupId}/spending/tags",
 		Summary:     "Get all-time tag spending directory and breakdown",
-		Description: "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
+		Description: "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. Supports scope=group (default) or scope=my_share and shared_only=true. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
 		Tags:        []string{"Refunds"},
 	}, s.handleGetSpendingTags)
 
@@ -1597,75 +1602,6 @@ func matchesSpendingTagFilter(tags []string, filterTag string, filterUntagged bo
 	return matchesTagFilter(tags, filterTag)
 }
 
-func computeSpendingSummaryFromRows(
-	group sqlc.Group,
-	exps []sqlc.Expense,
-	itemsByExp map[string][]sqlc.ExpenseItem,
-	refunds []sqlc.Refund,
-	monthSet map[string]struct{},
-	monthLabel string,
-	filterCategory string,
-	filterTag string,
-	filterUntagged bool,
-	involvement *spendingInvolvementFilter,
-) SpendingSummaryDTO {
-	return computeSpendingSummaryWithItemsFromRows(
-		group,
-		exps,
-		itemsByExp,
-		refunds,
-		monthSet,
-		monthLabel,
-		filterCategory,
-		filterTag,
-		filterUntagged,
-		involvement,
-		false,
-		nil,
-	)
-}
-
-func computeSpendingSummaryWithItemsFromRows(
-	group sqlc.Group,
-	exps []sqlc.Expense,
-	itemsByExp map[string][]sqlc.ExpenseItem,
-	refunds []sqlc.Refund,
-	monthSet map[string]struct{},
-	monthLabel string,
-	filterCategory string,
-	filterTag string,
-	filterUntagged bool,
-	involvement *spendingInvolvementFilter,
-	includeItems bool,
-	memberNames map[string]string,
-) SpendingSummaryDTO {
-	period := ResolvedSpendingPeriod{
-		Period: SpendingPeriodMonth,
-		Key:    monthLabel,
-		Label:  monthLabel,
-	}
-	if len(monthSet) == 1 {
-		for ym := range monthSet {
-			if p, err := parseSpendingPeriod(string(SpendingPeriodMonth), ym, "", "", time.Now().UTC()); err == nil {
-				p.Key = monthLabel
-				period = p
-			}
-		}
-	}
-	return aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-		Period:         period,
-		MonthSet:       monthSet,
-		Scope:          SpendingScopeGroup,
-		Involvement:    involvement,
-		FilterCategory: filterCategory,
-		FilterTag:      filterTag,
-		FilterUntagged: filterUntagged,
-		IncludeItems:   includeItems,
-		IncludeTrends:  false,
-		MemberNames:    memberNames,
-	})
-}
-
 func normalizeSpendingFilters(category, tag string) (string, string) {
 	filterCategory := strings.Join(strings.Fields(category), " ")
 	filterTag := ""
@@ -1782,19 +1718,20 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			memberNames = members.Names
 		}
 		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-			Period:         period,
-			Scope:          scope,
-			CallerID:       callerID,
-			OwedByExp:      owedByExp,
-			Involvement:    involvement,
-			FilterCategory: filterCategory,
-			FilterTag:      filterTag,
-			FilterUntagged: in.Untagged,
-			IncludeItems:   in.IncludeItems,
-			IncludeTrends:  true,
-			TrendMonths:    trendMonths,
-			Now:            now,
-			MemberNames:    memberNames,
+			Period:          period,
+			Scope:           scope,
+			CallerID:        callerID,
+			OwedByExp:       owedByExp,
+			Involvement:     involvement,
+			FilterCategory:  filterCategory,
+			FilterTag:       filterTag,
+			FilterUntagged:  in.Untagged,
+			ExcludePersonal: in.SharedOnly,
+			IncludeItems:    in.IncludeItems,
+			IncludeTrends:   true,
+			TrendMonths:     trendMonths,
+			Now:             now,
+			MemberNames:     memberNames,
 		})
 		return nil
 	})

@@ -373,6 +373,7 @@ export function useGroupBootstrap({
         let targetSpendingTag: string | undefined;
         let targetSpendingUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
+        let targetSharedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
         let targetLedgerDateRange: LedgerDateRange | undefined;
         let canonicalRoute: AppRoute = {
@@ -450,6 +451,8 @@ export function useGroupBootstrap({
                   targetScope !== 'my_share' &&
                   Boolean(currentRoute.involvedOnly)
                 : undefined;
+            targetSharedOnly =
+              currentRoute.tab === 'spending' ? Boolean(currentRoute.sharedOnly) : undefined;
             targetLedgerView = currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
             targetLedgerDateRange =
               currentRoute.tab === 'ledger'
@@ -506,6 +509,7 @@ export function useGroupBootstrap({
           tag: targetSpendingTag,
           untagged: targetSpendingUntagged,
           involvedOnly: targetInvolvedOnly,
+          sharedOnly: targetSharedOnly,
         });
         if (targetLedgerView !== undefined || targetLedgerDateRange !== undefined) {
           applyLedgerRouteState(

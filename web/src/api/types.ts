@@ -467,6 +467,7 @@ export interface SpendingExportFilters {
   tag?: string;
   untagged?: boolean;
   involvedOnly?: boolean;
+  sharedOnly?: boolean;
 }
 
 export interface UnreadNotificationsDTO {

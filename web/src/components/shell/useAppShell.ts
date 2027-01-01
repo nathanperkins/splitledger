@@ -206,6 +206,7 @@ export function useAppShell() {
     spendingScope: spendingNav.spendingScope,
     spendingTrendMonths: spendingNav.spendingTrendMonths,
     spendingInvolvedOnly: spendingNav.spendingInvolvedOnly,
+    spendingSharedOnly: spendingNav.spendingSharedOnly,
     spendingCategory: spendingNav.spendingCategory,
     spendingTag: spendingNav.spendingTag,
     spendingUntagged: spendingNav.spendingUntagged,

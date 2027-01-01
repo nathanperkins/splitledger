@@ -336,6 +336,7 @@ func computeSpendingTrendsFromRows(
 	filterTag string,
 	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
+	sharedOnly bool,
 ) SpendingTrendsDTO {
 	monthList := expandTrailingMonths(endMonth, months)
 	points := make([]SpendingTrendPointDTO, len(monthList))
@@ -374,6 +375,9 @@ func computeSpendingTrendsFromRows(
 	for _, exp := range exps {
 		expByID[exp.ID] = exp
 		if exp.DeletedAt.Valid {
+			continue
+		}
+		if sharedOnly && exp.SplitMode == string(ledger.SplitPersonal) {
 			continue
 		}
 		ym, ok := extractYearMonth(exp.ExpenseDate)
@@ -421,6 +425,9 @@ func computeSpendingTrendsFromRows(
 			continue
 		}
 		parent, hasParent := expByID[r.ExpenseID]
+		if sharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
 			continue
 		}
@@ -476,32 +483,15 @@ func computeSpendingTrendsFromRows(
 
 	var avgNet int64
 	if len(points) > 0 {
-		n := big.NewInt(int64(len(points)))
-		absSum := new(big.Int).Abs(sumNet)
-		quot, rem := new(big.Int).QuoRem(absSum, n, new(big.Int))
-		if new(big.Int).Lsh(rem, 1).Cmp(n) >= 0 {
-			quot.Add(quot, big.NewInt(1))
-		}
-		if sumNet.Sign() < 0 {
-			quot.Neg(quot)
-		}
-		avgNet = quot.Int64()
+		avgNet = roundHalfAwayFromZeroBigDiv(sumNet, int64(len(points)))
 	}
 
 	var deltaMinor *int64
 	var deltaPct *float64
 	if len(points) >= 2 {
-		curr := points[len(points)-1].NetSpendMinor
-		prior := points[len(points)-2].NetSpendMinor
-		delta := curr - prior
+		delta := points[len(points)-1].NetSpendMinor - points[len(points)-2].NetSpendMinor
 		deltaMinor = &delta
-		if prior > 0 {
-			pct := math.Round((float64(delta)/float64(prior))*1000) / 10
-			if pct == 0 {
-				pct = 0
-			}
-			deltaPct = &pct
-		}
+		deltaPct = computeDeltaPct(delta, points[len(points)-2].NetSpendMinor)
 	}
 
 	return SpendingTrendsDTO{
@@ -512,6 +502,7 @@ func computeSpendingTrendsFromRows(
 		ActiveTag:            filterTag,
 		ActiveUntagged:       filterUntagged,
 		InvolvedOnly:         involvement != nil,
+		SharedOnly:           sharedOnly,
 		Points:               points,
 		AverageNetSpendMinor: avgNet,
 		DeltaVsPriorMinor:    deltaMinor,
@@ -554,6 +545,7 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 			filterTag,
 			in.Untagged,
 			involvement,
+			in.SharedOnly,
 		)
 		return nil
 	})

@@ -238,6 +238,9 @@ func (agg *spendingAggregator) scanAllTimeActiveDates(exps []sqlc.Expense, refun
 		if exp.DeletedAt.Valid {
 			continue
 		}
+		if agg.opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		if agg.opts.Scope == SpendingScopeMyShare {
 			if agg.opts.OwedByExp[exp.ID][agg.opts.CallerID] == 0 {
 				continue
@@ -251,12 +254,15 @@ func (agg *spendingAggregator) scanAllTimeActiveDates(exps []sqlc.Expense, refun
 		if r.DeletedAt.Valid {
 			continue
 		}
+		parent, hasParent := agg.expByID[r.ExpenseID]
+		if agg.opts.ExcludePersonal && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		if agg.opts.Scope == SpendingScopeMyShare {
 			if parseSplitsJSON(r.SplitsJson)[agg.opts.CallerID] == 0 {
 				continue
 			}
 		} else if agg.opts.Involvement != nil {
-			parent, hasParent := agg.expByID[r.ExpenseID]
 			if !hasParent || !agg.opts.Involvement.involvesExpense(parent) {
 				continue
 			}
@@ -571,6 +577,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		ActiveTag:             agg.opts.FilterTag,
 		ActiveUntagged:        agg.opts.FilterUntagged,
 		InvolvedOnly:          agg.opts.Involvement != nil && agg.opts.Scope != SpendingScopeMyShare,
+		SharedOnly:            agg.opts.ExcludePersonal,
 		AvailableCategories:   availableCategories,
 		AvailableTags:         availableTags,
 		HasUntagged:           agg.hasUntagged,

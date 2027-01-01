@@ -73,11 +73,19 @@ export function getPeriodSubLabel(
   return 'All recorded history';
 }
 
-export function getPeriodSubtitle(period: SpendingPeriod, scope: SpendingScope): string {
+export function getPeriodSubtitle(
+  period: SpendingPeriod,
+  scope: SpendingScope,
+  sharedOnly: boolean = false,
+): string {
   const lead =
     scope === 'my_share'
-      ? 'Your owed share minus confirmed refund credits'
-      : 'Gross spend minus confirmed linked refunds';
+      ? sharedOnly
+        ? 'Your owed share of shared expenses minus confirmed refund credits'
+        : 'Your owed share minus confirmed refund credits'
+      : sharedOnly
+        ? 'Shared gross spend minus confirmed linked refunds (personal excluded)'
+        : 'Gross spend minus confirmed linked refunds';
   switch (period) {
     case 'month':
       return `${lead} by calendar month`;
@@ -132,6 +140,7 @@ export function formatTagCountLabel(sortedTags: TagSpendingDTO[]): string {
 
 export function buildActiveFilterLabel(params: {
   isMyShare: boolean;
+  sharedOnly: boolean;
   activeCategory: string;
   activeTag: string;
   activeUntagged: boolean;
@@ -145,6 +154,9 @@ export function buildActiveFilterLabel(params: {
   const parts: string[] = [];
   if (params.isMyShare) {
     parts.push('My Share');
+  }
+  if (params.sharedOnly) {
+    parts.push('Shared only');
   }
   if (params.activeCategory) {
     parts.push(
@@ -174,25 +186,29 @@ export function buildActiveFilterLabel(params: {
 
 export function getEmptyPeriodMessage(params: {
   isMyShare: boolean;
+  sharedOnly: boolean;
   effectiveInvolvedOnly: boolean;
   hasBreakdownFilter: boolean;
   emptyContextLabel: string;
 }): string {
-  const { isMyShare, effectiveInvolvedOnly, hasBreakdownFilter, emptyContextLabel } = params;
+  const { isMyShare, sharedOnly, effectiveInvolvedOnly, hasBreakdownFilter, emptyContextLabel } =
+    params;
+  const noun = sharedOnly ? 'shared expenses or refund credits' : 'expenses or refund credits';
+  const groupNoun = sharedOnly ? 'shared expenses or refunds' : 'expenses or refunds';
   if (isMyShare && hasBreakdownFilter) {
-    return `No expenses or refund credits in your share match the selected filter for ${emptyContextLabel}.`;
+    return `No ${noun} in your share match the selected filter for ${emptyContextLabel}.`;
   }
   if (isMyShare) {
-    return `No expenses or refund credits recorded for your share in ${emptyContextLabel}.`;
+    return `No ${noun} recorded for your share in ${emptyContextLabel}.`;
   }
   if (effectiveInvolvedOnly && hasBreakdownFilter) {
-    return `No expenses or refunds involving you match the selected filter for ${emptyContextLabel}.`;
+    return `No ${groupNoun} involving you match the selected filter for ${emptyContextLabel}.`;
   }
   if (effectiveInvolvedOnly) {
-    return `No expenses or refunds involving you recorded for ${emptyContextLabel}.`;
+    return `No ${groupNoun} involving you recorded for ${emptyContextLabel}.`;
   }
   if (hasBreakdownFilter) {
-    return `No expenses or refunds match the selected filter for ${emptyContextLabel}.`;
+    return `No ${groupNoun} match the selected filter for ${emptyContextLabel}.`;
   }
-  return `No expenses or refunds recorded for ${emptyContextLabel}.`;
+  return `No ${groupNoun} recorded for ${emptyContextLabel}.`;
 }

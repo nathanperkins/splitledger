@@ -1143,19 +1143,6 @@ func (s *server) buildJSONBackupTx(
 	}, nil
 }
 
-// SpendingExportFiltersDTO records the resolved period and filters applied to a scoped spending export.
-type SpendingExportFiltersDTO struct {
-	Period       string `json:"period"`
-	PeriodLabel  string `json:"period_label"`
-	FromDate     string `json:"from_date,omitempty"`
-	ToDate       string `json:"to_date,omitempty"`
-	Scope        string `json:"scope"`
-	Category     string `json:"category,omitempty"`
-	Tag          string `json:"tag,omitempty"`
-	Untagged     bool   `json:"untagged"`
-	InvolvedOnly bool   `json:"involved_only"`
-}
-
 // SpendingExportSummaryDTO summarizes aggregate totals and breakdowns for a scoped spending export.
 type SpendingExportSummaryDTO struct {
 	GrossSpendMinor       int64                 `json:"gross_spend_minor"`
@@ -1203,22 +1190,6 @@ func sanitizeAttachmentFilename(raw string) string {
 	return cleaned
 }
 
-func buildSpendingExportFilename(groupName string, period ResolvedSpendingPeriod, scope SpendingScope, format string) string {
-	slug := slugifyFilenamePart(groupName)
-	periodSlug := period.Key
-	if period.Period == SpendingPeriodAllTime {
-		periodSlug = "all-time"
-	}
-	scopeSuffix := ""
-	if scope == SpendingScopeMyShare {
-		scopeSuffix = "-my-share"
-	}
-	if format == "json" {
-		return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s-spending.json", slug, periodSlug, scopeSuffix))
-	}
-	return sanitizeAttachmentFilename(fmt.Sprintf("splitledger-%s-%s%s.csv", slug, periodSlug, scopeSuffix))
-}
-
 func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 	// authCacheHeadersMiddleware already sets Cache-Control: private, no-store and Vary: Cookie.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -1258,6 +1229,11 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 	involvedOnly, err := parseOptionalBoolQueryParam(qs.Get("involved_only"), "involved_only")
 	if err != nil {
 		writeExportStatusError(w, err, "invalid involved_only parameter")
+		return
+	}
+	sharedOnly, err := parseOptionalBoolQueryParam(qs.Get("shared_only"), "shared_only")
+	if err != nil {
+		writeExportStatusError(w, err, "invalid shared_only parameter")
 		return
 	}
 	rawTag := qs.Get("tag")
@@ -1322,21 +1298,22 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		if groupCurr == "" {
 			groupCurr = ledger.DefaultCurrency
 		}
-		filename = buildSpendingExportFilename(group.Name, period, scope, format)
+		filename = buildSpendingExportFilename(group.Name, period, scope, sharedOnly, format)
 
 		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-			Period:         period,
-			Scope:          scope,
-			CallerID:       callerID,
-			OwedByExp:      owedByExp,
-			Involvement:    involvement,
-			FilterCategory: filterCategory,
-			FilterTag:      filterTag,
-			FilterUntagged: untagged,
-			IncludeItems:   true,
-			IncludeTrends:  false,
-			Now:            now,
-			MemberNames:    members.Names,
+			Period:          period,
+			Scope:           scope,
+			CallerID:        callerID,
+			OwedByExp:       owedByExp,
+			Involvement:     involvement,
+			FilterCategory:  filterCategory,
+			FilterTag:       filterTag,
+			FilterUntagged:  untagged,
+			ExcludePersonal: sharedOnly,
+			IncludeItems:    true,
+			IncludeTrends:   false,
+			Now:             now,
+			MemberNames:     members.Names,
 		})
 
 		if format == "csv" {
@@ -1370,6 +1347,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 				Tag:          summary.ActiveTag,
 				Untagged:     summary.ActiveUntagged,
 				InvolvedOnly: summary.InvolvedOnly,
+				SharedOnly:   summary.SharedOnly,
 			},
 			Summary: SpendingExportSummaryDTO{
 				GrossSpendMinor:       summary.GrossSpendMinor,

@@ -33,6 +33,7 @@ export type AppRoute =
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
+      sharedOnly?: boolean;
       ledgerView?: LedgerViewMode;
       ledgerDateRange?: LedgerDateRange;
     }
@@ -252,6 +253,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
         const tag = normalizeSpendingTag(params.get('tag')) || undefined;
         const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
+        const sharedOnly = parseBoolQueryParam(params.get('shared_only'));
         if (spendingView === 'tags') {
           return {
             kind: 'tab',
@@ -261,6 +263,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
             ...(scope ? { scope } : {}),
             ...(tag ? { tag } : {}),
             ...(untagged ? { untagged: true } : {}),
+            ...(sharedOnly ? { sharedOnly: true } : {}),
           };
         }
         const parsedPeriod = parseValidSpendingPeriod(params.get('period'));
@@ -286,6 +289,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(tag ? { tag } : {}),
           ...(untagged ? { untagged: true } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
+          ...(sharedOnly ? { sharedOnly: true } : {}),
         };
       }
     }
@@ -370,6 +374,9 @@ export function buildRoutePath(route: AppRoute): string {
           } else if (route.untagged) {
             qs.set('untagged', 'true');
           }
+          if (route.sharedOnly) {
+            qs.set('shared_only', 'true');
+          }
           return `/groups/${gid}/spending?${qs.toString()}`;
         }
         const effectivePeriod: SpendingPeriod = route.period ?? 'month';
@@ -407,6 +414,9 @@ export function buildRoutePath(route: AppRoute): string {
         }
         if (route.scope !== 'my_share' && route.involvedOnly) {
           qs.set('involved_only', 'true');
+        }
+        if (route.sharedOnly) {
+          qs.set('shared_only', 'true');
         }
         const query = qs.toString();
         return query ? `/groups/${gid}/spending?${query}` : `/groups/${gid}/spending`;

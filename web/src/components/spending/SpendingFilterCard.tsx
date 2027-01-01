@@ -1,10 +1,44 @@
 import type { SpendingScope } from '../../lib/spending';
 
+export function SpendingExpensesToggle({
+  sharedOnly,
+  onChangeSharedOnly,
+}: {
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
+}) {
+  return (
+    <div className="spending-filter-group">
+      <span className="spending-filter-label">Expenses</span>
+      <div className="tag-chips" role="group" aria-label="Filter spending by expense type">
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={!sharedOnly}
+          onClick={() => onChangeSharedOnly(false)}
+        >
+          All expenses
+        </button>
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={sharedOnly}
+          onClick={() => onChangeSharedOnly(true)}
+        >
+          Shared only
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface SpendingFilterCardProps {
   scope: SpendingScope;
   hasActiveFilter: boolean;
   involvedOnly: boolean;
   onChangeInvolvedOnly: (next: boolean) => void;
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
   displayedCategories: string[];
   activeCategory: string;
   onSelectCategory: (category: string) => void;
@@ -23,6 +57,8 @@ export function SpendingFilterCard({
   hasActiveFilter,
   involvedOnly,
   onChangeInvolvedOnly,
+  sharedOnly,
+  onChangeSharedOnly,
   displayedCategories,
   activeCategory,
   onSelectCategory,
@@ -45,6 +81,8 @@ export function SpendingFilterCard({
           </button>
         )}
       </div>
+
+      <SpendingExpensesToggle sharedOnly={sharedOnly} onChangeSharedOnly={onChangeSharedOnly} />
 
       {scope === 'group' && (
         <div className="spending-filter-group">

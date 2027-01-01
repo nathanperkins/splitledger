@@ -19,6 +19,7 @@ import {
   normalizeSpendingCategory,
   normalizeSpendingTag,
 } from '../../lib/spending';
+import { SpendingExpensesToggle } from './SpendingFilterCard';
 import { SpendingWrappedCard } from './SpendingWrappedCard';
 
 interface SpendingTagsViewProps {
@@ -27,6 +28,8 @@ interface SpendingTagsViewProps {
   categoryIcons?: Record<string, string>;
   currentUserId?: string;
   scope: SpendingScope;
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
   activeTag: string;
   activeUntagged: boolean;
   onSelectTag: (tag: string) => void;
@@ -38,19 +41,9 @@ interface SpendingTagsViewProps {
 }
 
 export function SpendingTagsView({
-  groupId,
-  groupCurrency = 'USD',
-  categoryIcons,
-  currentUserId,
-  scope,
-  activeTag,
-  activeUntagged,
-  onSelectTag,
-  onSelectUntagged,
-  onAutoSelectTag,
-  onOpenExpense,
-  refreshTick,
-  renderItem,
+  groupId, groupCurrency = 'USD', categoryIcons, currentUserId, scope, sharedOnly,
+  onChangeSharedOnly, activeTag, activeUntagged, onSelectTag, onSelectUntagged,
+  onAutoSelectTag, onOpenExpense, refreshTick, renderItem,
 }: SpendingTagsViewProps) {
   const [data, setData] = useState<SpendingTagsResponseDTO | null>(null);
   const [loading, setLoading] = useState(false);
@@ -69,21 +62,18 @@ export function SpendingTagsView({
 
   useEffect(() => {
     setSelectedCategory('');
-  }, [groupId, scope, activeTag, activeUntagged]);
+  }, [groupId, scope, sharedOnly, activeTag, activeUntagged]);
 
   const lastTagsQueryKeyRef = useRef('');
   const hasDataRef = useRef(false);
   hasDataRef.current = data !== null;
   useEffect(() => {
     if (!groupId) return;
-    const requestKey = JSON.stringify([groupId, scope, activeTag, activeUntagged]);
+    const requestKey = JSON.stringify([groupId, scope, sharedOnly, activeTag, activeUntagged]);
     const isSilentRefresh = hasDataRef.current && lastTagsQueryKeyRef.current === requestKey;
     lastTagsQueryKeyRef.current = requestKey;
     const controller = new AbortController();
-    if (!isSilentRefresh) {
-      setLoading(true);
-      setError('');
-    }
+    if (!isSilentRefresh) { setLoading(true); setError(''); }
     const normalizedTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
     api
       .getSpendingTags(
@@ -92,19 +82,27 @@ export function SpendingTagsView({
           tag: normalizedTag || undefined,
           untagged: activeUntagged,
           scope,
+          sharedOnly,
           includeItems: Boolean(normalizedTag || activeUntagged),
         },
         controller.signal,
       )
       .then((res) => {
-        if (controller.signal.aborted) {
-          return;
-        }
+        if (controller.signal.aborted) return;
         setData(res);
         setLoading(false);
         const top = res.tags[0];
-        if (!normalizedTag && !activeUntagged && top) {
+        const hasSel = Boolean(normalizedTag || activeUntagged);
+        const selPresent =
+          hasSel &&
+          res.tags.some((t) =>
+            activeUntagged ? Boolean(t.untagged) : !t.untagged && t.tag === normalizedTag,
+          );
+        if (top && (!hasSel || !selPresent)) {
           onAutoSelectTag(top.untagged ? '' : top.tag, Boolean(top.untagged));
+        } else if (hasSel && !selPresent) {
+          if (activeUntagged) onSelectUntagged(false);
+          else onSelectTag('');
         }
       })
       .catch((err) => {
@@ -114,11 +112,15 @@ export function SpendingTagsView({
         }
       });
     return () => controller.abort();
-  }, [groupId, scope, activeTag, activeUntagged, refreshTick, onAutoSelectTag]);
+  }, [groupId, scope, sharedOnly, activeTag, activeUntagged, refreshTick, onAutoSelectTag, onSelectTag, onSelectUntagged]);
 
   const normalizedActiveTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
   const hasSelection = Boolean(activeUntagged || normalizedActiveTag);
-  const matchesScope = data !== null && data.group_id === groupId && data.scope === scope;
+  const matchesScope =
+    data !== null &&
+    data.group_id === groupId &&
+    data.scope === scope &&
+    Boolean(data.shared_only) === sharedOnly;
   const tagsList = useMemo(() => (matchesScope ? data.tags : []), [matchesScope, data]);
 
   const detailMatches =
@@ -131,15 +133,10 @@ export function SpendingTagsView({
 
   const filteredTags = useMemo(() => {
     const raw = searchQuery.trim().replace(/^#+/, '').toLowerCase();
-    if (!raw) {
-      return tagsList;
-    }
-    return tagsList.filter((item) => {
-      if (item.untagged) {
-        return 'no tag'.includes(raw) || 'untagged'.includes(raw);
-      }
-      return item.tag.toLowerCase().includes(raw);
-    });
+    if (!raw) return tagsList;
+    return tagsList.filter((item) =>
+      item.untagged ? 'no tag'.includes(raw) || 'untagged'.includes(raw) : item.tag.toLowerCase().includes(raw),
+    );
   }, [tagsList, searchQuery]);
 
   const realTagCount = tagsList.filter((t) => !t.untagged).length;
@@ -151,15 +148,12 @@ export function SpendingTagsView({
     : `${realTagCount} ${realTagCount === 1 ? 'tag' : 'tags'}`;
 
   const sortedCategories = useMemo(() => {
-    if (!detailMatches || !data) {
-      return [];
-    }
-    return [...data.by_category].sort((a, b) => {
-      if (b.net_spend_minor !== a.net_spend_minor) {
-        return b.net_spend_minor - a.net_spend_minor;
-      }
-      return a.category.localeCompare(b.category);
-    });
+    if (!detailMatches || !data) return [];
+    return [...data.by_category].sort((a, b) =>
+      b.net_spend_minor !== a.net_spend_minor
+        ? b.net_spend_minor - a.net_spend_minor
+        : a.category.localeCompare(b.category),
+    );
   }, [detailMatches, data]);
 
   const catColorInfo = useMemo(() => buildCategoryColorMap(sortedCategories), [sortedCategories]);
@@ -186,9 +180,7 @@ export function SpendingTagsView({
       : null;
 
   const splitAriaLabel = useMemo(() => {
-    if (!detailMatches || !data?.shared_vs_personal || !splitDisplay) {
-      return '';
-    }
+    if (!detailMatches || !data?.shared_vs_personal || !splitDisplay) return '';
     const sp = data.shared_vs_personal;
     const sharedPart =
       splitDisplay.sharedPct !== null
@@ -201,26 +193,28 @@ export function SpendingTagsView({
     return `${sharedPart}, ${personalPart}`;
   }, [detailMatches, data, splitDisplay, groupCurrency]);
 
-  const maxMemberNet = useMemo(() => {
-    if (!detailMatches || !data) {
-      return 1;
-    }
-    return Math.max(1, ...data.by_member.map((m) => Math.max(0, m.net_spend_minor)));
-  }, [detailMatches, data]);
+  const maxMemberNet = useMemo(
+    () =>
+      !detailMatches || !data
+        ? 1
+        : Math.max(1, ...data.by_member.map((m) => Math.max(0, m.net_spend_minor))),
+    [detailMatches, data],
+  );
 
   const hasNegativeMember = useMemo(
     () => Boolean(detailMatches && data && data.by_member.some((m) => m.net_spend_minor < 0)),
     [detailMatches, data],
   );
 
-  if (!groupId) {
-    return null;
-  }
+  if (!groupId) return null;
 
   const trimmedSearch = searchQuery.trim();
 
   return (
     <div className="spending-tags-layout">
+      <div className="card spending-filters-card spending-tags-full">
+        <SpendingExpensesToggle sharedOnly={sharedOnly} onChangeSharedOnly={onChangeSharedOnly} />
+      </div>
       {error && (
         <div className="alert alert-danger spending-tags-alert" role="alert">
           {error}
@@ -233,11 +227,15 @@ export function SpendingTagsView({
             Loading tag summaries…
           </p>
         </div>
-      ) : error && !matchesScope ? null : matchesScope && tagsList.length === 0 && !hasSelection ? (
+      ) : error && !matchesScope ? null : matchesScope && tagsList.length === 0 ? (
         <div className="empty-cycle spending-tags-full">
           {isMyShare
-            ? 'No expenses or refund credits in your share yet. Add an expense or tag expenses to see all-time tag summaries.'
-            : 'No expenses or refunds recorded yet. Add an expense or tag expenses to see all-time tag summaries.'}
+            ? sharedOnly
+              ? 'No shared expenses or refund credits in your share yet.'
+              : 'No expenses or refund credits in your share yet. Add an expense or tag expenses to see all-time tag summaries.'
+            : sharedOnly
+              ? 'No shared expenses or refunds recorded yet.'
+              : 'No expenses or refunds recorded yet. Add an expense or tag expenses to see all-time tag summaries.'}
         </div>
       ) : (
         <div className="spending-tags-grid">
@@ -351,8 +349,8 @@ export function SpendingTagsView({
                       <h3 className="spending-tags-detail-title">{selectedTagTitle}</h3>
                       <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
                         {exactSpan
-                          ? `${exactSpan} · ${isMyShare ? 'Your share' : 'Group total'}`
-                          : `No active expenses or refunds recorded${isMyShare ? ' in your share' : ''}`}
+                          ? `${exactSpan} · ${isMyShare ? 'Your share' : 'Group total'}${sharedOnly ? ' · Shared only' : ''}`
+                          : `No active ${sharedOnly ? 'shared ' : ''}expenses or refunds recorded${isMyShare ? ' in your share' : ''}`}
                       </p>
                     </div>
                     <span className="badge badge-accent">All-Time</span>
@@ -760,6 +758,7 @@ export function SpendingTagsView({
                         {selectedTagTitle}
                         {selectedCategory ? ` · ${selectedCategory}` : ''}
                         {' · All-Time'}
+                        {sharedOnly ? ' · Shared only' : ''}
                       </p>
                     </div>
                     <div className="spending-matching-summary mono tabular">

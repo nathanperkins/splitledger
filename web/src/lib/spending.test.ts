@@ -83,6 +83,59 @@ describe('spending helpers', () => {
       doesSpendingSummaryMatchFilters(untaggedSummary, '2026-12', '', '', false, false),
       false,
     );
+
+    const sharedMyShare = {
+      month: '2026-12',
+      period: 'month',
+      scope: 'my_share',
+      active_category: '',
+      active_tag: '',
+      active_untagged: false,
+      involved_only: false,
+      shared_only: true,
+    };
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        sharedMyShare,
+        '2026-12',
+        '',
+        '',
+        false,
+        false,
+        'month',
+        'my_share',
+        true,
+      ),
+      true,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        sharedMyShare,
+        '2026-12',
+        '',
+        '',
+        false,
+        false,
+        'month',
+        'my_share',
+        false,
+      ),
+      false,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        { ...sharedMyShare, shared_only: false },
+        '2026-12',
+        '',
+        '',
+        false,
+        false,
+        'month',
+        'my_share',
+        true,
+      ),
+      false,
+    );
   });
 
   it('reconciles gross, confirmed, net, and pending totals from spending items', () => {
