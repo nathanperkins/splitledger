@@ -178,7 +178,10 @@ function recordStat(map: Map<string, StatEntry>, raw: string | undefined, date: 
     return key;
   }
   existing.count += 1;
-  if (date > existing.latestDate || (date === existing.latestDate && cleaned < existing.canonical)) {
+  if (
+    date > existing.latestDate ||
+    (date === existing.latestDate && cleaned < existing.canonical)
+  ) {
     existing.latestDate = date;
     existing.canonical = cleaned;
   }
@@ -269,7 +272,11 @@ export function resolveTextSuggestions(
     };
   }
   if (!ledger) {
-    return { payees: [], descriptions: [], payeeDescriptions: Object.create(null) as Record<string, string[]> };
+    return {
+      payees: [],
+      descriptions: [],
+      payeeDescriptions: Object.create(null) as Record<string, string[]>,
+    };
   }
   return deriveOfflineTextSuggestions([
     ...ledger.open_expenses,
