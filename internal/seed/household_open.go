@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 )
@@ -359,6 +360,11 @@ func seedHouseholdOpenRefunds(ctx context.Context, c *apiClient, base string, al
 // All 5 recurring cadences ($0.00 balance impact until confirmed) plus a non-due
 // PG&E monthly rule linked to historical PG&E expenses for trend/history display.
 func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string, alex, sam sqlc.User, pgeExpenseIDs []string) error {
+	nowUTC := time.Now().UTC()
+	todayUTC := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	firstOfMonth := time.Date(todayUTC.Year(), todayUTC.Month(), 1, 0, 0, 0, 0, time.UTC)
+	nextMonthFirst := time.Date(todayUTC.Year(), todayUTC.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+
 	recurringRules := []map[string]any{
 		{
 			"payee":           "Sonic",
@@ -371,7 +377,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 			"split_mode":      "default",
 			"frequency":       "monthly",
 			"day_of_month":    1,
-			"next_run_date":   "2026-12-01",
+			"next_run_date":   firstOfMonth.Format("2006-01-02"),
 		},
 		{
 			"payee":           "",
@@ -383,7 +389,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 			"paid_by_user_id": sam.ID,
 			"split_mode":      "default",
 			"frequency":       "weekly",
-			"next_run_date":   "2026-12-21",
+			"next_run_date":   todayUTC.Format("2006-01-02"),
 		},
 		{
 			"payee":           "",
@@ -395,7 +401,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 			"paid_by_user_id": alex.ID,
 			"split_mode":      "default",
 			"frequency":       "biweekly",
-			"next_run_date":   "2027-01-07",
+			"next_run_date":   todayUTC.AddDate(0, 0, 7).Format("2006-01-02"),
 		},
 		{
 			"payee":           "",
@@ -408,7 +414,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 			"split_mode":      "default",
 			"frequency":       "quarterly",
 			"day_of_month":    1,
-			"next_run_date":   "2027-02-01",
+			"next_run_date":   nextMonthFirst.Format("2006-01-02"),
 		},
 		{
 			"payee":           "Amazon",
@@ -421,7 +427,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 			"split_mode":      "default",
 			"frequency":       "yearly",
 			"day_of_month":    15,
-			"next_run_date":   "2027-06-15",
+			"next_run_date":   time.Date(todayUTC.Year(), todayUTC.Month()+6, 15, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
 		},
 	}
 	for _, rule := range recurringRules {
@@ -444,7 +450,7 @@ func seedHouseholdRecurringRules(ctx context.Context, c *apiClient, base string,
 		"split_mode":      "default",
 		"frequency":       "monthly",
 		"day_of_month":    18,
-		"next_run_date":   "2027-01-18",
+		"next_run_date":   time.Date(todayUTC.Year(), todayUTC.Month()+1, 18, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
 	}, http.StatusCreated, &pgeRule); err != nil {
 		return fmt.Errorf("seed PG&E recurring rule: %w", err)
 	}

@@ -292,8 +292,8 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 				foundCompost = true
 			}
 		}
-		if !foundSonic || !foundCompost {
-			t.Errorf("Household %s unexpected due_recurring (foundSonic=%t foundCompost=%t): %+v", name, foundSonic, foundCompost, l.DueRecurring)
+		if len(l.DueRecurring) != 2 || !foundSonic || !foundCompost {
+			t.Errorf("Household %s unexpected due_recurring (len=%d foundSonic=%t foundCompost=%t): %+v", name, len(l.DueRecurring), foundSonic, foundCompost, l.DueRecurring)
 		}
 		if name == "Alex" {
 			var foundPayeeOnly, foundBothTJ, foundBothAmazon bool

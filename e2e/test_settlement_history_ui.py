@@ -10,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 from harness import (
     assert_no_horizontal_overflow,
     attach_error_listeners,
+    format_short_date,
     get_shot_dir,
     maybe_shot,
     run_server,
@@ -38,7 +39,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Verify C3 top settlement line already shows its triggering payment summary and is not masked by role="separator".
             top_line = page.locator(".settlement-line").first
             assert top_line.get_attribute("role") is None, "settlement-line must not use role=separator"
-            expect(top_line).to_contain_text("Settled up · Dec 15 · You paid Alex $90.00 via Venmo")
+            expect(top_line).to_contain_text(
+                f"Settled up · {format_short_date('2026-12-15')} · You paid Alex $90.00 via Venmo"
+            )
             expect(top_line).not_to_contain_text("C3")
             top_pill_aria = top_line.locator("button.settlement-pill-btn").get_attribute("aria-label") or ""
             assert "C3" not in top_pill_aria, f"Expected no cycle label in aria-label, got: {top_pill_aria!r}"
@@ -72,7 +75,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             expect(page.locator(".balance-amount")).to_have_text("Settled up ($0.00)")
             c4_line = page.locator(".settlement-line").first
-            expect(c4_line).to_contain_text("Settled up · Dec 23 · You paid Alex $100.00 via Bank")
+            expect(c4_line).to_contain_text(
+                f"Settled up · {format_short_date('2026-12-23')} · You paid Alex $100.00 via Bank"
+            )
             expect(c4_line).not_to_contain_text("C4")
 
             # 3. Expand Show more with exact count (22 settled items = 13 prior + 8 open expenses + 1 confirmed refund).
@@ -112,7 +117,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             c4_sushi = c4_section.locator(".ledger-card-adj-settled").filter(has_text="Sushi Dinner")
             expect(c4_sushi).not_to_contain_text("C4")
             expect(c4_sushi).not_to_contain_text("C3")
-            expect(c4_sushi).to_contain_text("From Dec 15 → settled Dec 23")
+            expect(c4_sushi).to_contain_text(
+                f"From {format_short_date('2026-12-15')} → settled {format_short_date('2026-12-23')}"
+            )
             expect(c4_sushi.locator(".adj-col-label").first).to_have_text("Baseline")
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Target")).to_be_visible()
             expect(c4_section.locator(".ledger-card-settled").filter(has_text="Returned spoiled avocados & olive oil")).to_be_visible()
@@ -166,7 +173,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(c3_section.get_by_text("Returned spoiled avocados & olive oil")).to_have_count(0)
 
             # C3 section has its own settlement line divider, closing $90.00 Venmo payment, and untouched C3 items.
-            expect(c3_section.locator(".settlement-line")).to_contain_text("Settled up · Dec 15 · You paid Alex $90.00 via Venmo")
+            expect(c3_section.locator(".settlement-line")).to_contain_text(
+                f"Settled up · {format_short_date('2026-12-15')} · You paid Alex $90.00 via Venmo"
+            )
             c3_venmo = c3_section.locator(".ledger-card-settlement-closed").filter(has_text="$90.00")
             expect(c3_venmo).not_to_contain_text("Settled in")
             expect(c3_venmo).not_to_contain_text("Closed cycle")
