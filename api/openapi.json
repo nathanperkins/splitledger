@@ -8318,6 +8318,9 @@
           "scope": {
             "type": "string"
           },
+          "shared_only": {
+            "type": "boolean"
+          },
           "tag": {
             "type": "string"
           },
@@ -8333,7 +8336,8 @@
           "period_label",
           "scope",
           "untagged",
-          "involved_only"
+          "involved_only",
+          "shared_only"
         ],
         "type": "object"
       },
@@ -8953,6 +8957,9 @@
             "description": "Active scope: group or my_share",
             "type": "string"
           },
+          "shared_only": {
+            "type": "boolean"
+          },
           "shared_vs_personal": {
             "$ref": "#/components/schemas/SpendingSharedPersonalDTO",
             "description": "Exact split between shared and personal (split_mode=personal) spend"
@@ -9124,6 +9131,9 @@
           },
           "selected_tag": {
             "type": "string"
+          },
+          "shared_only": {
+            "type": "boolean"
           },
           "shared_vs_personal": {
             "$ref": "#/components/schemas/SpendingSharedPersonalDTO"
@@ -9310,6 +9320,9 @@
               "array",
               "null"
             ]
+          },
+          "shared_only": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -15439,7 +15452,7 @@
     },
     "/api/groups/{groupId}/spending": {
       "get": {
-        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.",
+        "description": "Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, shared_only, trend_months (1-12 for month period), and include_items=true.",
         "operationId": "get-group-spending",
         "parameters": [
           {
@@ -15558,6 +15571,16 @@
             "name": "involved_only",
             "schema": {
               "description": "When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "explode": false,
+            "in": "query",
+            "name": "shared_only",
+            "schema": {
+              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
               "type": "boolean"
             }
           },
@@ -15833,7 +15856,7 @@
     },
     "/api/groups/{groupId}/spending/tags": {
       "get": {
-        "description": "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
+        "description": "Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. Supports scope=group (default) or scope=my_share and shared_only=true. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.",
         "operationId": "get-group-spending-tags",
         "parameters": [
           {
@@ -15879,6 +15902,16 @@
             }
           },
           {
+            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "explode": false,
+            "in": "query",
+            "name": "shared_only",
+            "schema": {
+              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "When true (default), include matching expenses and linked refunds when a tag or untagged is selected",
             "explode": false,
             "in": "query",
@@ -15920,7 +15953,7 @@
     },
     "/api/groups/{groupId}/spending/trends": {
       "get": {
-        "description": "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.",
+        "description": "Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, involved_only, and shared_only filters.",
         "operationId": "get-group-spending-trends",
         "parameters": [
           {
@@ -15997,6 +16030,16 @@
             "name": "involved_only",
             "schema": {
               "description": "When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "explode": false,
+            "in": "query",
+            "name": "shared_only",
+            "schema": {
+              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
               "type": "boolean"
             }
           }

@@ -30,6 +30,7 @@ type SpendingTagOverviewDTO struct {
 type SpendingTagsResponseDTO struct {
 	GroupID               string                     `json:"group_id"`
 	Scope                 string                     `json:"scope" enum:"group,my_share"`
+	SharedOnly            bool                       `json:"shared_only,omitempty"`
 	Tags                  []SpendingTagOverviewDTO   `json:"tags"`
 	SelectedTag           string                     `json:"selected_tag,omitempty"`
 	Untagged              bool                       `json:"untagged,omitempty"`
@@ -54,6 +55,7 @@ type SpendingTagsAggregationOptions struct {
 	MemberNames    map[string]string
 	SelectedTag    string
 	SelectUntagged bool
+	SharedOnly     bool
 	IncludeItems   bool
 }
 
@@ -120,6 +122,7 @@ func aggregateSpendingTagsFromRows(
 		OwedByExp:          opts.OwedByExp,
 		FilterTag:          selectedTag,
 		FilterUntagged:     selectUntagged,
+		ExcludePersonal:    opts.SharedOnly,
 		IncludeItems:       opts.IncludeItems,
 		IncludeTrends:      false,
 		SkipWrappedMembers: true,
@@ -153,6 +156,9 @@ func aggregateSpendingTagsFromRows(
 
 	for _, exp := range exps {
 		if exp.DeletedAt.Valid {
+			continue
+		}
+		if opts.SharedOnly && exp.SplitMode == string(ledger.SplitPersonal) {
 			continue
 		}
 		var amountMinor int64
@@ -192,6 +198,10 @@ func aggregateSpendingTagsFromRows(
 		if r.Status != string(ledger.RefundConfirmed) && r.Status != string(ledger.RefundPending) {
 			continue
 		}
+		parent, hasParent := expByID[r.ExpenseID]
+		if opts.SharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+			continue
+		}
 		domR := refundModelToDomain(r)
 		var amountMinor int64
 		if scope == SpendingScopeMyShare {
@@ -202,7 +212,6 @@ func aggregateSpendingTagsFromRows(
 		} else {
 			amountMinor = r.AmountMinor
 		}
-		parent, hasParent := expByID[r.ExpenseID]
 		var tags []string
 		if hasParent {
 			tags = uniqueTags(parseTagsJSON(parent.TagsJson))
@@ -262,6 +271,7 @@ func aggregateSpendingTagsFromRows(
 	resp := SpendingTagsResponseDTO{
 		GroupID:    group.ID,
 		Scope:      string(scope),
+		SharedOnly: opts.SharedOnly,
 		Tags:       tagsOut,
 		ByCategory: []CategorySpendingDTO{},
 		ByMember:   []SpendingMemberShareDTO{},
@@ -348,6 +358,7 @@ func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInpu
 			MemberNames:    members.Names,
 			SelectedTag:    selectedTag,
 			SelectUntagged: in.Untagged,
+			SharedOnly:     in.SharedOnly,
 			IncludeItems:   in.IncludeItems,
 		})
 		return nil

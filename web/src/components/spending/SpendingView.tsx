@@ -39,6 +39,8 @@ interface SpendingViewProps {
   onDrillDownYear: (targetYear: string) => void;
   involvedOnly: boolean;
   onChangeInvolvedOnly: (next: boolean) => void;
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
   activeCategory: string;
   activeTag: string;
   activeUntagged: boolean;
@@ -79,6 +81,8 @@ export function SpendingView({
   onDrillDownYear,
   involvedOnly,
   onChangeInvolvedOnly,
+  sharedOnly,
+  onChangeSharedOnly,
   activeCategory,
   activeTag,
   activeUntagged,
@@ -109,6 +113,7 @@ export function SpendingView({
     onChangeYear,
     scope,
     involvedOnly,
+    sharedOnly,
     activeCategory,
     activeTag,
     activeUntagged,
@@ -126,9 +131,13 @@ export function SpendingView({
   const headingTitle = isTagsView ? 'Tag Spending Summaries' : PERIOD_TITLES[period];
   const headingSubtitle = isTagsView
     ? state.isMyShare
-      ? 'All-time your owed share minus confirmed refund credits by tag'
-      : 'All-time gross spend minus confirmed linked refunds by tag'
-    : getPeriodSubtitle(period, scope);
+      ? sharedOnly
+        ? 'All-time your owed share of shared expenses minus confirmed refund credits by tag'
+        : 'All-time your owed share minus confirmed refund credits by tag'
+      : sharedOnly
+        ? 'All-time shared gross spend minus confirmed linked refunds by tag'
+        : 'All-time gross spend minus confirmed linked refunds by tag'
+    : getPeriodSubtitle(period, scope, sharedOnly);
 
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
@@ -159,6 +168,8 @@ export function SpendingView({
           categoryIcons={groupCategoryIcons}
           currentUserId={currentUserId}
           scope={scope}
+          sharedOnly={sharedOnly}
+          onChangeSharedOnly={onChangeSharedOnly}
           activeTag={activeTag}
           activeUntagged={activeUntagged}
           onSelectTag={onSelectTag}
@@ -207,10 +218,16 @@ export function SpendingView({
                 </div>
                 <div className="spending-stat-sub">
                   {state.isMyShare
-                    ? 'Your owed share of expenses'
+                    ? sharedOnly
+                      ? 'Your share of shared expenses'
+                      : 'Your owed share of expenses'
                     : state.effectiveInvolvedOnly
-                      ? 'Expenses involving you'
-                      : 'Non-deleted expenses'}
+                      ? sharedOnly
+                        ? 'Shared expenses involving you'
+                        : 'Expenses involving you'
+                      : sharedOnly
+                        ? 'Shared expenses only'
+                        : 'Non-deleted expenses'}
                 </div>
               </article>
 
@@ -345,6 +362,8 @@ export function SpendingView({
               hasActiveFilter={state.hasActiveFilter}
               involvedOnly={involvedOnly}
               onChangeInvolvedOnly={onChangeInvolvedOnly}
+              sharedOnly={sharedOnly}
+              onChangeSharedOnly={onChangeSharedOnly}
               displayedCategories={state.displayedCategories}
               activeCategory={activeCategory}
               onSelectCategory={onSelectCategory}
@@ -368,6 +387,7 @@ export function SpendingView({
                 <div className="empty-cycle">
                   {getEmptyPeriodMessage({
                     isMyShare: state.isMyShare,
+                    sharedOnly,
                     effectiveInvolvedOnly: state.effectiveInvolvedOnly,
                     hasBreakdownFilter: state.hasBreakdownFilter,
                     emptyContextLabel: state.emptyContextLabel,
@@ -471,6 +491,7 @@ export function SpendingView({
             toDate={state.summaryMatchesFilters ? summary?.to_date : undefined}
             scope={scope}
             involvedOnly={state.effectiveInvolvedOnly}
+            sharedOnly={sharedOnly}
             activeCategory={
               activeCategory && state.summaryMatchesFilters && summary?.active_category
                 ? summary.active_category

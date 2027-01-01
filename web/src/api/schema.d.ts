@@ -1201,7 +1201,7 @@ export interface paths {
         };
         /**
          * Get net spending summary
-         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, trend_months (1-12 for month period), and include_items=true.
+         * @description Returns gross spend, confirmed refunds, net spend, pending returns, category/tag rollups (with prior-period category deltas for bounded periods), zero-LLM insights (biggest category movers and current-month pace), daily net activity for month periods, wrapped highlights for quarter/year/all_time periods, and adaptive trend buckets with per-category net breakdowns for period=month (default, YYYY-MM), quarter (YYYY-Q1..YYYY-Q4), year (YYYY), or all_time. Supports scope=group (default) or scope=my_share (caller owed share minus caller refund credits), category, tag/untagged, involved_only, shared_only, trend_months (1-12 for month period), and include_items=true.
          */
         get: operations["get-group-spending"];
         put?: never;
@@ -1241,7 +1241,7 @@ export interface paths {
         };
         /**
          * Get all-time tag spending directory and breakdown
-         * @description Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.
+         * @description Returns all-time spending totals, counts, and date spans for every tag (and untagged bucket) in the group. Supports scope=group (default) or scope=my_share and shared_only=true. When tag or untagged=true is supplied, also returns headline totals, shared vs. personal split, per-member share, category breakdown, and matching expenses/refunds.
          */
         get: operations["get-group-spending-tags"];
         put?: never;
@@ -1261,7 +1261,7 @@ export interface paths {
         };
         /**
          * Get multi-month net spending trends
-         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, and involved_only filters.
+         * @description Returns chronological monthly spending totals (oldest to newest) across a 1 to 12 month window ending at month (default 3), along with the window average and delta versus the prior month. Respects category, tag, untagged, involved_only, and shared_only filters.
          */
         get: operations["get-group-spending-trends"];
         put?: never;
@@ -4304,6 +4304,7 @@ export interface components {
             period: string;
             period_label: string;
             scope: string;
+            shared_only: boolean;
             tag?: string;
             to_date?: string;
             untagged: boolean;
@@ -4513,6 +4514,7 @@ export interface components {
             period_label?: string;
             /** @description Active scope: group or my_share */
             scope?: string;
+            shared_only?: boolean;
             /** @description Exact split between shared and personal (split_mode=personal) spend */
             shared_vs_personal?: components["schemas"]["SpendingSharedPersonalDTO"];
             /** @description Inclusive ISO end date (YYYY-MM-DD), if bounded */
@@ -4568,6 +4570,7 @@ export interface components {
             /** @enum {string} */
             scope: "group" | "my_share";
             selected_tag?: string;
+            shared_only?: boolean;
             shared_vs_personal?: components["schemas"]["SpendingSharedPersonalDTO"];
             tags: components["schemas"]["SpendingTagOverviewDTO"][] | null;
             to_date?: string;
@@ -4632,6 +4635,7 @@ export interface components {
             /** Format: int64 */
             months: number;
             points: components["schemas"]["SpendingTrendPointDTO"][] | null;
+            shared_only?: boolean;
         };
         SpendingWrappedDTO: {
             biggest_expense?: components["schemas"]["SpendingWrappedExpenseDTO"];
@@ -8444,6 +8448,8 @@ export interface operations {
                 untagged?: boolean;
                 /** @description When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
+                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                shared_only?: boolean;
                 /** @description When true, include matching expenses and linked refunds contributing to the summary */
                 include_items?: boolean;
             };
@@ -8620,6 +8626,8 @@ export interface operations {
                 untagged?: boolean;
                 /** @description Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits) */
                 scope?: string;
+                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                shared_only?: boolean;
                 /** @description When true (default), include matching expenses and linked refunds when a tag or untagged is selected */
                 include_items?: boolean;
             };
@@ -8667,6 +8675,8 @@ export interface operations {
                 untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
+                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                shared_only?: boolean;
             };
             header?: never;
             path: {

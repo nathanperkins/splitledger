@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type mcpGetMonthlySpendingInput struct {
 	Tag          string `json:"tag,omitempty" jsonschema:"Optional tag filter (mutually exclusive with untagged=true)."`
 	Untagged     bool   `json:"untagged,omitempty" jsonschema:"Optional filter: when true, includes only expenses (and their linked refunds) with no tags (mutually exclusive with tag)."`
 	InvolvedOnly bool   `json:"involved_only,omitempty" jsonschema:"Optional filter: when true, includes only expenses (and their linked refunds) where the signed-in caller is the payer or a split participant (default false, all group spending)."`
+	SharedOnly   bool   `json:"shared_only,omitempty" jsonschema:"Optional filter: when true, excludes all personal expenses (split_mode=personal, including the caller's own) and their linked refunds so totals reflect shared expenses only (default false)."`
 }
 
 func formatMCPCategorySpending(rows []CategorySpendingDTO, curr string) []map[string]any {
@@ -94,6 +96,38 @@ func expandMCPMonthRange(fromMonth, toMonth string) ([]string, error) {
 	return months, nil
 }
 
+func mcpMonthSetSummary(
+	group sqlc.Group,
+	exps []sqlc.Expense,
+	itemsByExp map[string][]sqlc.ExpenseItem,
+	refunds []sqlc.Refund,
+	monthSet map[string]struct{},
+	monthLabel, filterCategory, filterTag string,
+	filterUntagged bool,
+	involvement *spendingInvolvementFilter,
+	sharedOnly bool,
+) SpendingSummaryDTO {
+	period := ResolvedSpendingPeriod{Period: SpendingPeriodMonth, Key: monthLabel, Label: monthLabel}
+	if len(monthSet) == 1 {
+		for ym := range monthSet {
+			if p, err := parseSpendingPeriod(string(SpendingPeriodMonth), ym, "", "", time.Now().UTC()); err == nil {
+				p.Key = monthLabel
+				period = p
+			}
+		}
+	}
+	return aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
+		Period:          period,
+		MonthSet:        monthSet,
+		Scope:           SpendingScopeGroup,
+		Involvement:     involvement,
+		FilterCategory:  filterCategory,
+		FilterTag:       filterTag,
+		FilterUntagged:  filterUntagged,
+		ExcludePersonal: sharedOnly,
+	})
+}
+
 func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolRequest, in mcpGetMonthlySpendingInput) (*mcp.CallToolResult, any, error) {
 	groupID := strings.TrimSpace(in.GroupID)
 	if groupID == "" {
@@ -135,6 +169,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			Tag:          in.Tag,
 			Untagged:     in.Untagged,
 			InvolvedOnly: in.InvolvedOnly,
+			SharedOnly:   in.SharedOnly,
 		})
 		if err != nil {
 			return mcpFromHumaError(err)
@@ -150,6 +185,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"active_tag":                  sum.ActiveTag,
 			"active_untagged":             sum.ActiveUntagged,
 			"involved_only":               sum.InvolvedOnly,
+			"shared_only":                 sum.SharedOnly,
 			"available_categories":        sum.AvailableCategories,
 			"available_tags":              sum.AvailableTags,
 			"has_untagged":                sum.HasUntagged,
@@ -164,7 +200,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"by_category":                 formatMCPCategorySpending(sum.ByCategory, curr),
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month, sum.InvolvedOnly, sum.ActiveUntagged),
+			"url":                         mcpSpendingURL(s.publicURL, group.ID, sum.Month, sum.InvolvedOnly, sum.ActiveUntagged, sum.SharedOnly),
 		})
 	}
 
@@ -176,13 +212,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 	fromMonth := monthList[0]
 	toMonth := monthList[len(monthList)-1]
 
-	filterCategory := strings.Join(strings.Fields(in.Category), " ")
-	filterTag := ""
-	if strings.TrimSpace(in.Tag) != "" {
-		if nt := ledger.NormalizeTags([]string{in.Tag}); len(nt) > 0 {
-			filterTag = nt[0]
-		}
-	}
+	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
 
 	var payload map[string]any
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -223,7 +253,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 		monthEntries := make([]map[string]any, 0, len(monthList))
 		for _, ym := range monthList {
 			allMonthSet[ym] = struct{}{}
-			ms := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, in.Untagged, involvement)
+			ms := mcpMonthSetSummary(group, exps, itemsByExp, refunds, map[string]struct{}{ym: {}}, ym, filterCategory, filterTag, in.Untagged, involvement, in.SharedOnly)
 			monthEntries = append(monthEntries, map[string]any{
 				"month":                       ym,
 				"gross_spend_minor":           ms.GrossSpendMinor,
@@ -243,7 +273,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			})
 		}
 
-		totalSum := computeSpendingSummaryFromRows(group, exps, itemsByExp, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, in.Untagged, involvement)
+		totalSum := mcpMonthSetSummary(group, exps, itemsByExp, refunds, allMonthSet, fromMonth+".."+toMonth, filterCategory, filterTag, in.Untagged, involvement, in.SharedOnly)
 		payload = map[string]any{
 			"group_id":             group.ID,
 			"group_name":           group.Name,
@@ -255,6 +285,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 			"active_tag":           totalSum.ActiveTag,
 			"active_untagged":      totalSum.ActiveUntagged,
 			"involved_only":        totalSum.InvolvedOnly,
+			"shared_only":          totalSum.SharedOnly,
 			"available_categories": totalSum.AvailableCategories,
 			"available_tags":       totalSum.AvailableTags,
 			"has_untagged":         totalSum.HasUntagged,
@@ -276,7 +307,7 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 				"by_tag":                      formatMCPTagSpending(totalSum.ByTag, curr),
 			},
 			"history_limit_applied": false,
-			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly, totalSum.ActiveUntagged),
+			"url":                   mcpSpendingURL(s.publicURL, group.ID, toMonth, totalSum.InvolvedOnly, totalSum.ActiveUntagged, totalSum.SharedOnly),
 		}
 		return nil
 	})
@@ -285,4 +316,122 @@ func (s *server) mcpGetMonthlySpending(ctx context.Context, _ *mcp.CallToolReque
 	}
 
 	return mcpJSONResult(payload)
+}
+
+func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (ResolvedSpendingPeriod, error) {
+	periodNorm := strings.ToLower(strings.TrimSpace(in.Period))
+	if periodNorm == "" {
+		periodNorm = string(SpendingPeriodMonth)
+	}
+	rawMonth := strings.TrimSpace(in.Month)
+	p := SpendingPeriod(periodNorm)
+	if p != SpendingPeriodMonth && p != SpendingPeriodQuarter && p != SpendingPeriodYear && p != SpendingPeriodAllTime {
+		return ResolvedSpendingPeriod{}, fmt.Errorf("invalid period %q: expected month, quarter, year, or all_time", in.Period)
+	}
+	if p != SpendingPeriodMonth && rawMonth != "" {
+		return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
+	}
+	if p != SpendingPeriodQuarter && in.Quarter != nil {
+		return ResolvedSpendingPeriod{}, errors.New("quarter is only valid when period is \"quarter\"")
+	}
+	if p != SpendingPeriodQuarter && p != SpendingPeriodYear && in.Year != nil {
+		return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
+	}
+	if in.Quarter != nil && (*in.Quarter < 1 || *in.Quarter > 4) {
+		return ResolvedSpendingPeriod{}, errors.New("quarter must be between 1 and 4")
+	}
+	if in.Year != nil && (*in.Year < 1 || *in.Year > 9999) {
+		return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
+	}
+	var rawQuarter, rawYear string
+	if p == SpendingPeriodQuarter && (in.Year != nil || in.Quarter != nil) {
+		y, q := now.UTC().Year(), (int(now.UTC().Month())-1)/3+1
+		if in.Year != nil {
+			y = *in.Year
+		}
+		if in.Quarter != nil {
+			q = *in.Quarter
+		}
+		rawQuarter = fmt.Sprintf("%04d-Q%d", y, q)
+	} else if p == SpendingPeriodYear && in.Year != nil {
+		rawYear = fmt.Sprintf("%04d", *in.Year)
+	}
+	return parseSpendingPeriod(periodNorm, rawMonth, rawQuarter, rawYear, now)
+}
+
+func mcpSpendingURL(publicURL, groupID, month string, involvedOnly, untagged, sharedOnly bool) string {
+	if publicURL == "" {
+		return ""
+	}
+	base := publicURL + "/groups/" + url.PathEscape(groupID) + "/spending"
+	qs := url.Values{}
+	if month != "" {
+		qs.Set("month", month)
+	}
+	if untagged {
+		qs.Set("untagged", "true")
+	}
+	if involvedOnly {
+		qs.Set("involved_only", "true")
+	}
+	if sharedOnly {
+		qs.Set("shared_only", "true")
+	}
+	if encoded := qs.Encode(); encoded != "" {
+		return base + "?" + encoded
+	}
+	return base
+}
+
+func mcpSpendingSummaryURL(
+	publicURL, groupID string,
+	p ResolvedSpendingPeriod,
+	scope SpendingScope,
+	category, tag string,
+	untagged, involvedOnly, sharedOnly bool,
+) string {
+	if publicURL == "" {
+		return ""
+	}
+	base := publicURL + "/groups/" + url.PathEscape(groupID) + "/spending"
+	qs := url.Values{}
+	switch p.Period {
+	case SpendingPeriodQuarter:
+		qs.Set("period", string(SpendingPeriodQuarter))
+		if p.Key != "" {
+			qs.Set("quarter", p.Key)
+		}
+	case SpendingPeriodYear:
+		qs.Set("period", string(SpendingPeriodYear))
+		if p.Key != "" {
+			qs.Set("year", p.Key)
+		}
+	case SpendingPeriodAllTime:
+		qs.Set("period", string(SpendingPeriodAllTime))
+	default:
+		if p.Key != "" {
+			qs.Set("month", p.Key)
+		}
+	}
+	if scope == SpendingScopeMyShare {
+		qs.Set("scope", string(SpendingScopeMyShare))
+	}
+	if category != "" {
+		qs.Set("category", category)
+	}
+	if untagged {
+		qs.Set("untagged", "true")
+	} else if tag != "" {
+		qs.Set("tag", tag)
+	}
+	if scope != SpendingScopeMyShare && involvedOnly {
+		qs.Set("involved_only", "true")
+	}
+	if sharedOnly {
+		qs.Set("shared_only", "true")
+	}
+	if encoded := qs.Encode(); encoded != "" {
+		return base + "?" + encoded
+	}
+	return base
 }

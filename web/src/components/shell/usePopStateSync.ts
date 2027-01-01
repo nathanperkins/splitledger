@@ -176,6 +176,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextSpendingTag: string | null = null;
       let nextSpendingUntagged: boolean | null = null;
       let nextInvolvedOnly: boolean | null = null;
+      let nextSharedOnly: boolean | null = null;
       let nextLedgerView: LedgerViewMode | null = null;
       let nextLedgerDateRange: LedgerDateRange | null = null;
       let canonicalRoute: AppRoute | null = null;
@@ -209,6 +210,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
           nextInvolvedOnly =
             nextSpendingView === 'periods' && nextScope === 'group' && Boolean(parsed.involvedOnly);
+          nextSharedOnly = Boolean(parsed.sharedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
           nextLedgerDateRange = parsed.ledgerDateRange ?? ALL_LEDGER_DATE_RANGE;
@@ -256,6 +258,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextSpendingTag = null;
           nextSpendingUntagged = null;
           nextInvolvedOnly = null;
+          nextSharedOnly = null;
           nextLedgerView = 'grouped';
           canonicalRoute = { kind: 'tab', groupId: targetGroupId, tab: 'ledger' };
         }
@@ -316,6 +319,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         tag: nextSpendingTag,
         untagged: nextSpendingUntagged,
         involvedOnly: nextInvolvedOnly,
+        sharedOnly: nextSharedOnly,
       });
       if (nextLedgerView !== null || nextLedgerDateRange !== null) {
         applyLedgerRouteState(

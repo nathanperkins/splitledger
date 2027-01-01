@@ -494,6 +494,8 @@ export function AppMainContent({
                   onDrillDownYear={spendingNav.handleDrillDownSpendingYear}
                   involvedOnly={spendingNav.spendingInvolvedOnly}
                   onChangeInvolvedOnly={spendingNav.handleChangeSpendingInvolvedOnly}
+                  sharedOnly={spendingNav.spendingSharedOnly}
+                  onChangeSharedOnly={spendingNav.handleChangeSpendingSharedOnly}
                   activeCategory={spendingNav.spendingCategory}
                   activeTag={spendingNav.spendingTag}
                   activeUntagged={spendingNav.spendingUntagged}
@@ -519,7 +521,8 @@ export function AppMainContent({
                     Boolean(spending.involved_only) ===
                       (spendingNav.spendingScope === 'group'
                         ? spendingNav.spendingInvolvedOnly
-                        : false)
+                        : false) &&
+                    Boolean(spending.shared_only) === spendingNav.spendingSharedOnly
                       ? spending
                       : null
                   }

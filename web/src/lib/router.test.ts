@@ -259,6 +259,70 @@ describe('router spending involvement query params', () => {
       '/groups/grp-1/spending?scope=my_share',
     );
 
+    // shared_only is orthogonal to scope (preserved with my_share AND group+involved_only AND view=tags).
+    const sharedMyShare = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?scope=my_share&involved_only=true&shared_only=true&month=2026-12',
+    });
+    assert.deepEqual(sharedMyShare, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      month: '2026-12',
+      scope: 'my_share',
+      sharedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(sharedMyShare),
+      '/groups/grp-1/spending?month=2026-12&scope=my_share&shared_only=true',
+    );
+
+    const sharedGroupInv = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?involved_only=true&shared_only=1',
+    });
+    assert.deepEqual(sharedGroupInv, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      involvedOnly: true,
+      sharedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(sharedGroupInv),
+      '/groups/grp-1/spending?involved_only=true&shared_only=true',
+    );
+
+    const sharedTags = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&scope=my_share&tag=trip&shared_only=true',
+    });
+    assert.deepEqual(sharedTags, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      spendingView: 'tags',
+      scope: 'my_share',
+      tag: 'trip',
+      sharedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(sharedTags),
+      '/groups/grp-1/spending?view=tags&scope=my_share&tag=trip&shared_only=true',
+    );
+
+    assert.deepEqual(
+      parseLocation({
+        pathname: '/groups/grp-1/spending',
+        search: '?shared_only=false',
+      }),
+      {
+        kind: 'tab',
+        groupId: 'grp-1',
+        tab: 'spending',
+      },
+    );
+
     // Invalid period/quarter/year/scope ignored safely.
     const invalid = parseLocation({
       pathname: '/groups/grp-1/spending',

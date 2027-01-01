@@ -25,6 +25,7 @@ interface UseGroupSecondaryDataParams {
   spendingScope: SpendingScope;
   spendingTrendMonths: 3 | 6 | 12;
   spendingInvolvedOnly: boolean;
+  spendingSharedOnly: boolean;
   spendingCategory: string;
   spendingTag: string;
   spendingUntagged: boolean;
@@ -62,6 +63,7 @@ export function useGroupSecondaryData({
   spendingScope,
   spendingTrendMonths,
   spendingInvolvedOnly,
+  spendingSharedOnly,
   spendingCategory,
   spendingTag,
   spendingUntagged,
@@ -142,6 +144,7 @@ export function useGroupSecondaryData({
       spendingScope,
       spendingTrendMonths,
       spendingInvolvedOnly,
+      spendingSharedOnly,
       spendingCategory,
       spendingTag,
       spendingUntagged,
@@ -167,6 +170,7 @@ export function useGroupSecondaryData({
           tag: spendingTag,
           untagged: spendingUntagged,
           involvedOnly: spendingScope === 'group' ? spendingInvolvedOnly : false,
+          sharedOnly: spendingSharedOnly,
           includeItems: Boolean(spendingCategory || spendingTag || spendingUntagged),
         },
         controller.signal,
@@ -196,6 +200,7 @@ export function useGroupSecondaryData({
     spendingScope,
     spendingTrendMonths,
     spendingInvolvedOnly,
+    spendingSharedOnly,
     spendingCategory,
     spendingTag,
     spendingUntagged,

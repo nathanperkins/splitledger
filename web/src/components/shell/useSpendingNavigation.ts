@@ -26,6 +26,7 @@ export interface SpendingRoutePatch {
   tag?: string | null;
   untagged?: boolean | null;
   involvedOnly?: boolean | null;
+  sharedOnly?: boolean | null;
 }
 
 interface UseSpendingNavigationParams {
@@ -82,6 +83,12 @@ export function useSpendingNavigation({
       initialRoute.scope !== 'my_share' &&
       Boolean(initialRoute.involvedOnly),
   );
+  const [spendingSharedOnly, setSpendingSharedOnly] = useState(
+    () =>
+      initialRoute.kind === 'tab' &&
+      initialRoute.tab === 'spending' &&
+      Boolean(initialRoute.sharedOnly),
+  );
   const [spendingCategory, setSpendingCategory] = useState(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.category
       ? initialRoute.category
@@ -115,6 +122,8 @@ export function useSpendingNavigation({
   spendingScopeRef.current = spendingScope;
   const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
   spendingInvolvedOnlyRef.current = spendingInvolvedOnly;
+  const spendingSharedOnlyRef = useRef(spendingSharedOnly);
+  spendingSharedOnlyRef.current = spendingSharedOnly;
   const spendingCategoryRef = useRef(spendingCategory);
   spendingCategoryRef.current = spendingCategory;
   const spendingTagRef = useRef(spendingTag);
@@ -136,6 +145,7 @@ export function useSpendingNavigation({
         tag?: string;
         untagged?: boolean;
         involvedOnly?: boolean;
+        sharedOnly?: boolean;
       },
     ): AppRoute => {
       const nextView = overrides?.spendingView ?? spendingViewRef.current;
@@ -144,6 +154,7 @@ export function useSpendingNavigation({
       const quarter = overrides?.quarter ?? spendingQuarterRef.current;
       const year = overrides?.year ?? spendingYearRef.current;
       const scope = overrides?.scope ?? spendingScopeRef.current;
+      const sharedOnly = overrides?.sharedOnly ?? spendingSharedOnlyRef.current;
       const category = normalizeSpendingCategory(
         overrides?.category ?? spendingCategoryRef.current,
       );
@@ -169,6 +180,7 @@ export function useSpendingNavigation({
           ...(scope === 'my_share' ? { scope } : {}),
           ...(tag ? { tag } : {}),
           ...(untagged ? { untagged: true } : {}),
+          ...(sharedOnly ? { sharedOnly: true } : {}),
         };
       }
       const involvedOnly =
@@ -189,6 +201,7 @@ export function useSpendingNavigation({
         ...(tag ? { tag } : {}),
         ...(untagged ? { untagged: true } : {}),
         ...(involvedOnly ? { involvedOnly: true } : {}),
+        ...(sharedOnly ? { sharedOnly: true } : {}),
       };
     },
     [],
@@ -202,6 +215,7 @@ export function useSpendingNavigation({
     setSpendingYear(currentYear());
     setSpendingScope('group');
     setSpendingInvolvedOnly(false);
+    setSpendingSharedOnly(false);
     setSpendingCategory('');
     setSpendingTag('');
     setSpendingUntagged(false);
@@ -237,6 +251,9 @@ export function useSpendingNavigation({
     }
     if (patch.involvedOnly !== undefined && patch.involvedOnly !== null) {
       setSpendingInvolvedOnly(patch.involvedOnly);
+    }
+    if (patch.sharedOnly !== undefined && patch.sharedOnly !== null) {
+      setSpendingSharedOnly(patch.sharedOnly);
     }
   }, []);
 
@@ -407,6 +424,18 @@ export function useSpendingNavigation({
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
   );
 
+  const handleChangeSpendingSharedOnly = useCallback(
+    (next: boolean) => {
+      setSpendingSharedOnly(next);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { sharedOnly: next }), {
+          replace: true,
+        });
+      }
+    },
+    [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
+  );
+
   const handleSelectSpendingCategory = useCallback(
     (nextCategory: string) => {
       const normalized = normalizeSpendingCategory(nextCategory);
@@ -464,6 +493,7 @@ export function useSpendingNavigation({
     setSpendingTag('');
     setSpendingUntagged(false);
     setSpendingInvolvedOnly(false);
+    setSpendingSharedOnly(false);
     if (activeGroupIdRef.current && tabRef.current === 'spending') {
       navigate(
         buildSpendingRoute(activeGroupIdRef.current, {
@@ -471,6 +501,7 @@ export function useSpendingNavigation({
           tag: '',
           untagged: false,
           involvedOnly: false,
+          sharedOnly: false,
         }),
         { replace: true },
       );
@@ -485,6 +516,7 @@ export function useSpendingNavigation({
     spendingYear,
     spendingScope,
     spendingInvolvedOnly,
+    spendingSharedOnly,
     spendingCategory,
     spendingTag,
     spendingUntagged,
@@ -503,6 +535,7 @@ export function useSpendingNavigation({
     handleDrillDownSpendingMonth,
     handleDrillDownSpendingYear,
     handleChangeSpendingInvolvedOnly,
+    handleChangeSpendingSharedOnly,
     handleSelectSpendingCategory,
     handleSelectSpendingTag,
     handleSelectSpendingUntagged,

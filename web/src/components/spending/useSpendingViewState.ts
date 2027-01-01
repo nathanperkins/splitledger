@@ -38,6 +38,7 @@ export interface UseSpendingViewStateArgs {
   onChangeYear: (nextYear: string) => void;
   scope: SpendingScope;
   involvedOnly: boolean;
+  sharedOnly: boolean;
   activeCategory: string;
   activeTag: string;
   activeUntagged: boolean;
@@ -63,6 +64,7 @@ export function useSpendingViewState({
   onChangeYear,
   scope,
   involvedOnly,
+  sharedOnly,
   activeCategory,
   activeTag,
   activeUntagged,
@@ -107,6 +109,7 @@ export function useSpendingViewState({
     activePeriodKey,
     scope,
     effectiveInvolvedOnly,
+    sharedOnly,
     activeCategory.toLowerCase(),
     activeTag,
     activeUntagged,
@@ -148,7 +151,7 @@ export function useSpendingViewState({
     setMerchantItemsError('');
     setMerchantItemsLoading(false);
     setMerchantFetchRetryTick(0);
-  }, [groupId, viewMode, period, activePeriodKey, scope, effectiveInvolvedOnly]);
+  }, [groupId, viewMode, period, activePeriodKey, scope, effectiveInvolvedOnly, sharedOnly]);
 
   const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
   const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
@@ -169,6 +172,7 @@ export function useSpendingViewState({
     activeTag ||
     activeUntagged ||
     effectiveInvolvedOnly ||
+    sharedOnly ||
     activeMerchantKey ||
     selectedDay,
   );
@@ -196,6 +200,7 @@ export function useSpendingViewState({
     effectiveInvolvedOnly,
     period,
     scope,
+    sharedOnly,
   );
   const summaryMatchesPeriod = Boolean(
     summary &&
@@ -258,6 +263,7 @@ export function useSpendingViewState({
           tag: activeTag,
           untagged: activeUntagged,
           involvedOnly: effectiveInvolvedOnly,
+          sharedOnly,
           includeItems: true,
         },
         controller.signal,
@@ -296,6 +302,7 @@ export function useSpendingViewState({
     activeTag,
     activeUntagged,
     effectiveInvolvedOnly,
+    sharedOnly,
   ]);
 
   const selectedMerchantName =
@@ -334,16 +341,7 @@ export function useSpendingViewState({
     summary.gross_spend_minor === 0 &&
     summary.confirmed_refunds_minor === 0 &&
     summary.pending_refunds_minor === 0;
-  const showFilterCard =
-    (summary !== null &&
-      (displayedCategories.length > 0 ||
-        showTagsFilterGroup ||
-        scope === 'group' ||
-        hasActiveFilter ||
-        !isEmptyPeriod)) ||
-    hasActiveFilter ||
-    Boolean(error) ||
-    loading;
+  const showFilterCard = summary !== null || hasActiveFilter || Boolean(error) || loading;
 
   useEffect(() => {
     if (!hasBreakdownFilter || !pendingScrollToMatchingRef.current) {
@@ -477,6 +475,7 @@ export function useSpendingViewState({
 
   const activeFilterLabel = buildActiveFilterLabel({
     isMyShare,
+    sharedOnly,
     activeCategory,
     activeTag,
     activeUntagged,

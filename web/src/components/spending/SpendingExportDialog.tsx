@@ -16,6 +16,7 @@ export interface SpendingExportDialogProps {
   toDate?: string;
   scope: SpendingScope;
   involvedOnly: boolean;
+  sharedOnly: boolean;
   activeCategory: string;
   activeTag: string;
   activeUntagged: boolean;
@@ -52,6 +53,7 @@ export function SpendingExportDialog({
   toDate,
   scope,
   involvedOnly,
+  sharedOnly,
   activeCategory,
   activeTag,
   activeUntagged,
@@ -110,6 +112,7 @@ export function SpendingExportDialog({
         tag: activeUntagged ? undefined : activeTag || undefined,
         untagged: activeUntagged || undefined,
         involvedOnly: effectiveInvolvedOnly || undefined,
+        sharedOnly: sharedOnly || undefined,
       });
       if (!mountedRef.current) {
         return;
@@ -146,6 +149,12 @@ export function SpendingExportDialog({
             <dt>Scope</dt>
             <dd>{scope === 'my_share' ? 'My Share' : 'Group'}</dd>
           </div>
+          {sharedOnly && (
+            <div className="export-summary-row">
+              <dt>Expenses</dt>
+              <dd>Shared only</dd>
+            </div>
+          )}
           {effectiveInvolvedOnly && (
             <div className="export-summary-row">
               <dt>Participation</dt>

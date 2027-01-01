@@ -55,6 +55,7 @@ export function doesSpendingSummaryMatchFilters(
     | 'active_tag'
     | 'active_untagged'
     | 'involved_only'
+    | 'shared_only'
   > | null,
   periodKey: string,
   category: string,
@@ -63,6 +64,7 @@ export function doesSpendingSummaryMatchFilters(
   involvedOnly: boolean,
   period: SpendingPeriod = 'month',
   scope: SpendingScope = 'group',
+  sharedOnly: boolean = false,
 ): boolean {
   if (!summary) {
     return false;
@@ -80,6 +82,9 @@ export function doesSpendingSummaryMatchFilters(
   }
   const effectiveInvolved = scope === 'group' ? involvedOnly : false;
   if (Boolean(summary.involved_only) !== effectiveInvolved) {
+    return false;
+  }
+  if (Boolean(summary.shared_only) !== sharedOnly) {
     return false;
   }
   if (
