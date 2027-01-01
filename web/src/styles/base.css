@@ -402,6 +402,31 @@ body {
   border-color: var(--color-danger-border);
 }
 
+.app-menu-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  padding: 0.25rem 0.625rem 0.3rem;
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+.app-menu-footer-label {
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.app-menu-footer-value {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 640px) {
   .app-menu-item {
     min-block-size: 2.75rem;

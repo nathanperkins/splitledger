@@ -4158,6 +4158,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "commit": {
+            "description": "Short Git commit SHA of this build",
+            "type": "string"
+          },
           "message": {
             "description": "Human-readable status greeting",
             "type": "string"
@@ -4168,6 +4172,10 @@
           },
           "status": {
             "description": "Service health status",
+            "type": "string"
+          },
+          "version": {
+            "description": "Optional release version tag",
             "type": "string"
           }
         },

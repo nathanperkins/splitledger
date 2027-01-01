@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { GroupSummaryDTO, UserDTO } from '../../api/client';
 import { formatBadgeCount, otherGroupsUnreadTotal } from '../../lib/appBadge';
+import { getAppBuildInfo } from '../../lib/buildInfo';
 import { UserAvatar } from './UserAvatar';
+
+const APP_BUILD_INFO = getAppBuildInfo();
 
 interface AppMenuProps {
   open: boolean;
@@ -289,6 +292,12 @@ export function AppMenu({
             >
               <span className="app-menu-item-label">Sign Out</span>
             </button>
+          </div>
+
+          <hr className="app-menu-divider" aria-hidden="true" />
+          <div className="app-menu-footer" data-testid="app-build-info">
+            <span className="app-menu-footer-label">Version</span>
+            <code className="app-menu-footer-value">{APP_BUILD_INFO.label}</code>
           </div>
         </nav>
       )}

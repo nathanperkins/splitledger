@@ -21,6 +21,7 @@ import (
 
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
+	"github.com/nathanperkins/splitledger/internal/buildinfo"
 	"github.com/nathanperkins/splitledger/internal/db"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
@@ -171,6 +172,7 @@ func run() error {
 	defer groupEvents.Close()
 
 	reconcileGuard := &reconcile.Guard{}
+	buildInfo := buildinfo.Resolve()
 	r, _ := api.NewRouter(api.Deps{
 		DB:                  dbConn,
 		Queries:             queries,
@@ -193,6 +195,8 @@ func run() error {
 		ReconciliationGuard: reconcileGuard,
 		GroupEvents:         groupEvents,
 		ShutdownCtx:         ctx,
+		BuildVersion:        buildInfo.Version,
+		BuildCommit:         buildInfo.Commit,
 	})
 
 	if devAuth {
@@ -237,9 +241,9 @@ func run() error {
 		displayAddr = "localhost" + listenAddr
 	}
 	if len(allowedEmails) > 0 || len(adminEmails) > 0 {
-		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t, allowed_emails=%d, admin_emails=%d)", displayAddr, env, devAuth, len(allowedEmails), len(adminEmails))
+		log.Printf("SplitLedger server listening on http://%s (build=%s, env=%s, dev_auth=%t, allowed_emails=%d, admin_emails=%d)", displayAddr, buildInfo.Label(), env, devAuth, len(allowedEmails), len(adminEmails))
 	} else {
-		log.Printf("SplitLedger server listening on http://%s (env=%s, dev_auth=%t)", displayAddr, env, devAuth)
+		log.Printf("SplitLedger server listening on http://%s (build=%s, env=%s, dev_auth=%t)", displayAddr, buildInfo.Label(), env, devAuth)
 	}
 
 	gcCtx, stopGCWorker := context.WithCancel(context.Background())

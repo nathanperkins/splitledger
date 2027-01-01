@@ -3012,12 +3012,16 @@ export interface components {
              * @example https://example.com/schemas/HealthResponse.json
              */
             readonly $schema?: string;
+            /** @description Short Git commit SHA of this build */
+            commit?: string;
             /** @description Human-readable status greeting */
             message: string;
             /** @description Service identifier */
             service: string;
             /** @description Service health status */
             status: string;
+            /** @description Optional release version tag */
+            version?: string;
         };
         HistoryEntryDTO: {
             actor_name: string;
