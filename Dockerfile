@@ -7,7 +7,9 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 	pnpm install --frozen-lockfile --store-dir=/pnpm/store
 COPY web/ ./
-RUN pnpm run build
+ARG APP_COMMIT=""
+ARG APP_VERSION=""
+RUN APP_COMMIT="${APP_COMMIT}" APP_VERSION="${APP_VERSION}" pnpm run build
 
 FROM golang:1.27-alpine AS go-builder
 WORKDIR /src
@@ -16,9 +18,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 	go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+ARG APP_COMMIT=""
+ARG APP_VERSION=""
 RUN --mount=type=cache,target=/go/pkg/mod \
 	--mount=type=cache,target=/root/.cache/go-build \
-	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/splitledger ./cmd/server
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/nathanperkins/splitledger/internal/buildinfo.Commit=${APP_COMMIT} -X github.com/nathanperkins/splitledger/internal/buildinfo.Version=${APP_VERSION}" -o /out/splitledger ./cmd/server
 
 FROM litestream/litestream:0.5.21-scratch AS litestream
 

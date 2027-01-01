@@ -53,6 +53,8 @@ type Deps struct {
 	ReconciliationGuard *reconcile.Guard
 	GroupEvents         *GroupEventHub
 	ShutdownCtx         context.Context
+	BuildVersion        string
+	BuildCommit         string
 }
 
 type server struct {
@@ -105,6 +107,8 @@ type HealthResponse struct {
 	Status  string `json:"status" doc:"Service health status"`
 	Service string `json:"service" doc:"Service identifier"`
 	Message string `json:"message" doc:"Human-readable status greeting"`
+	Version string `json:"version,omitempty" doc:"Optional release version tag"`
+	Commit  string `json:"commit,omitempty" doc:"Short Git commit SHA of this build"`
 }
 
 // HealthOutput wraps the Huma response body for GET /api/health.
@@ -348,6 +352,8 @@ func (s *server) registerHealthRoutes(humaAPI huma.API) {
 				Status:  "ok",
 				Service: "splitledger",
 				Message: "Hello from SplitLedger",
+				Version: strings.TrimSpace(s.deps.BuildVersion),
+				Commit:  strings.TrimSpace(s.deps.BuildCommit),
 			},
 		}, nil
 	})

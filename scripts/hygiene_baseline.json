@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
     },
     "internal_api_prod_lines": {
-      "limit": 51016,
-      "reason": "Added server-tracked notification read-state endpoints, unread/read rate limiters, atomic runReadTx snapshot, and no-op upsert skip in internal/api/notifications.go and router.go"
+      "limit": 51022,
+      "reason": "Added optional BuildVersion/BuildCommit deps and version/commit fields on GET /api/health HealthResponse in internal/api/router.go"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,
