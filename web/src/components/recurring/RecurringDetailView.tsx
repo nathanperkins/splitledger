@@ -47,6 +47,7 @@ interface RecurringDetailViewProps {
   onConfirmRecurring: (rule: RecurringRuleDTO, amountMinor: number) => Promise<boolean>;
   onSkipRecurring: (rule: RecurringRuleDTO) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
+  onResumeRecurring: (rule: RecurringRuleDTO) => void;
   busyRecurringIds: ReadonlySet<string>;
   externalError?: string;
   externalStatus?: string;
@@ -75,6 +76,7 @@ export function RecurringDetailView({
   onConfirmRecurring,
   onSkipRecurring,
   onStopRecurring,
+  onResumeRecurring,
   busyRecurringIds,
   externalError = '',
   externalStatus = '',
@@ -377,6 +379,7 @@ export function RecurringDetailView({
           onConfirmDue={handleConfirmDue}
           onOpenEdit={edit.handleOpenEdit}
           onStopRecurring={onStopRecurring}
+          onResumeRecurring={onResumeRecurring}
           onSkipRecurring={onSkipRecurring}
         />
 

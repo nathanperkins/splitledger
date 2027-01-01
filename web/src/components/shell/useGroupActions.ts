@@ -7,6 +7,8 @@ import {
   type RecurringRuleDTO,
 } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
+import { formatExpenseTitle } from '../../lib/expenseLabel';
+import type { ResumeRecurringPayload } from '../recurring/ResumeRecurringDialog';
 import { extractRefundIdFromAudit, type ActiveTab } from './shellHelpers';
 
 interface UseGroupActionsParams {
@@ -46,6 +48,8 @@ export function useGroupActions({
   } | null>(null);
   const [skipConfirmTarget, setSkipConfirmTarget] = useState<RecurringRuleDTO | null>(null);
   const [skipConfirmError, setSkipConfirmError] = useState('');
+  const [resumeTarget, setResumeTarget] = useState<RecurringRuleDTO | null>(null);
+  const [resumeError, setResumeError] = useState('');
 
   const handleToggleFeedReaction = async (
     expenseId: string,
@@ -227,6 +231,38 @@ export function useGroupActions({
     );
   };
 
+  const handleResumeRecurring = (rule: RecurringRuleDTO) => {
+    setResumeError('');
+    setResumeTarget(rule);
+  };
+
+  const handleConfirmResumeRecurring = async (payload: ResumeRecurringPayload) => {
+    if (!resumeTarget || busyRecurringIdsRef.current.has(resumeTarget.id)) {
+      return;
+    }
+    const rule = resumeTarget;
+    setResumeError('');
+    let resumedRule: RecurringRuleDTO | null = null;
+    const ok = await runRecurringAction(
+      rule.id,
+      'recurring',
+      async (gid) => {
+        const res = await api.resumeRecurring(gid, rule.id, payload);
+        resumedRule = res.rule;
+      },
+      'Failed to resume recurring bill.',
+      { onError: setResumeError },
+    );
+    if (ok) {
+      setResumeTarget(null);
+      setResumeError('');
+      const updated = resumedRule as RecurringRuleDTO | null;
+      const nextDate = updated?.next_run_date ?? payload.next_run_date;
+      const title = formatExpenseTitle(rule.payee, rule.description);
+      setRecurringStatus(`Resumed “${title}” — next due ${formatDateWithYear(nextDate)}.`);
+    }
+  };
+
   const handleRestoreActivity = async (activity: ActivityLogDTO) => {
     if (!activeGroupId) {
       return;
@@ -252,6 +288,8 @@ export function useGroupActions({
     setStopConfirmTarget(null);
     setSkipConfirmTarget(null);
     setSkipConfirmError('');
+    setResumeTarget(null);
+    setResumeError('');
     confirmingRefundIdsRef.current.clear();
     setConfirmingRefundIds(new Set());
     busyRecurringIdsRef.current.clear();
@@ -267,12 +305,18 @@ export function useGroupActions({
     setSkipConfirmTarget,
     skipConfirmError,
     setSkipConfirmError,
+    resumeTarget,
+    setResumeTarget,
+    resumeError,
+    setResumeError,
     handleToggleFeedReaction,
     handleConfirmFeedRefund,
     handleConfirmRecurring,
     handleSkipRecurring,
     handleConfirmSkipRecurring,
     handleConfirmStopRecurring,
+    handleResumeRecurring,
+    handleConfirmResumeRecurring,
     handleRestoreActivity,
     resetGroupActionState,
   };

@@ -47,7 +47,8 @@ Each group provides a **Spending** tab (`/groups/:groupId/spending`) supporting 
 - Either group member can act on a due suggestion from `RecurringDetailView`:
   - **Confirm** (optionally adjusting the amount, date, payer, or note; adjusting amount on an `exact`-split rule scales shares proportionally via `AllocateExactWeights`) → atomically creates the expense above the settlement line linked via `recurring_rule_id` (preserving the rule's `category` even if later removed from Group Settings, and applying the group's *current* default split when `split_mode = "default"`), advances `next_run_date` by one cadence period, and queues a debounced partner push notification. Confirming the same due date a second time is rejected with `409 Conflict`, never creating a duplicate.
   - **Skip** → advances `next_run_date` by one cadence period without creating an expense.
-  - **Stop repeating** → opens a cadence-aware confirmation dialog and deactivates the rule (`active = 0`).
+  - **Stop repeating** → opens a cadence-aware confirmation dialog and deactivates the rule (`active = 0`). Existing linked expenses stay linked to the stopped schedule so history remains intact and the rule can be resumed anytime.
+  - **Resume repeating (`POST /api/groups/{groupId}/recurring/{ruleId}/resume`)** → available from both the **Stopped Recurring Bills** list and the stopped rule detail header. Opens a confirmation modal prefilled with the next upcoming occurrence on or after today (`NextUpcomingRecurringDate`, preserving anchor-day clamping such as 31st → Feb 28/29 → Mar 31) and the expected amount (locked for `exact`-split rules; changing `amount_minor` on an `exact`-split rule returns `422`). Reactivates the rule (`active = 1`) while keeping all linked expenses intact, records a `recurring_resumed` activity entry with before/after diff, and rejects already-active rules with `409 Conflict`.
 
 ---
 

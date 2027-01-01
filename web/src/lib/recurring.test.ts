@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { groupRecurringByCadence } from './recurring.ts';
+import {
+  computeDefaultResumeDate,
+  groupRecurringByCadence,
+  hasTooManyDecimals,
+} from './recurring.ts';
 
 interface TestRule {
   id: string;
@@ -146,5 +150,60 @@ describe('groupRecurringByCadence', () => {
       rules.map((r) => r.id),
       snapshot,
     );
+  });
+});
+
+describe('computeDefaultResumeDate', () => {
+  it('returns stored date unchanged when already in the future or same day', () => {
+    assert.equal(computeDefaultResumeDate('2027-03-15', 15, 'monthly', '2027-01-01'), '2027-03-15');
+    assert.equal(computeDefaultResumeDate('2027-01-01', 1, 'monthly', '2027-01-01'), '2027-01-01');
+  });
+
+  it('advances monthly dates past today and preserves month-end clamping', () => {
+    assert.equal(computeDefaultResumeDate('2026-08-15', 15, 'monthly', '2027-01-01'), '2027-01-15');
+    assert.equal(computeDefaultResumeDate('2026-01-31', 31, 'monthly', '2026-02-10'), '2026-02-28');
+    assert.equal(computeDefaultResumeDate('2026-01-31', 31, 'monthly', '2026-03-01'), '2026-03-31');
+    assert.equal(computeDefaultResumeDate('2024-01-31', 31, 'monthly', '2024-02-15'), '2024-02-29');
+    assert.equal(computeDefaultResumeDate('2024-01-31', 31, 'monthly', '2024-03-01'), '2024-03-31');
+  });
+
+  it('handles weekly, biweekly, quarterly, and yearly cadences', () => {
+    assert.equal(computeDefaultResumeDate('2026-12-14', 14, 'weekly', '2027-01-01'), '2027-01-04');
+    assert.equal(
+      computeDefaultResumeDate('2026-11-30', 30, 'biweekly', '2027-01-01'),
+      '2027-01-11',
+    );
+    assert.equal(
+      computeDefaultResumeDate('2026-08-31', 31, 'quarterly', '2027-01-01'),
+      '2027-02-28',
+    );
+    assert.equal(
+      computeDefaultResumeDate('2026-11-30', 31, 'quarterly', '2027-03-01'),
+      '2027-05-31',
+    );
+    assert.equal(computeDefaultResumeDate('2024-02-29', 29, 'yearly', '2025-01-01'), '2025-02-28');
+    assert.equal(computeDefaultResumeDate('2024-02-29', 29, 'yearly', '2027-03-01'), '2028-02-29');
+  });
+
+  it('falls back safely on invalid dates and clamps zero anchor days to 1', () => {
+    assert.equal(computeDefaultResumeDate('not-a-date', 15, 'monthly', '2027-01-01'), '2027-01-01');
+    assert.equal(computeDefaultResumeDate('2026-01-15', 0, 'monthly', '2026-02-10'), '2026-03-01');
+    assert.equal(computeDefaultResumeDate('2026-01-15', 15, 'monthly', 'bad-today'), '2026-01-15');
+  });
+});
+
+describe('hasTooManyDecimals', () => {
+  it('flags trailing dots and fractional digits for zero-decimal JPY', () => {
+    assert.equal(hasTooManyDecimals('10.', 'JPY'), true);
+    assert.equal(hasTooManyDecimals('10.0', 'JPY'), true);
+    assert.equal(hasTooManyDecimals('¥1000.5', 'JPY'), true);
+    assert.equal(hasTooManyDecimals('1000', 'JPY'), false);
+  });
+
+  it('flags excess decimals for USD while letting multi-dot strings pass to syntax check', () => {
+    assert.equal(hasTooManyDecimals('12.345', 'USD'), true);
+    assert.equal(hasTooManyDecimals('$12.34', 'USD'), false);
+    assert.equal(hasTooManyDecimals('12.', 'USD'), false);
+    assert.equal(hasTooManyDecimals('1.2.3', 'USD'), false);
   });
 });

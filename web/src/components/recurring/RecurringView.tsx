@@ -27,8 +27,10 @@ interface RecurringViewProps {
   recurringRules: RecurringRuleDTO[];
   recurringLoading: boolean;
   recurringError: string;
+  recurringStatus?: string;
   onOpenRecurring: (ruleId: string, options?: { edit?: boolean }) => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
+  onResumeRecurring: (rule: RecurringRuleDTO) => void;
   onRecurringCreated: () => void;
   busyRecurringIds: ReadonlySet<string>;
   offline?: boolean;
@@ -42,8 +44,10 @@ export function RecurringView({
   recurringRules,
   recurringLoading,
   recurringError,
+  recurringStatus = '',
   onOpenRecurring,
   onStopRecurring,
+  onResumeRecurring,
   onRecurringCreated,
   busyRecurringIds,
   offline = false,
@@ -89,6 +93,12 @@ export function RecurringView({
         </div>
       )}
 
+      {recurringStatus && (
+        <div className="alert alert-ok" role="status" aria-live="polite">
+          {recurringStatus}
+        </div>
+      )}
+
       {recurringError && (
         <div className="alert alert-danger" role="alert">
           {recurringError}
@@ -106,7 +116,8 @@ export function RecurringView({
         </p>
       ) : activeRecurring.length === 0 ? (
         <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-          No active recurring bills right now. Stopped schedules remain listed below for reference.
+          No active recurring bills right now. Stopped schedules below stay linked to their history
+          and can be resumed anytime.
         </p>
       ) : (
         <div className="recurring-cadence-groups">
@@ -224,6 +235,9 @@ export function RecurringView({
           <h3 className="recurring-stopped-heading">
             Stopped Recurring Bills ({stoppedRecurring.length})
           </h3>
+          <p className="hint" style={{ margin: 0 }}>
+            Stopped schedules stay linked to their expense history and can be resumed anytime.
+          </p>
           <div className="recurring-cadence-groups">
             {stoppedGroups.map((cadenceGroup) => {
               const headingId = `${idPrefix}-stopped-${cadenceGroup.frequency}`;
@@ -248,40 +262,61 @@ export function RecurringView({
                   </div>
                   <div className="recurring-list">
                     {cadenceGroup.items.map((rule) => {
+                      const busy = busyRecurringIds.has(rule.id);
                       const { primary, secondary } = splitExpenseDisplay(
                         rule.payee,
                         rule.description,
                       );
+                      const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
                       return (
-                        <button
+                        <div
                           key={rule.id}
-                          type="button"
-                          className="recurring-stopped-row recurring-row-trigger"
-                          onClick={() => onOpenRecurring(rule.id)}
+                          className="recurring-stopped-row recurring-row-clickable"
                         >
-                          <div className="card-title-row">
-                            <span>
-                              <span aria-hidden="true">
-                                {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
-                              </span>{' '}
-                              {primary}
-                              {secondary && (
-                                <span className="card-meta" style={{ fontWeight: 500 }}>
-                                  {' '}
-                                  · {secondary}
-                                </span>
+                          <button
+                            type="button"
+                            className="recurring-row-main recurring-row-trigger"
+                            onClick={() => onOpenRecurring(rule.id)}
+                          >
+                            <div className="card-title-row">
+                              <span>
+                                <span aria-hidden="true">
+                                  {resolveItemIcon(rule.icon, rule.category, group.category_icons)}
+                                </span>{' '}
+                                {primary}
+                                {secondary && (
+                                  <span className="card-meta" style={{ fontWeight: 500 }}>
+                                    {' '}
+                                    · {secondary}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="badge badge-warn">Stopped</span>
+                              {rule.instance_count > 0 && (
+                                <span className="badge tabular">{rule.instance_count} linked</span>
                               )}
-                            </span>
-                            <span className="badge badge-warn">Stopped</span>
-                            {rule.instance_count > 0 && (
-                              <span className="badge tabular">{rule.instance_count} linked</span>
-                            )}
+                            </div>
+                            <div className="card-meta">
+                              {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
+                              {rule.paid_by_name}
+                            </div>
+                          </button>
+                          <div className="recurring-row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              aria-label={`Resume ${ruleLabel}`}
+                              disabled={offline || busy}
+                              title={offline ? 'Requires an internet connection' : undefined}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onResumeRecurring(rule);
+                              }}
+                            >
+                              {busy ? 'Resuming…' : 'Resume'}
+                            </button>
                           </div>
-                          <div className="card-meta">
-                            {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
-                            {rule.paid_by_name}
-                          </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

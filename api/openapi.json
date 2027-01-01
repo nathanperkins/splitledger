@@ -7059,6 +7059,39 @@
         ],
         "type": "object"
       },
+      "ResumeRecurringInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ResumeRecurringInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "amount_minor": {
+            "description": "Optional updated expected amount in minor units",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "day_of_month": {
+            "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules",
+            "format": "int64",
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_run_date": {
+            "description": "Optional next due ISO date (YYYY-MM-DD); defaults to next upcoming occurrence on or after today",
+            "maxLength": 10,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "RevokeOAuthAppOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -15017,6 +15050,70 @@
           }
         },
         "summary": "Bulk-attach existing expenses to a recurring rule",
+        "tags": [
+          "Recurring"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/recurring/{ruleId}/resume": {
+      "post": {
+        "description": "Reactivates a stopped recurring rule while preserving linked expense history, advancing next_run_date to the next upcoming occurrence unless explicitly overridden.",
+        "operationId": "resume-recurring-rule",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recurring rule identifier",
+            "in": "path",
+            "name": "ruleId",
+            "required": true,
+            "schema": {
+              "description": "Recurring rule identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRecurringInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringRuleWrappedOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Resume stopped recurring bill",
         "tags": [
           "Recurring"
         ]

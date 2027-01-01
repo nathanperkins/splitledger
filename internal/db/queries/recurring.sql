@@ -38,6 +38,16 @@ SET active = 0,
 WHERE id = ? AND group_id = ? AND active = 1
 RETURNING *;
 
+-- name: ReactivateRecurringRule :one
+UPDATE recurring_rules
+SET active = 1,
+    next_run_date = ?,
+    day_of_month = ?,
+    amount_minor = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND active = 0
+RETURNING *;
+
 -- name: UpdateRecurringRule :one
 UPDATE recurring_rules
 SET payee = ?,

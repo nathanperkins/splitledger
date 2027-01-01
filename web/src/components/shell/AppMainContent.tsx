@@ -339,6 +339,7 @@ export function AppMainContent({
             onConfirmRecurring={actions.handleConfirmRecurring}
             onSkipRecurring={actions.handleSkipRecurring}
             onStopRecurring={(rule) => actions.setStopConfirmTarget({ rule, source: 'recurring' })}
+            onResumeRecurring={actions.handleResumeRecurring}
             busyRecurringIds={actions.busyRecurringIds}
             externalError={recurringError}
             externalStatus={recurringStatus}
@@ -623,12 +624,14 @@ export function AppMainContent({
                     recurringRules={syncedRecurringRules}
                     recurringLoading={recurringLoading}
                     recurringError={recurringError}
+                    recurringStatus={recurringStatus}
                     onOpenRecurring={(rid, opts) =>
                       nav.handleOpenRecurring(rid, { ...opts, origin: 'recurring' })
                     }
                     onStopRecurring={(rule) =>
                       actions.setStopConfirmTarget({ rule, source: 'recurring' })
                     }
+                    onResumeRecurring={actions.handleResumeRecurring}
                     onRecurringCreated={onBumpMutationRefresh}
                     busyRecurringIds={actions.busyRecurringIds}
                     offline={isOffline}
