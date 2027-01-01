@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -232,11 +233,17 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page.locator(".settled-cycle-group")).to_have_count(4)
 
             # 6. Tag filter (#groceries) hides closed settlement payments; search filter "zelle" matches only C4.
+            tags_toggle = page.get_by_role("button", name=re.compile(r"^Tags \(\d+\)"))
+            expect(tags_toggle).to_have_attribute("aria-expanded", "false")
+            tags_toggle.click()
+            expect(tags_toggle).to_have_attribute("aria-expanded", "true")
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#groceries").click()
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(0)
             expect(page.locator(".ledger-card-settled").filter(has_text="Household & Pantry Stock-Up")).to_be_visible()
             page.get_by_role("group", name="Filter by tag").get_by_role("button", name="#all").click()
             expect(page.locator(".ledger-card-settlement-closed")).to_have_count(5)
+            tags_toggle.click()
+            expect(tags_toggle).to_have_attribute("aria-expanded", "false")
 
             search_box = page.locator("#ledger-search")
             search_box.fill("zelle")
