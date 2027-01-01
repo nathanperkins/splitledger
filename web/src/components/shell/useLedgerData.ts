@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { api, type GroupDetailDTO, type LedgerResponse } from '../../api/client';
+import {
+  ALL_LEDGER_DATE_RANGE,
+  resolveLedgerDateRange,
+  type LedgerDateRange,
+} from '../../lib/ledgerDateRange';
 import { isNetworkError, loadOfflineSnapshot } from '../../lib/offlineCache';
 import type { LedgerViewMode } from '../../lib/router';
 
@@ -16,6 +21,8 @@ interface UseLedgerDataParams {
   setLedgerError: (msg: string) => void;
   ledgerView: LedgerViewMode;
   setLedgerView: (view: LedgerViewMode) => void;
+  ledgerDateRange: LedgerDateRange;
+  setLedgerDateRange: (range: LedgerDateRange) => void;
   preserveLedgerErrorRef: MutableRefObject<boolean>;
   refreshTick: number;
 }
@@ -32,9 +39,12 @@ export function useLedgerData({
   setLedgerError,
   ledgerView,
   setLedgerView,
+  ledgerDateRange,
+  setLedgerDateRange,
   preserveLedgerErrorRef,
   refreshTick,
 }: UseLedgerDataParams) {
+  const { dateFrom, dateTo } = resolveLedgerDateRange(ledgerDateRange);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
@@ -97,6 +107,8 @@ export function useLedgerData({
       searchQuery,
       activeCategory,
       activeTag,
+      dateFrom ?? '',
+      dateTo ?? '',
       ledgerView,
       showSettled,
     ]);
@@ -122,6 +134,8 @@ export function useLedgerData({
               q: searchQuery,
               category: activeCategory,
               tag: activeTag,
+              dateFrom,
+              dateTo,
               view: isChrono ? 'chronological' : undefined,
               includeSettled: isChrono ? true : showSettled,
             },
@@ -182,6 +196,7 @@ export function useLedgerData({
                 setSearchQuery('');
                 setActiveCategory('all');
                 setActiveTag('all');
+                setLedgerDateRange(ALL_LEDGER_DATE_RANGE);
                 setLedgerView('grouped');
                 setLedgerError('');
                 setSettledLoading(false);
@@ -209,6 +224,8 @@ export function useLedgerData({
     searchQuery,
     activeCategory,
     activeTag,
+    dateFrom,
+    dateTo,
     ledgerView,
     showSettled,
     refreshTick,
@@ -216,6 +233,7 @@ export function useLedgerData({
     setGroupDetail,
     setLedger,
     setLedgerError,
+    setLedgerDateRange,
     setLedgerView,
     setOfflineSnapshotSavedAt,
   ]);
@@ -248,6 +266,8 @@ export function useLedgerData({
           q: searchQuery,
           category: activeCategory,
           tag: activeTag,
+          dateFrom,
+          dateTo,
           includeSettled: true,
           settledCursor: cursor,
         },
@@ -337,6 +357,8 @@ export function useLedgerData({
     searchQuery,
     activeCategory,
     activeTag,
+    dateFrom,
+    dateTo,
     settledLoadingMore,
     setLedger,
   ]);
@@ -369,6 +391,8 @@ export function useLedgerData({
           q: searchQuery,
           category: activeCategory,
           tag: activeTag,
+          dateFrom,
+          dateTo,
           view: 'chronological',
           cursor,
         },
@@ -478,6 +502,8 @@ export function useLedgerData({
     searchQuery,
     activeCategory,
     activeTag,
+    dateFrom,
+    dateTo,
     chronologicalLoadingMore,
     setLedger,
   ]);

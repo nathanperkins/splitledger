@@ -6,6 +6,7 @@ import type {
   LedgerResponse,
   MaintenanceState,
 } from '../../api/client';
+import type { LedgerDateRange } from '../../lib/ledgerDateRange';
 import { normalizeCurrency } from '../../lib/money';
 import { saveOfflineSnapshot } from '../../lib/offlineCache';
 import { readHistoryDepth, type AppRoute } from '../../lib/router';
@@ -262,6 +263,8 @@ export function useAppShell() {
     setLedgerError,
     ledgerView: nav.ledgerView,
     setLedgerView: nav.setLedgerView,
+    ledgerDateRange: nav.ledgerDateRange,
+    setLedgerDateRange: nav.setLedgerDateRange,
     preserveLedgerErrorRef,
     refreshTick,
   });
@@ -423,7 +426,7 @@ export function useAppShell() {
     setImportDraftsLoading,
     setImportDraftsError,
     setTab,
-    setLedgerView: nav.setLedgerView,
+    applyLedgerRouteState: nav.applyLedgerRouteState,
     setSelectedExpenseId,
     setSelectedRefundId: nav.setSelectedRefundId,
     setSelectedCheckpointId: nav.setSelectedCheckpointId,
@@ -466,7 +469,7 @@ export function useAppShell() {
     setInviteToken,
     setActiveGroupId,
     setTab,
-    setLedgerView: nav.setLedgerView,
+    applyLedgerRouteState: nav.applyLedgerRouteState,
     setSelectedExpenseId,
     setSelectedRefundId: nav.setSelectedRefundId,
     setSelectedCheckpointId: nav.setSelectedCheckpointId,
@@ -542,6 +545,35 @@ export function useAppShell() {
       syncedImportDrafts.length > 0),
   );
 
+  const { applySpendingRoutePatch, buildSpendingRoute } = spendingNav;
+  const { applyTabState } = nav;
+  const handleOpenLedgerRangeInSpending = useCallback(
+    (range: LedgerDateRange) => {
+      const gid = activeGroupIdRef.current;
+      if (!gid) return;
+      if (range.kind === 'month') {
+        const patch = {
+          spendingView: 'periods' as const,
+          period: 'month' as const,
+          month: range.month,
+        };
+        applySpendingRoutePatch(patch);
+        applyTabState('spending');
+        navigate(buildSpendingRoute(gid, patch));
+      } else if (range.kind === 'year') {
+        const patch = {
+          spendingView: 'periods' as const,
+          period: 'year' as const,
+          year: range.year,
+        };
+        applySpendingRoutePatch(patch);
+        applyTabState('spending');
+        navigate(buildSpendingRoute(gid, patch));
+      }
+    },
+    [applySpendingRoutePatch, applyTabState, buildSpendingRoute, navigate],
+  );
+
   // Cache the last viewed group's unfiltered ledger read-only for offline viewing.
   useEffect(() => {
     if (
@@ -550,6 +582,7 @@ export function useAppShell() {
       !syncedGroup ||
       !syncedLedger ||
       nav.ledgerView !== 'grouped' ||
+      nav.ledgerDateRange.kind !== 'all' ||
       ledgerData.searchQuery.trim() !== '' ||
       ledgerData.activeCategory !== 'all' ||
       ledgerData.activeTag !== 'all'
@@ -563,6 +596,7 @@ export function useAppShell() {
     syncedGroup,
     syncedLedger,
     nav.ledgerView,
+    nav.ledgerDateRange.kind,
     ledgerData.searchQuery,
     ledgerData.activeCategory,
     ledgerData.activeTag,
@@ -659,6 +693,7 @@ export function useAppShell() {
     resetGroupViewState,
     handleSelectGroup,
     handleSelectGroupInScanDialog,
+    handleOpenLedgerRangeInSpending,
     visibleDevUsers,
     syncedGroup,
     syncedLedger,

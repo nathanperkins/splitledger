@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
     },
     "internal_api_prod_lines": {
-      "limit": 51022,
-      "reason": "Added optional BuildVersion/BuildCommit deps and version/commit fields on GET /api/health HealthResponse in internal/api/router.go"
+      "limit": 51070,
+      "reason": "Wired optional date_from/date_to query params and filtering across ledger loader handlers (parsing/matching extracted to internal/ledger/date_range.go)"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

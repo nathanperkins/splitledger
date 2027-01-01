@@ -1,4 +1,10 @@
 import {
+  DEFAULT_AROUND_DAYS,
+  parseValidAroundDays,
+  parseValidISODate,
+  type LedgerDateRange,
+} from './ledgerDateRange.ts';
+import {
   normalizeSpendingCategory,
   normalizeSpendingTag,
   type SpendingPeriod,
@@ -28,6 +34,7 @@ export type AppRoute =
       untagged?: boolean;
       involvedOnly?: boolean;
       ledgerView?: LedgerViewMode;
+      ledgerDateRange?: LedgerDateRange;
     }
   | { kind: 'expense'; groupId: string; expenseId: string; refundId?: string }
   | { kind: 'settlement'; groupId: string; checkpointId: string }
@@ -134,6 +141,28 @@ export function parseValidLedgerView(raw: string | null | undefined): LedgerView
   return raw.trim().toLowerCase() === 'chronological' ? 'chronological' : undefined;
 }
 
+function parseLedgerDateRangeQuery(params: URLSearchParams): LedgerDateRange | undefined {
+  const month = parseValidYearMonth(params.get('month'));
+  if (month) {
+    return { kind: 'month', month };
+  }
+  const year = parseValidYear(params.get('year'));
+  if (year) {
+    return { kind: 'year', year };
+  }
+  const around = parseValidISODate(params.get('around'));
+  if (around) {
+    const days = parseValidAroundDays(params.get('days')) ?? DEFAULT_AROUND_DAYS;
+    return { kind: 'around', date: around, days };
+  }
+  const from = parseValidISODate(params.get('from')) ?? '';
+  const to = parseValidISODate(params.get('to')) ?? '';
+  if ((from || to) && !(from && to && from > to)) {
+    return { kind: 'custom', from, to };
+  }
+  return undefined;
+}
+
 function safeDecodeSegment(raw: string): string | null {
   if (!raw) {
     return null;
@@ -203,6 +232,12 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
     if (segments.length === 3) {
       const sub = segments[2];
       if (sub === 'ledger') {
+        const ledgerDateRange = parseLedgerDateRangeQuery(params);
+        const rawView = params.get('view')?.trim().toLowerCase();
+        if (ledgerDateRange) {
+          const ledgerView: LedgerViewMode = rawView === 'grouped' ? 'grouped' : 'chronological';
+          return { kind: 'tab', groupId, tab: 'ledger', ledgerView, ledgerDateRange };
+        }
         const ledgerView = parseValidLedgerView(params.get('view'));
         return ledgerView === 'chronological'
           ? { kind: 'tab', groupId, tab: 'ledger', ledgerView }
@@ -292,8 +327,35 @@ export function buildRoutePath(route: AppRoute): string {
       return `/groups/${encodeURIComponent(route.groupId)}/ledger`;
     case 'tab': {
       const gid = encodeURIComponent(route.groupId);
-      if (route.tab === 'ledger' && route.ledgerView === 'chronological') {
-        return `/groups/${gid}/ledger?view=chronological`;
+      if (route.tab === 'ledger') {
+        const qs = new URLSearchParams();
+        const r = route.ledgerDateRange;
+        if (r && r.kind !== 'all') {
+          if (r.kind === 'month') {
+            qs.set('month', r.month);
+          } else if (r.kind === 'year') {
+            qs.set('year', r.year);
+          } else if (r.kind === 'around') {
+            qs.set('around', r.date);
+            if (r.days !== DEFAULT_AROUND_DAYS) {
+              qs.set('days', String(r.days));
+            }
+          } else if (r.kind === 'custom') {
+            if (r.from) {
+              qs.set('from', r.from);
+            }
+            if (r.to) {
+              qs.set('to', r.to);
+            }
+          }
+          if (route.ledgerView === 'grouped') {
+            qs.set('view', 'grouped');
+          }
+        } else if (route.ledgerView === 'chronological') {
+          qs.set('view', 'chronological');
+        }
+        const query = qs.toString();
+        return query ? `/groups/${gid}/ledger?${query}` : `/groups/${gid}/ledger`;
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();

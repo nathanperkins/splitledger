@@ -43,6 +43,9 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 			// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
 			cycleNet.Add(cycleNet, big.NewInt(userNet))
 		}
+		if !st.filters.dateRange.Matches(exp.ExpenseDate) {
+			continue
+		}
 
 		expCategory := st.meta.canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
@@ -141,6 +144,9 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 			// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
 			cycleNet.Add(cycleNet, big.NewInt(ledger.RefundUserNet(domR, callerID)))
 		}
+		if !st.filters.dateRange.Matches(r.RefundDate) {
+			continue
+		}
 
 		parent := st.meta.expByID[r.ExpenseID]
 		rAlloc := ledger.AllocateRefundCategories(
@@ -179,6 +185,16 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 }
 
 func adjustmentMatchesLedgerFilters(adj sqlc.Adjustment, exp sqlc.Expense, st *ledgerLoaderState) bool {
+	if st.filters.dateRange.IsActive() {
+		settledDate := ""
+		if adj.SettledCheckpointID.Valid {
+			settledDate = st.snaps.cpByID[adj.SettledCheckpointID.String].SettledDate
+		}
+		adjDate := firstNonEmpty(exp.ExpenseDate, firstNonEmpty(settledDate, dateOnlyPrefix(adj.CreatedAt)))
+		if !st.filters.dateRange.Matches(adjDate) {
+			return false
+		}
+	}
 	expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
 	if !matchesAnyCategorySlice(expAlloc, st.filters.filterCategory) {
 		return false
@@ -247,6 +263,9 @@ func collectOpenSettlements(st *ledgerLoaderState, cycleNet *big.Int) ([]Settlem
 		} else if row.ToUserID == callerID {
 			cycleNet.Sub(cycleNet, big.NewInt(row.AmountMinor))
 		}
+		if !st.filters.dateRange.Matches(row.SettledDate) {
+			continue
+		}
 		if st.filters.qLower != "" {
 			fromName := st.members.Names[row.FromUserID]
 			toName := st.members.Names[row.ToUserID]
@@ -265,6 +284,9 @@ func countFilteredSettledNonCallerSts(st *ledgerLoaderState, settledNonCallerSts
 	}
 	count := 0
 	for _, sc := range settledNonCallerSts {
+		if !st.filters.dateRange.Matches(sc.st.SettledDate) {
+			continue
+		}
 		fromName := st.members.Names[sc.st.FromUserID]
 		toName := st.members.Names[sc.st.ToUserID]
 		if !matchesSettlementQuery(st.filters.qLower, fromName, toName, sc.st.Method, sc.st.Note, sc.st.AmountMinor, sc.st.Currency, sc.st.OriginalAmountMinor, sc.st.OriginalCurrency) {
@@ -329,6 +351,9 @@ func buildSettledSettlementDTOs(ctx context.Context, q *sqlc.Queries, st *ledger
 		return nil, huma.Error500InternalServerError("failed to load settled settlements")
 	}
 	for _, row := range settledStRows {
+		if !st.filters.dateRange.Matches(row.SettledDate) {
+			continue
+		}
 		stModel := sqlc.Settlement{
 			ID:                  row.ID,
 			GroupID:             row.GroupID,
@@ -352,6 +377,9 @@ func buildSettledSettlementDTOs(ctx context.Context, q *sqlc.Queries, st *ledger
 		}
 	}
 	for _, sc := range settledNonCallerSts {
+		if !st.filters.dateRange.Matches(sc.st.SettledDate) {
+			continue
+		}
 		if dto, ok := buildSettledSettlementDTO(sc.st, st.members.Names, st.filters.qLower, false, "", 0, "", sc.settledDate); ok {
 			settledSettlements = append(settledSettlements, dto)
 		}
@@ -381,6 +409,9 @@ func buildSettledAdjustmentDTOs(ctx context.Context, q *sqlc.Queries, st *ledger
 
 func buildSettledItemDTO(st *ledgerLoaderState, sn sqlc.ExpenseUserSnapshot, exp sqlc.Expense, hasLive bool, cpID string, cpSeq int, cpLabel, settledDate string, callerInvolved bool, openAdjID string) (SettledItemDTO, bool) {
 	payee, description, icon, expenseDate := resolveSettledExpenseMeta(sn, exp, hasLive)
+	if !st.filters.dateRange.Matches(expenseDate) {
+		return SettledItemDTO{}, false
+	}
 	snapCat := strings.TrimSpace(exp.Category)
 	if snapCat == "" {
 		snapCat = strings.TrimSpace(sn.Category)
@@ -486,6 +517,10 @@ func buildSettledItemDTOs(st *ledgerLoaderState, openAdjByExp map[string]string,
 }
 
 func buildSettledRefundDTO(st *ledgerLoaderState, rs sqlc.RefundUserSnapshot, ref sqlc.Refund, hasLive bool, cpID string, cpSeq int, cpLabel, settledDate string, callerInvolved bool) (SettledRefundDTO, bool) {
+	description, refundDate := resolveSettledRefundMeta(rs, ref, hasLive)
+	if !st.filters.dateRange.Matches(refundDate) {
+		return SettledRefundDTO{}, false
+	}
 	parent := st.meta.expByID[rs.ExpenseID]
 	var domR ledger.Refund
 	if hasLive {
@@ -510,7 +545,6 @@ func buildSettledRefundDTO(st *ledgerLoaderState, rs sqlc.RefundUserSnapshot, re
 	if !matchesTagFilter(tags, st.filters.normTag) {
 		return SettledRefundDTO{}, false
 	}
-	description, refundDate := resolveSettledRefundMeta(rs, ref, hasLive)
 	if st.filters.qLower != "" {
 		refCurr := strings.TrimSpace(ref.Currency)
 		if refCurr == "" {

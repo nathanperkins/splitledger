@@ -87,6 +87,7 @@ export function App() {
     resetGroupViewState,
     handleSelectGroup,
     handleSelectGroupInScanDialog,
+    handleOpenLedgerRangeInSpending,
     visibleDevUsers,
     syncedGroup,
     syncedLedger,
@@ -329,6 +330,7 @@ export function App() {
         actions={actions}
         offlineSync={offlineSync}
         localDrafts={localDrafts}
+        onOpenDateRangeInSpending={handleOpenLedgerRangeInSpending}
         onOpenNewGroup={() => dialogs.setNewGroupOpen(true)}
         onOpenAddExpense={() => {
           offlineSync.setEditingQueuedItem(null);

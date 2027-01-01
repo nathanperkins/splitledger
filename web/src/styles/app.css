@@ -1,6 +1,7 @@
 /* SplitLedger stylesheet manifest — imported in exact cascade order. */
 @import './base.css';
 @import './ledger-feed.css';
+@import './ledger-date-range.css';
 @import './detail-and-split.css';
 @import './forms-and-dialogs.css';
 @import './activity.css';
