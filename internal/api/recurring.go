@@ -268,6 +268,16 @@ type skipRecurringInput struct {
 	}
 }
 
+type resumeRecurringInput struct {
+	GroupID string `path:"groupId" doc:"Group identifier"`
+	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
+	Body    struct {
+		NextRunDate string `json:"next_run_date,omitempty" maxLength:"10" doc:"Optional next due ISO date (YYYY-MM-DD); defaults to next upcoming occurrence on or after today"`
+		DayOfMonth  int    `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Optional anchor day of month (1..31) for monthly/quarterly/yearly rules"`
+		AmountMinor *int64 `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in minor units"`
+	}
+}
+
 type recurringPathInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
@@ -383,6 +393,15 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Description: "Deactivates a recurring rule so it no longer surfaces future suggestions.",
 		Tags:        []string{"Recurring"},
 	}, s.handleStopRecurring)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "resume-recurring-rule",
+		Method:      http.MethodPost,
+		Path:        "/api/groups/{groupId}/recurring/{ruleId}/resume",
+		Summary:     "Resume stopped recurring bill",
+		Description: "Reactivates a stopped recurring rule while preserving linked expense history, advancing next_run_date to the next upcoming occurrence unless explicitly overridden.",
+		Tags:        []string{"Recurring"},
+	}, s.handleResumeRecurring)
 
 	// Authenticated group-scoped export endpoints (CSV & JSON lossless backup).
 	r.Get("/api/groups/{groupId}/export", s.handleExportGroup)

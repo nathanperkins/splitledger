@@ -15,6 +15,7 @@ import { resolveTextSuggestions } from '../../lib/textSuggestions';
 import { AddMemberDialog, CreateGroupDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
 import { DeleteDraftReviewDialog } from '../ledger/DeleteDraftReviewDialog';
+import { ResumeRecurringDialog } from '../recurring/ResumeRecurringDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { ModalDialog } from '../ui/ModalDialog';
@@ -153,6 +154,11 @@ export function AppDialogs({
     skipConfirmError,
     setSkipConfirmError,
     handleConfirmSkipRecurring,
+    resumeTarget,
+    setResumeTarget,
+    resumeError,
+    setResumeError,
+    handleConfirmResumeRecurring,
     busyRecurringIds,
   } = actions;
 
@@ -352,7 +358,8 @@ export function AppDialogs({
               </strong>{' '}
               ({formatMinor(stopConfirmTarget.rule.amount_minor, activeGroupCurrency)}/
               {formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no longer appear as a
-              suggested recurring bill. Existing expenses in your ledger will not be affected.
+              suggested recurring bill. Existing linked expenses will remain attached so you can
+              view history or resume this schedule later.
             </p>
             <div className="form-actions">
               <button
@@ -411,6 +418,20 @@ export function AppDialogs({
           setSkipConfirmTarget(null);
           setSkipConfirmError('');
         }}
+      />
+
+      <ResumeRecurringDialog
+        open={resumeTarget !== null}
+        rule={resumeTarget}
+        currency={activeGroupCurrency}
+        busy={resumeTarget ? busyRecurringIds.has(resumeTarget.id) : false}
+        error={resumeError}
+        offline={isOffline}
+        onCancel={() => {
+          setResumeTarget(null);
+          setResumeError('');
+        }}
+        onConfirm={(payload) => void handleConfirmResumeRecurring(payload)}
       />
 
       <CreateGroupDialog

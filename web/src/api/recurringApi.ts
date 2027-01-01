@@ -205,4 +205,16 @@ export const recurringApi = {
     );
     return { rule: normRecurringRule(raw.rule) };
   },
+
+  resumeRecurring: async (
+    groupId: string,
+    ruleId: string,
+    payload: { next_run_date?: string; day_of_month?: number; amount_minor?: number } = {},
+  ): Promise<{ rule: RecurringRuleDTO }> => {
+    const raw = await request<RawRecurringRuleWrappedResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/recurring/${encodeURIComponent(ruleId)}/resume`,
+      { method: 'POST', body: payload },
+    );
+    return { rule: normRecurringRule(raw.rule) };
+  },
 };

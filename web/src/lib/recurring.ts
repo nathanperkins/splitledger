@@ -214,6 +214,76 @@ export function nextRecurringDueDate(
   }
 }
 
+const MAX_RESUME_ADVANCE_ITERATIONS = 10000;
+
+function isValidStrictISODate(isoDate: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+/**
+ * Returns the next occurrence on or after todayIso starting from
+ * storedNextRunDate, mirroring the Go ledger NextUpcomingRecurringDate helper.
+ */
+export function computeDefaultResumeDate(
+  storedNextRunDate: string,
+  anchorDay: number,
+  rawFrequency: string | undefined,
+  todayIso: string,
+): string {
+  const stored = storedNextRunDate.trim();
+  const today = todayIso.trim();
+  if (!isValidStrictISODate(stored)) {
+    return isValidStrictISODate(today) ? today : stored;
+  }
+  if (!isValidStrictISODate(today) || stored >= today) {
+    return stored;
+  }
+  const effectiveAnchor = anchorDay >= 1 && anchorDay <= 31 ? anchorDay : 1;
+  let current = stored;
+  for (let i = 0; i < MAX_RESUME_ADVANCE_ITERATIONS; i += 1) {
+    const next = nextRecurringDueDate(current, rawFrequency, effectiveAnchor);
+    if (next <= current) {
+      return today;
+    }
+    current = next;
+    if (current >= today) {
+      return current;
+    }
+  }
+  return today;
+}
+
+/**
+ * Returns true when raw contains more fractional digits than currency supports
+ * (including trailing decimal points like "10." for zero-decimal currencies
+ * such as JPY). Multi-dot malformed inputs return false so callers can emit a
+ * dedicated syntax error instead of a decimal-count error.
+ */
+export function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
+  const maxDecimals = currency.trim().toUpperCase() === 'JPY' ? 0 : 2;
+  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
+  const dot = cleaned.indexOf('.');
+  if (dot < 0) {
+    return false;
+  }
+  if (maxDecimals === 0) {
+    return true;
+  }
+  const rest = cleaned.slice(dot + 1);
+  if (rest.includes('.')) {
+    return false;
+  }
+  return rest.length > maxDecimals;
+}
+
 export interface RecurringCadenceGroup<T> {
   frequency: RecurringFrequency;
   label: string;

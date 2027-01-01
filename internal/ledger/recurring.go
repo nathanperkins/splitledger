@@ -47,11 +47,8 @@ func AdvanceRecurringDate(isoDate string, anchorDay int, frequency string) (stri
 	if err != nil {
 		return "", err
 	}
-	t, err := time.Parse("2006-01-02", isoDate)
-	if err != nil {
-		return "", fmt.Errorf("invalid ISO date %q: %w", isoDate, err)
-	}
-	if t.Format("2006-01-02") != isoDate {
+	t, ok := parseStrictISODate(isoDate)
+	if !ok {
 		return "", fmt.Errorf("invalid ISO date %q: expected YYYY-MM-DD", isoDate)
 	}
 
@@ -77,6 +74,43 @@ func AdvanceRecurringDate(isoDate string, anchorDay int, frequency string) (stri
 	default:
 		return "", fmt.Errorf("unsupported recurring frequency %q", freq)
 	}
+}
+
+const maxRecurringAdvanceIterations = 10000
+
+// NextUpcomingRecurringDate returns the first occurrence on or after asOf
+// starting from storedNextRunDate. If storedNextRunDate >= asOf, it is returned
+// unchanged. Otherwise it advances via AdvanceRecurringDate until >= asOf,
+// returning an error if inputs are invalid or the safety iteration cap is hit.
+func NextUpcomingRecurringDate(storedNextRunDate string, anchorDay int, frequency string, asOf string) (string, error) {
+	freq, err := ValidateRecurringFrequency(frequency)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := parseStrictISODate(storedNextRunDate); !ok {
+		return "", fmt.Errorf("invalid ISO date %q: expected YYYY-MM-DD", storedNextRunDate)
+	}
+	if _, ok := parseStrictISODate(asOf); !ok {
+		return "", fmt.Errorf("invalid ISO date %q: expected YYYY-MM-DD", asOf)
+	}
+	if storedNextRunDate >= asOf {
+		return storedNextRunDate, nil
+	}
+	current := storedNextRunDate
+	for range maxRecurringAdvanceIterations {
+		next, err := AdvanceRecurringDate(current, anchorDay, freq)
+		if err != nil {
+			return "", err
+		}
+		if next <= current {
+			return "", fmt.Errorf("recurring date failed to advance from %q", current)
+		}
+		current = next
+		if current >= asOf {
+			return current, nil
+		}
+	}
+	return "", fmt.Errorf("exceeded %d iterations advancing recurring date from %q to %q", maxRecurringAdvanceIterations, storedNextRunDate, asOf)
 }
 
 func advanceCalendarMonths(t time.Time, anchorDay int, addMonths int) (string, error) {

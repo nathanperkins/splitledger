@@ -419,6 +419,60 @@ func (q *Queries) ListRecurringRuleExpenses(ctx context.Context, arg ListRecurri
 	return items, nil
 }
 
+const reactivateRecurringRule = `-- name: ReactivateRecurringRule :one
+UPDATE recurring_rules
+SET active = 1,
+    next_run_date = ?,
+    day_of_month = ?,
+    amount_minor = ?,
+    updated_at = ?
+WHERE id = ? AND group_id = ? AND active = 0
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+`
+
+type ReactivateRecurringRuleParams struct {
+	NextRunDate string `json:"next_run_date"`
+	DayOfMonth  int64  `json:"day_of_month"`
+	AmountMinor int64  `json:"amount_minor"`
+	UpdatedAt   string `json:"updated_at"`
+	ID          string `json:"id"`
+	GroupID     string `json:"group_id"`
+}
+
+func (q *Queries) ReactivateRecurringRule(ctx context.Context, arg ReactivateRecurringRuleParams) (RecurringRule, error) {
+	row := q.db.QueryRowContext(ctx, reactivateRecurringRule,
+		arg.NextRunDate,
+		arg.DayOfMonth,
+		arg.AmountMinor,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.GroupID,
+	)
+	var i RecurringRule
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Description,
+		&i.Icon,
+		&i.TagsJson,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.PaidByUserID,
+		&i.SplitMode,
+		&i.SplitConfigJson,
+		&i.DayOfMonth,
+		&i.NextRunDate,
+		&i.Active,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Category,
+		&i.Payee,
+		&i.Frequency,
+	)
+	return i, err
+}
+
 const updateRecurringRule = `-- name: UpdateRecurringRule :one
 UPDATE recurring_rules
 SET payee = ?,

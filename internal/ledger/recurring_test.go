@@ -128,3 +128,55 @@ func TestAdvanceRecurringDate(t *testing.T) {
 		t.Fatal("expected error for non-padded ISO date")
 	}
 }
+
+func TestNextUpcomingRecurringDate(t *testing.T) {
+	cases := []struct {
+		name      string
+		stored    string
+		anchorDay int
+		freq      string
+		asOf      string
+		want      string
+	}{
+		{"already future unchanged", "2027-03-15", 15, RecurringFrequencyMonthly, "2027-01-01", "2027-03-15"},
+		{"same day unchanged", "2027-01-01", 1, RecurringFrequencyMonthly, "2027-01-01", "2027-01-01"},
+		{"monthly paused multiple months", "2026-08-15", 15, RecurringFrequencyMonthly, "2027-01-01", "2027-01-15"},
+		{"monthly anchor 31 clamps feb non-leap", "2026-01-31", 31, RecurringFrequencyMonthly, "2026-02-10", "2026-02-28"},
+		{"monthly anchor 31 recovers mar 31", "2026-01-31", 31, RecurringFrequencyMonthly, "2026-03-01", "2026-03-31"},
+		{"monthly anchor 31 clamps feb leap year", "2024-01-31", 31, RecurringFrequencyMonthly, "2024-02-15", "2024-02-29"},
+		{"monthly anchor 31 recovers mar 31 after leap feb", "2024-01-31", 31, RecurringFrequencyMonthly, "2024-03-01", "2024-03-31"},
+		{"monthly exact hit on advanced date", "2026-11-30", 31, RecurringFrequencyMonthly, "2026-12-31", "2026-12-31"},
+		{"weekly advances by 7 days", "2026-12-14", 14, RecurringFrequencyWeekly, "2027-01-01", "2027-01-04"},
+		{"biweekly advances by 14 days", "2026-11-30", 30, RecurringFrequencyBiweekly, "2027-01-01", "2027-01-11"},
+		{"quarterly anchor 31 nov to feb non-leap", "2026-08-31", 31, RecurringFrequencyQuarterly, "2027-01-01", "2027-02-28"},
+		{"quarterly anchor 31 recovers may 31", "2026-11-30", 31, RecurringFrequencyQuarterly, "2027-03-01", "2027-05-31"},
+		{"yearly leap day feb 29 2024 to 2025", "2024-02-29", 29, RecurringFrequencyYearly, "2025-01-01", "2025-02-28"},
+		{"yearly leap day recovers feb 29 2028", "2024-02-29", 29, RecurringFrequencyYearly, "2027-03-01", "2028-02-29"},
+		{"empty freq defaults monthly", "2026-10-10", 10, "", "2027-01-01", "2027-01-10"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NextUpcomingRecurringDate(tc.stored, tc.anchorDay, tc.freq, tc.asOf)
+			if err != nil {
+				t.Fatalf("NextUpcomingRecurringDate(%q, %d, %q, %q) unexpected err: %v", tc.stored, tc.anchorDay, tc.freq, tc.asOf, err)
+			}
+			if got != tc.want {
+				t.Fatalf("NextUpcomingRecurringDate(%q, %d, %q, %q) = %q, want %q", tc.stored, tc.anchorDay, tc.freq, tc.asOf, got, tc.want)
+			}
+		})
+	}
+
+	if _, err := NextUpcomingRecurringDate("2026-13-01", 1, RecurringFrequencyMonthly, "2027-01-01"); err == nil {
+		t.Fatal("expected error for invalid storedNextRunDate")
+	}
+	if _, err := NextUpcomingRecurringDate("2026-01-01", 1, RecurringFrequencyMonthly, "2027-1-1"); err == nil {
+		t.Fatal("expected error for invalid asOf date")
+	}
+	if _, err := NextUpcomingRecurringDate("2026-01-01", 1, "daily", "2027-01-01"); err == nil {
+		t.Fatal("expected error for invalid frequency")
+	}
+	if _, err := NextUpcomingRecurringDate("1800-01-01", 1, RecurringFrequencyWeekly, "2100-01-01"); err == nil {
+		t.Fatal("expected iteration cap error for oversized weekly gap")
+	}
+}

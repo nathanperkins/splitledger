@@ -1,6 +1,6 @@
 import type { GroupMemberDTO, LinkableExpenseDTO, RecurringRuleDTO } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
-import { currencyExponent, formatMinor, formatNum } from '../../lib/money';
+import { formatMinor, formatNum } from '../../lib/money';
 import { isDayOfMonthAnchored, type RecurringFrequency } from '../../lib/recurring';
 import {
   createInitialSplitDraft,
@@ -128,12 +128,7 @@ export function scoreLinkCandidateMatch(
   return 0;
 }
 
-export function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
-  const maxDecimals = currencyExponent(currency);
-  const cleaned = raw.trim().replace(/^[¥￥$]\s*/, '');
-  const dot = cleaned.indexOf('.');
-  return dot >= 0 && cleaned.slice(dot + 1).length > maxDecimals;
-}
+export { hasTooManyDecimals } from '../../lib/recurring.ts';
 
 export function serializeRecurringEditForm(vals: RecurringEditFormValues): string {
   return JSON.stringify({

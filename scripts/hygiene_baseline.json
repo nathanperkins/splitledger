@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
     },
     "internal_api_prod_lines": {
-      "limit": 51070,
-      "reason": "Wired optional date_from/date_to query params and filtering across ledger loader handlers (parsing/matching extracted to internal/ledger/date_range.go)"
+      "limit": 51193,
+      "reason": "Added POST /api/groups/{groupId}/recurring/{ruleId}/resume handler and DTO (#553), rebased onto #551 and #552"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

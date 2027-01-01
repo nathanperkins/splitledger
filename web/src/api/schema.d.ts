@@ -1068,6 +1068,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/recurring/{ruleId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume stopped recurring bill
+         * @description Reactivates a stopped recurring rule while preserving linked expense history, advancing next_run_date to the next upcoming occurrence unless explicitly overridden.
+         */
+        post: operations["resume-recurring-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/recurring/{ruleId}/skip": {
         parameters: {
             query?: never;
@@ -3944,6 +3964,26 @@ export interface components {
             refunded_quantity: number;
             /** Format: int64 */
             remaining_quantity: number;
+        };
+        ResumeRecurringInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ResumeRecurringInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Optional updated expected amount in minor units
+             */
+            amount_minor?: number;
+            /**
+             * Format: int64
+             * @description Optional anchor day of month (1..31) for monthly/quarterly/yearly rules
+             */
+            day_of_month?: number;
+            /** @description Optional next due ISO date (YYYY-MM-DD); defaults to next upcoming occurrence on or after today */
+            next_run_date?: string;
         };
         RevokeOAuthAppOutputBody: {
             /**
@@ -8155,6 +8195,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkAttachExpensesToRecurringOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "resume-recurring-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+                /** @description Recurring rule identifier */
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeRecurringInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecurringRuleWrappedOutputBody"];
                 };
             };
             /** @description Error */

@@ -32,6 +32,7 @@ interface RecurringDetailHeaderProps {
   onConfirmDue: (e: FormEvent) => void;
   onOpenEdit: () => void;
   onStopRecurring: (rule: RecurringRuleDTO) => void;
+  onResumeRecurring: (rule: RecurringRuleDTO) => void;
   onSkipRecurring: (rule: RecurringRuleDTO) => void;
 }
 
@@ -60,6 +61,7 @@ export function RecurringDetailHeader({
   onConfirmDue,
   onOpenEdit,
   onStopRecurring,
+  onResumeRecurring,
   onSkipRecurring,
 }: RecurringDetailHeaderProps) {
   const dueAmountId = useId();
@@ -136,6 +138,19 @@ export function RecurringDetailHeader({
                 onClick={() => onStopRecurring(rule)}
               >
                 {busy ? 'Stopping…' : 'Stop repeating'}
+              </button>
+            </div>
+          )}
+          {!rule.active && !isEditing && (
+            <div className="detail-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={offline || busy}
+                title={offline ? 'Requires an internet connection' : undefined}
+                onClick={() => onResumeRecurring(rule)}
+              >
+                {busy ? 'Resuming…' : 'Resume repeating'}
               </button>
             </div>
           )}

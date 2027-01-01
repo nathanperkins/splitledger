@@ -424,3 +424,136 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 	out.Body.Rule = updatedRule
 	return out, nil
 }
+
+func (s *server) handleResumeRecurring(ctx context.Context, in *resumeRecurringInput) (*recurringRuleWrappedOutput, error) {
+	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
+		return nil, err
+	}
+
+	explicitNextRunDate := ""
+	if trimmed := strings.TrimSpace(in.Body.NextRunDate); trimmed != "" {
+		parsed, err := validateISODate(trimmed)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity("next_run_date is invalid: " + err.Error())
+		}
+		explicitNextRunDate = parsed
+	}
+	if in.Body.DayOfMonth < 0 || in.Body.DayOfMonth > 31 {
+		return nil, huma.Error422UnprocessableEntity("day_of_month must be between 1 and 31")
+	}
+	if in.Body.AmountMinor != nil {
+		if *in.Body.AmountMinor <= 0 || *in.Body.AmountMinor > ledger.MaxLedgerAmountMinor {
+			return nil, huma.Error422UnprocessableEntity("amount_minor must be positive and within ledger bounds")
+		}
+	}
+	asOf := time.Now().UTC().Format("2006-01-02")
+
+	var updatedRule RecurringRuleDTO
+	err := s.runWriteTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
+		caller, group, err := s.requireGroupMemberTx(ctx, q, in.GroupID)
+		if err != nil {
+			return err
+		}
+		rule, err := q.GetRecurringRuleInGroup(ctx, sqlc.GetRecurringRuleInGroupParams{
+			ID:      in.RuleID,
+			GroupID: group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error404NotFound("recurring bill not found")
+			}
+			return err
+		}
+		if rule.Active == 1 {
+			return huma.Error409Conflict("recurring bill is already active")
+		}
+
+		freq, err := ledger.ValidateRecurringFrequency(rule.Frequency)
+		if err != nil {
+			freq = ledger.RecurringFrequencyMonthly
+		}
+
+		nextRunDate := explicitNextRunDate
+		if nextRunDate == "" {
+			nextRunDate, err = ledger.NextUpcomingRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), freq, asOf)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		dayOfMonth := int(rule.DayOfMonth)
+		if in.Body.DayOfMonth > 0 {
+			dayOfMonth = in.Body.DayOfMonth
+		} else if explicitNextRunDate != "" && isAnchoredRecurringFrequency(freq) {
+			dayOfMonth, err = dayOfMonthFromISODate(explicitNextRunDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		} else if dayOfMonth < 1 || dayOfMonth > 31 {
+			dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
+			if err != nil {
+				return huma.Error422UnprocessableEntity(err.Error())
+			}
+		}
+
+		amountMinor := rule.AmountMinor
+		if in.Body.AmountMinor != nil {
+			if rule.SplitMode == string(ledger.SplitExact) && *in.Body.AmountMinor != rule.AmountMinor {
+				return huma.Error422UnprocessableEntity("cannot change amount_minor when resuming an exact-split recurring bill; resume first and update exact split shares via Edit Rule")
+			}
+			amountMinor = *in.Body.AmountMinor
+		}
+
+		now := db.NowRFC3339()
+		resumed, err := q.ReactivateRecurringRule(ctx, sqlc.ReactivateRecurringRuleParams{
+			NextRunDate: nextRunDate,
+			DayOfMonth:  int64(dayOfMonth),
+			AmountMinor: amountMinor,
+			UpdatedAt:   now,
+			ID:          rule.ID,
+			GroupID:     group.ID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return huma.Error409Conflict("recurring bill is already active")
+			}
+			return err
+		}
+
+		members, err := loadGroupMembersData(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		counts, err := loadRecurringInstanceCountsTx(ctx, q, group.ID)
+		if err != nil {
+			return err
+		}
+		beforeRule := recurringRuleToDTO(rule, members.Names, asOf)
+		beforeRule.InstanceCount = counts[rule.ID]
+		updatedRule = recurringRuleToDTO(resumed, members.Names, asOf)
+		updatedRule.InstanceCount = counts[resumed.ID]
+		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
+			ID:          db.NewID(),
+			GroupID:     group.ID,
+			EntityType:  "recurring",
+			EntityID:    resumed.ID,
+			Action:      "recurring_resumed",
+			ActorUserID: caller.ID,
+			Summary:     fmt.Sprintf("%s resumed %s repeat for %s", caller.Name, updatedRule.Frequency, expenseDisplayTitle(resumed.Payee, resumed.Description)),
+			BeforeJson:  sql.NullString{String: marshalJSONString(beforeRule, "{}"), Valid: true},
+			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
+			CreatedAt:   now,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, mapTxError(err, "resume recurring rule failed", "failed to resume recurring bill")
+	}
+
+	s.notifyGroupChanged(in.GroupID)
+	out := &recurringRuleWrappedOutput{}
+	out.Body.Rule = updatedRule
+	return out, nil
+}

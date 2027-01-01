@@ -276,8 +276,11 @@
 }
 
 .recurring-stopped-row {
-  display: grid;
-  gap: 0.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
   width: 100%;
   padding: 0.55rem 0.75rem;
   border-radius: var(--radius-sm);
@@ -289,9 +292,16 @@
     opacity 120ms ease;
 }
 
-.recurring-stopped-row:hover {
+.recurring-stopped-row:hover,
+.recurring-stopped-row:has(:focus-visible) {
   opacity: 1;
   border-color: var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  .recurring-row-actions .btn-sm {
+    min-block-size: 2.75rem;
+  }
 }
 
 .recurring-edit-schedule-grid {

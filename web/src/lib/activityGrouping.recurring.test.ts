@@ -239,6 +239,26 @@ describe('activityGrouping (recurring)', () => {
       {
         items: [
           makeActivity({
+            id: 'rr-1',
+            entity_type: 'recurring',
+            action: 'recurring_resumed',
+            created_at: isoMinutesAgo(0),
+          }),
+          makeActivity({
+            id: 'rr-2',
+            entity_type: 'recurring',
+            action: 'recurring_resumed',
+            created_at: isoMinutesAgo(1),
+          }),
+        ],
+        expectedBucket: 'recurring_resumed',
+        expectedLabel: 'recurring resumed',
+        expectedBadge: 'badge-ok',
+        expectedSummary: 'Nathan Perkins resumed 2 recurring bills',
+      },
+      {
+        items: [
+          makeActivity({
             id: 'rul-1',
             entity_type: 'recurring',
             action: 'recurring_unlinked',
