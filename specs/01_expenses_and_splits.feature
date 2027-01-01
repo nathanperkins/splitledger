@@ -104,6 +104,13 @@ Feature: Expenses, Default Splits, Split Modes, Tags, Reactions, and Filtering
     Then only "Pizza Night" is visible in the feed
     And the header balance still reflects the full unfiltered group balance of "+$50.00"
 
+  Scenario: Date-range filter narrows open items inclusively without mutating balance totals
+    Given "Alex" adds an expense "October Groceries" on "2026-10-15" for "$60.00" paid by "Alex" split equally with "Sam"
+    And "Alex" adds an expense "November Dinner" on "2026-11-10" for "$40.00" paid by "Alex" split equally with "Sam"
+    When "Alex" filters the ledger from "2026-11-01" to "2026-11-30"
+    Then only "November Dinner" is visible in the feed
+    And the header balance still reflects the full unfiltered group balance of "+$50.00"
+
   Scenario: Universal duplicate check warns on similar expenses while allowing confirmation
     Given "Alex" adds an expense "Costco Wholesale Run" on "2026-12-20" for "$142.00" paid by "Alex" split equally with "Sam"
     When "Alex" checks for duplicates on "COSTCO WHSE #0421" dated "2026-12-21" for "$142.00"

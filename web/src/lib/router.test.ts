@@ -593,4 +593,111 @@ describe('router ledger view query persistence', () => {
     });
     assert.equal(buildRoutePath(encodedRefund), '/groups/grp-1/expenses/exp-2?refund=ref%209%26a');
   });
+
+  it('parses and formats ledger date range query params with auto-chronological default', () => {
+    const monthRoute = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?month=2026-03',
+    });
+    assert.deepEqual(monthRoute, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+      ledgerDateRange: { kind: 'month', month: '2026-03' },
+    });
+    assert.equal(buildRoutePath(monthRoute), '/groups/grp-1/ledger?month=2026-03');
+
+    const groupedMonth = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?month=2026-03&view=grouped',
+    });
+    assert.deepEqual(groupedMonth, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'grouped',
+      ledgerDateRange: { kind: 'month', month: '2026-03' },
+    });
+    assert.equal(buildRoutePath(groupedMonth), '/groups/grp-1/ledger?month=2026-03&view=grouped');
+
+    const yearRoute = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?year=2026&view=chronological',
+    });
+    assert.deepEqual(yearRoute, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+      ledgerDateRange: { kind: 'year', year: '2026' },
+    });
+    assert.equal(buildRoutePath(yearRoute), '/groups/grp-1/ledger?year=2026');
+
+    const aroundDefault = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?around=2026-03-15',
+    });
+    assert.deepEqual(aroundDefault, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+      ledgerDateRange: { kind: 'around', date: '2026-03-15', days: 7 },
+    });
+    assert.equal(buildRoutePath(aroundDefault), '/groups/grp-1/ledger?around=2026-03-15');
+
+    const aroundCustom = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?around=2026-03-15&days=14',
+    });
+    assert.deepEqual(aroundCustom, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+      ledgerDateRange: { kind: 'around', date: '2026-03-15', days: 14 },
+    });
+    assert.equal(buildRoutePath(aroundCustom), '/groups/grp-1/ledger?around=2026-03-15&days=14');
+
+    const customBounded = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?from=2026-03-01&to=2026-03-20',
+    });
+    assert.deepEqual(customBounded, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'ledger',
+      ledgerView: 'chronological',
+      ledgerDateRange: { kind: 'custom', from: '2026-03-01', to: '2026-03-20' },
+    });
+    assert.equal(
+      buildRoutePath(customBounded),
+      '/groups/grp-1/ledger?from=2026-03-01&to=2026-03-20',
+    );
+
+    const customFromOnly = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?from=2026-03-01',
+    });
+    assert.equal(buildRoutePath(customFromOnly), '/groups/grp-1/ledger?from=2026-03-01');
+
+    const customToOnly = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?to=2026-03-20',
+    });
+    assert.equal(buildRoutePath(customToOnly), '/groups/grp-1/ledger?to=2026-03-20');
+
+    const inverted = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?from=2026-03-20&to=2026-03-01',
+    });
+    assert.deepEqual(inverted, { kind: 'tab', groupId: 'grp-1', tab: 'ledger' });
+
+    const invalidDate = parseLocation({
+      pathname: '/groups/grp-1/ledger',
+      search: '?around=2026-02-30&days=999',
+    });
+    assert.deepEqual(invalidDate, { kind: 'tab', groupId: 'grp-1', tab: 'ledger' });
+  });
 });

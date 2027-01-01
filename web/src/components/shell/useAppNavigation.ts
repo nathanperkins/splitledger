@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
+  ALL_LEDGER_DATE_RANGE,
+  areLedgerDateRangesEqual,
+  type LedgerDateRange,
+} from '../../lib/ledgerDateRange';
+import {
   isAppHistoryState,
   makeHistoryState,
   readHistoryBackCheckpointId,
@@ -101,6 +106,44 @@ export function useAppNavigation({
   );
   const ledgerViewRef = useRef<LedgerViewMode>(ledgerView);
   ledgerViewRef.current = ledgerView;
+  const [ledgerDateRange, setLedgerDateRange] = useState<LedgerDateRange>(() =>
+    initialRoute.kind === 'tab' && initialRoute.tab === 'ledger' && initialRoute.ledgerDateRange
+      ? initialRoute.ledgerDateRange
+      : ALL_LEDGER_DATE_RANGE,
+  );
+  const ledgerDateRangeRef = useRef<LedgerDateRange>(ledgerDateRange);
+  ledgerDateRangeRef.current = ledgerDateRange;
+  const viewBeforeRangeRef = useRef<LedgerViewMode | null>(
+    initialRoute.kind === 'tab' &&
+      initialRoute.tab === 'ledger' &&
+      initialRoute.ledgerDateRange &&
+      initialRoute.ledgerDateRange.kind !== 'all' &&
+      initialRoute.ledgerView !== 'grouped'
+      ? 'grouped'
+      : null,
+  );
+
+  const buildLedgerRoute = useCallback(
+    (
+      groupId: string,
+      overrides?: { ledgerView?: LedgerViewMode; ledgerDateRange?: LedgerDateRange },
+    ): AppRoute => {
+      const nextView = overrides?.ledgerView ?? ledgerViewRef.current;
+      const nextRange = overrides?.ledgerDateRange ?? ledgerDateRangeRef.current;
+      const activeRange = nextRange.kind !== 'all' ? nextRange : undefined;
+      return {
+        kind: 'tab',
+        groupId,
+        tab: 'ledger',
+        ...(activeRange
+          ? { ledgerView: nextView, ledgerDateRange: activeRange }
+          : nextView === 'chronological'
+            ? { ledgerView: 'chronological' }
+            : {}),
+      };
+    },
+    [],
+  );
 
   const pendingScrollToRecurringRef = useRef(false);
   const pendingScrollToBackupsRef = useRef(false);
@@ -163,17 +206,12 @@ export function useAppNavigation({
       const route: AppRoute =
         nextTab === 'spending'
           ? buildSpendingRoute(targetGroupId)
-          : nextTab === 'ledger' && ledgerViewRef.current === 'chronological'
-            ? {
-                kind: 'tab',
-                groupId: targetGroupId,
-                tab: 'ledger',
-                ledgerView: 'chronological',
-              }
+          : nextTab === 'ledger'
+            ? buildLedgerRoute(targetGroupId)
             : { kind: 'tab', groupId: targetGroupId, tab: nextTab };
       navigate(route, { replace: options?.replace });
     },
-    [activeGroupIdRef, applyTabState, buildSpendingRoute, navigate],
+    [activeGroupIdRef, applyTabState, buildLedgerRoute, buildSpendingRoute, navigate],
   );
 
   const handleOpenExpense = useCallback(
@@ -240,16 +278,19 @@ export function useAppNavigation({
       navigate(
         fallbackTab === 'spending'
           ? buildSpendingRoute(gid)
-          : {
-              kind: 'tab',
-              groupId: gid,
-              tab: fallbackTab,
-            },
+          : fallbackTab === 'ledger'
+            ? buildLedgerRoute(gid)
+            : {
+                kind: 'tab',
+                groupId: gid,
+                tab: fallbackTab,
+              },
       );
     }
   }, [
     activeGroupIdRef,
     applyTabState,
+    buildLedgerRoute,
     buildSpendingRoute,
     navDepthRef,
     navigate,
@@ -333,11 +374,16 @@ export function useAppNavigation({
             : 'recurring';
     applyTabState(fallbackTab);
     if (gid) {
-      navigate({ kind: 'tab', groupId: gid, tab: fallbackTab });
+      navigate(
+        fallbackTab === 'ledger'
+          ? buildLedgerRoute(gid)
+          : { kind: 'tab', groupId: gid, tab: fallbackTab },
+      );
     }
   }, [
     activeGroupIdRef,
     applyTabState,
+    buildLedgerRoute,
     navDepthRef,
     navigate,
     setRecurringStatus,
@@ -393,9 +439,9 @@ export function useAppNavigation({
     setSettlementBackLabel('Back to Ledger');
     applyTabState('ledger');
     if (gid) {
-      navigate({ kind: 'tab', groupId: gid, tab: 'ledger' });
+      navigate(buildLedgerRoute(gid));
     }
-  }, [activeGroupIdRef, applyTabState, navDepthRef, navigate]);
+  }, [activeGroupIdRef, applyTabState, buildLedgerRoute, navDepthRef, navigate]);
 
   const handleBackToLedgerFromSettlement = useCallback(() => {
     const gid = activeGroupIdRef.current;
@@ -404,41 +450,71 @@ export function useAppNavigation({
     setSettlementBackLabel('Back to Ledger');
     applyTabState('ledger');
     if (gid) {
-      navigate(
-        ledgerViewRef.current === 'chronological'
-          ? { kind: 'tab', groupId: gid, tab: 'ledger', ledgerView: 'chronological' }
-          : { kind: 'tab', groupId: gid, tab: 'ledger' },
-      );
+      navigate(buildLedgerRoute(gid));
     }
-  }, [activeGroupIdRef, applyTabState, navigate]);
+  }, [activeGroupIdRef, applyTabState, buildLedgerRoute, navigate]);
 
   const handleChangeLedgerView = useCallback(
     (nextView: LedgerViewMode) => {
       if (nextView === ledgerViewRef.current) {
         return;
       }
+      viewBeforeRangeRef.current = null;
       preserveLedgerErrorRef.current = false;
       setLedgerError('');
       setLedgerView(nextView);
       if (activeGroupIdRef.current && tabRef.current === 'ledger') {
+        navigate(buildLedgerRoute(activeGroupIdRef.current, { ledgerView: nextView }), {
+          replace: true,
+        });
+      }
+    },
+    [activeGroupIdRef, buildLedgerRoute, navigate, preserveLedgerErrorRef, setLedgerError, tabRef],
+  );
+
+  const handleChangeLedgerDateRange = useCallback(
+    (nextRange: LedgerDateRange) => {
+      const currentRange = ledgerDateRangeRef.current;
+      if (areLedgerDateRangesEqual(nextRange, currentRange)) {
+        return;
+      }
+      const wasActive = currentRange.kind !== 'all';
+      const willBeActive = nextRange.kind !== 'all';
+      let nextView = ledgerViewRef.current;
+      if (!wasActive && willBeActive) {
+        viewBeforeRangeRef.current = ledgerViewRef.current;
+        nextView = 'chronological';
+      } else if (wasActive && !willBeActive) {
+        if (viewBeforeRangeRef.current !== null) {
+          nextView = viewBeforeRangeRef.current;
+        }
+        viewBeforeRangeRef.current = null;
+      }
+      preserveLedgerErrorRef.current = false;
+      setLedgerError('');
+      setLedgerDateRange(nextRange);
+      setLedgerView(nextView);
+      if (activeGroupIdRef.current && tabRef.current === 'ledger') {
         navigate(
-          nextView === 'chronological'
-            ? {
-                kind: 'tab',
-                groupId: activeGroupIdRef.current,
-                tab: 'ledger',
-                ledgerView: 'chronological',
-              }
-            : {
-                kind: 'tab',
-                groupId: activeGroupIdRef.current,
-                tab: 'ledger',
-              },
+          buildLedgerRoute(activeGroupIdRef.current, {
+            ledgerView: nextView,
+            ledgerDateRange: nextRange,
+          }),
           { replace: true },
         );
       }
     },
-    [activeGroupIdRef, navigate, preserveLedgerErrorRef, setLedgerError, tabRef],
+    [activeGroupIdRef, buildLedgerRoute, navigate, preserveLedgerErrorRef, setLedgerError, tabRef],
+  );
+
+  const applyLedgerRouteState = useCallback(
+    (nextView: LedgerViewMode, nextRange: LedgerDateRange) => {
+      viewBeforeRangeRef.current =
+        nextRange.kind !== 'all' && nextView === 'chronological' ? 'grouped' : null;
+      setLedgerView(nextView);
+      setLedgerDateRange(nextRange);
+    },
+    [],
   );
 
   const scrollAndFocusRecurringSection = useCallback((): boolean => {
@@ -561,6 +637,8 @@ export function useAppNavigation({
     setSettlementBackLabel('Back to Ledger');
     setRecurringBackLabel('Back to Recurring');
     setLedgerView('grouped');
+    setLedgerDateRange(ALL_LEDGER_DATE_RANGE);
+    viewBeforeRangeRef.current = null;
     pendingScrollToRecurringRef.current = false;
     pendingScrollToBackupsRef.current = false;
   }, [setSelectedExpenseId, setSelectedRecurringRuleId]);
@@ -588,6 +666,9 @@ export function useAppNavigation({
     setSettlementBackLabel,
     ledgerView,
     setLedgerView,
+    ledgerDateRange,
+    setLedgerDateRange,
+    applyLedgerRouteState,
     pendingScrollToRecurringRef,
     pendingScrollToBackupsRef,
     applyTabState,
@@ -601,6 +682,7 @@ export function useAppNavigation({
     handleBackFromSettlement,
     handleBackToLedgerFromSettlement,
     handleChangeLedgerView,
+    handleChangeLedgerDateRange,
     handleViewRecurring,
     handleOpenSettingsBackups,
     flushPendingRecurringScroll,

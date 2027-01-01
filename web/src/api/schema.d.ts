@@ -7411,6 +7411,10 @@ export interface operations {
                 category?: string;
                 /** @description Exact tag filter */
                 tag?: string;
+                /** @description Optional inclusive start date filter (YYYY-MM-DD) */
+                date_from?: string;
+                /** @description Optional inclusive end date filter (YYYY-MM-DD) */
+                date_to?: string;
                 /** @description Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items) */
                 view?: string;
                 /** @description Max entries per page when view=chronological (default 100, max 300) */

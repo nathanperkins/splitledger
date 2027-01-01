@@ -13764,6 +13764,28 @@
             }
           },
           {
+            "description": "Optional inclusive start date filter (YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "date_from",
+            "schema": {
+              "description": "Optional inclusive start date filter (YYYY-MM-DD)",
+              "maxLength": 10,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional inclusive end date filter (YYYY-MM-DD)",
+            "explode": false,
+            "in": "query",
+            "name": "date_to",
+            "schema": {
+              "description": "Optional inclusive end date filter (YYYY-MM-DD)",
+              "maxLength": 10,
+              "type": "string"
+            }
+          },
+          {
             "description": "Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)",
             "explode": false,
             "in": "query",

@@ -209,6 +209,8 @@ type getLedgerInput struct {
 	Q                  string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
 	Category           string `query:"category" maxLength:"40" doc:"Exact category filter (case-insensitive)"`
 	Tag                string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
+	DateFrom           string `query:"date_from" maxLength:"10" doc:"Optional inclusive start date filter (YYYY-MM-DD)"`
+	DateTo             string `query:"date_to" maxLength:"10" doc:"Optional inclusive end date filter (YYYY-MM-DD)"`
 	View               string `query:"view" maxLength:"32" doc:"Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)"`
 	Limit              int    `query:"limit" doc:"Max entries per page when view=chronological (default 100, max 300)"`
 	Cursor             string `query:"cursor" maxLength:"256" doc:"Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological"`

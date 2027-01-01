@@ -10,6 +10,7 @@ import {
 } from '../../api/client';
 import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
 import { clearAllExpenseDrafts } from '../../lib/expenseDraft';
+import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import {
   clearOtherUsersLocalDrafts,
   clearUserLocalDrafts,
@@ -71,7 +72,7 @@ interface UseGroupBootstrapParams {
   setImportDraftsLoading: (loading: boolean) => void;
   setImportDraftsError: (msg: string) => void;
   setTab: (tab: ActiveTab) => void;
-  setLedgerView: (view: LedgerViewMode) => void;
+  applyLedgerRouteState: (view: LedgerViewMode, range: LedgerDateRange) => void;
   setSelectedExpenseId: (id: string | null) => void;
   setSelectedRefundId: (id: string | null) => void;
   setSelectedCheckpointId: (id: string | null) => void;
@@ -129,7 +130,7 @@ export function useGroupBootstrap({
   setImportDraftsLoading,
   setImportDraftsError,
   setTab,
-  setLedgerView,
+  applyLedgerRouteState,
   setSelectedExpenseId,
   setSelectedRefundId,
   setSelectedCheckpointId,
@@ -373,6 +374,7 @@ export function useGroupBootstrap({
         let targetSpendingUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
+        let targetLedgerDateRange: LedgerDateRange | undefined;
         let canonicalRoute: AppRoute = {
           kind: 'tab',
           groupId: targetGroupId,
@@ -449,6 +451,10 @@ export function useGroupBootstrap({
                   Boolean(currentRoute.involvedOnly)
                 : undefined;
             targetLedgerView = currentRoute.tab === 'ledger' ? currentRoute.ledgerView : undefined;
+            targetLedgerDateRange =
+              currentRoute.tab === 'ledger'
+                ? (currentRoute.ledgerDateRange ?? ALL_LEDGER_DATE_RANGE)
+                : undefined;
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
@@ -501,8 +507,11 @@ export function useGroupBootstrap({
           untagged: targetSpendingUntagged,
           involvedOnly: targetInvolvedOnly,
         });
-        if (targetLedgerView !== undefined) {
-          setLedgerView(targetLedgerView);
+        if (targetLedgerView !== undefined || targetLedgerDateRange !== undefined) {
+          applyLedgerRouteState(
+            targetLedgerView ?? 'grouped',
+            targetLedgerDateRange ?? ALL_LEDGER_DATE_RANGE,
+          );
         }
 
         const canonicalUrl = buildRoutePath(canonicalRoute);
@@ -521,6 +530,7 @@ export function useGroupBootstrap({
     return () => controller.abort();
   }, [
     activeGroupIdRef,
+    applyLedgerRouteState,
     applySpendingRoutePatch,
     currentUserId,
     maintenanceBlocksCurrentUser,
@@ -538,7 +548,6 @@ export function useGroupBootstrap({
     setImportDraftsLoading,
     setImportDraftsState,
     setLedger,
-    setLedgerView,
     setRecurringBackLabel,
     setRecurringRuleTitle,
     setSelectedCheckpointId,

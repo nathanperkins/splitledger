@@ -4,6 +4,7 @@ import type {
   LedgerResponse,
   RecurringRuleDTO,
 } from '../../api/client';
+import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
@@ -43,6 +44,9 @@ interface LedgerFeedProps {
   onBulkEdited?: (result: BulkUpdateExpensesResult) => void;
   ledgerView?: LedgerViewMode;
   onChangeLedgerView?: (view: LedgerViewMode) => void;
+  dateRange?: LedgerDateRange;
+  onChangeDateRange?: (next: LedgerDateRange) => void;
+  onOpenDateRangeInSpending?: (range: LedgerDateRange) => void;
   chronologicalLoading?: boolean;
   chronologicalLoadingMore?: boolean;
   chronologicalLoadMoreError?: string;
@@ -83,6 +87,9 @@ export function LedgerFeed({
   onBulkEdited,
   ledgerView = 'grouped',
   onChangeLedgerView,
+  dateRange = ALL_LEDGER_DATE_RANGE,
+  onChangeDateRange,
+  onOpenDateRangeInSpending,
   chronologicalLoading = false,
   chronologicalLoadingMore = false,
   chronologicalLoadMoreError = '',
@@ -142,7 +149,11 @@ export function LedgerFeed({
   const currentCycleOpenTimeline = openTimeline.filter((entry) => !entry.item.is_backdated);
   const backdatedOpenTimeline = openTimeline.filter((entry) => entry.item.is_backdated);
 
-  const hasFilter = searchQuery.trim() !== '' || activeCategory !== 'all' || activeTag !== 'all';
+  const hasFilter =
+    searchQuery.trim() !== '' ||
+    activeCategory !== 'all' ||
+    activeTag !== 'all' ||
+    dateRange.kind !== 'all';
 
   const settledHistory = groupSettledByCheckpoint(ledger, hasFilter);
 
@@ -201,6 +212,9 @@ export function LedgerFeed({
         activeTag={activeTag}
         onTagChange={onTagChange}
         availableTags={availableTags}
+        dateRange={dateRange}
+        onChangeDateRange={onChangeDateRange}
+        onOpenDateRangeInSpending={onOpenDateRangeInSpending}
         isChronological={isChronological}
         onChangeLedgerView={onChangeLedgerView}
         showOpenSumBadge={showOpenSumBadge}

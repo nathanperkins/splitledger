@@ -1,6 +1,7 @@
 import { useEffect, type MutableRefObject } from 'react';
 import type { GroupSummaryDTO } from '../../api/client';
 import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
+import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import {
   buildRoutePath,
   makeHistoryState,
@@ -30,7 +31,7 @@ interface UsePopStateSyncParams {
   setInviteToken: (token: string | null) => void;
   setActiveGroupId: (groupId: string | null) => void;
   setTab: (tab: ActiveTab) => void;
-  setLedgerView: (view: LedgerViewMode) => void;
+  applyLedgerRouteState: (view: LedgerViewMode, range: LedgerDateRange) => void;
   setSelectedExpenseId: (id: string | null) => void;
   setSelectedRefundId: (id: string | null) => void;
   setSelectedCheckpointId: (id: string | null) => void;
@@ -68,7 +69,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
     setInviteToken,
     setActiveGroupId,
     setTab,
-    setLedgerView,
+    applyLedgerRouteState,
     setSelectedExpenseId,
     setSelectedRefundId,
     setSelectedCheckpointId,
@@ -139,7 +140,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
             setImportDraftsError('');
           }
           setTab('ledger');
-          setLedgerView('grouped');
+          applyLedgerRouteState('grouped', ALL_LEDGER_DATE_RANGE);
           const canonicalUrl = buildRoutePath({
             kind: 'tab',
             groupId: fallbackId,
@@ -155,7 +156,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           }
           setActiveGroupId(null);
           setTab('ledger');
-          setLedgerView('grouped');
+          applyLedgerRouteState('grouped', ALL_LEDGER_DATE_RANGE);
         }
         return;
       }
@@ -176,10 +177,13 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextSpendingUntagged: boolean | null = null;
       let nextInvolvedOnly: boolean | null = null;
       let nextLedgerView: LedgerViewMode | null = null;
+      let nextLedgerDateRange: LedgerDateRange | null = null;
       let canonicalRoute: AppRoute | null = null;
 
       if (parsed.kind === 'group-root') {
         nextTab = 'ledger';
+        nextLedgerView = 'grouped';
+        nextLedgerDateRange = ALL_LEDGER_DATE_RANGE;
         canonicalRoute = parsed.groupId
           ? { kind: 'tab', groupId: parsed.groupId, tab: 'ledger' }
           : null;
@@ -207,6 +211,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
             nextSpendingView === 'periods' && nextScope === 'group' && Boolean(parsed.involvedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
+          nextLedgerDateRange = parsed.ledgerDateRange ?? ALL_LEDGER_DATE_RANGE;
         }
         canonicalRoute = parsed;
       } else if (parsed.kind === 'expense') {
@@ -312,8 +317,11 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         untagged: nextSpendingUntagged,
         involvedOnly: nextInvolvedOnly,
       });
-      if (nextLedgerView !== null) {
-        setLedgerView(nextLedgerView);
+      if (nextLedgerView !== null || nextLedgerDateRange !== null) {
+        applyLedgerRouteState(
+          nextLedgerView ?? 'grouped',
+          nextLedgerDateRange ?? ALL_LEDGER_DATE_RANGE,
+        );
       }
       if (nextTab === 'import') {
         bumpImportDrafts();
@@ -331,6 +339,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [
     activeGroupIdRef,
+    applyLedgerRouteState,
     applySpendingRoutePatch,
     bumpImportDrafts,
     closeTransientModals,
@@ -349,7 +358,6 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
     setImportDraftsError,
     setInviteToken,
     setLedgerError,
-    setLedgerView,
     setRecurringBackLabel,
     setRecurringError,
     setRecurringInitialEdit,

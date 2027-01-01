@@ -44,6 +44,7 @@ func registerExpenseSocialSteps(ctx *godog.ScenarioContext, sc *scenarioContext)
 
 	ctx.Step(`^"([^"]*)" adds an expense "([^"]*)" for "([^"]*)" tagged "([^"]*)" split equally$`, sc.givenAddExpenseTaggedEqual)
 	ctx.Step(`^"([^"]*)" filters the ledger by tag "([^"]*)" and searches "([^"]*)"$`, sc.whenFilterLedger)
+	ctx.Step(`^"([^"]*)" filters the ledger from "([^"]*)" to "([^"]*)"$`, sc.whenFilterLedgerByDates)
 	ctx.Step(`^only "([^"]*)" is visible in the feed$`, sc.thenOnlyExpenseVisibleInFeed)
 	ctx.Step(`^the header balance still reflects the full unfiltered group balance of "([^"]*)"$`, sc.thenHeaderBalanceEquals)
 
@@ -512,6 +513,24 @@ func (sc *scenarioContext) whenFilterLedger(actorName, tag, q string) error {
 		return err
 	}
 	sc.lastLedger = l
+	return nil
+}
+
+func (sc *scenarioContext) whenFilterLedgerByDates(actorName, dateFrom, dateTo string) error {
+	actor, err := sc.userByName(actorName)
+	if err != nil {
+		return err
+	}
+	var l api.LedgerResponse
+	path := fmt.Sprintf("/api/groups/%s/ledger?date_from=%s&date_to=%s", sc.activeGroup, url.QueryEscape(dateFrom), url.QueryEscape(dateTo))
+	code, body, err := sc.doJSON(http.MethodGet, path, nil, actor.ID, &l)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("GET %s failed (%d): %s", path, code, string(body))
+	}
+	sc.lastLedger = &l
 	return nil
 }
 

@@ -7,6 +7,7 @@ import type {
   RecurringRuleDTO,
   UserDTO,
 } from '../../api/client';
+import type { LedgerDateRange } from '../../lib/ledgerDateRange';
 import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
 import { LocalDraftsSection } from '../ledger/LocalDraftsSection';
@@ -103,6 +104,7 @@ interface AppMainContentProps {
   onOpenSettleUp: () => void;
   onOpenInvitePartner: () => void;
   onOpenAddMember: () => void;
+  onOpenDateRangeInSpending: (range: LedgerDateRange) => void;
   onDuplicateExpense: (expense: ExpenseDetailDTO) => void;
   onConvertedToRefund: (parentExpenseId: string, refundId?: string) => void;
   onGroupUpdated: (updated: GroupDetailDTO) => void;
@@ -154,6 +156,7 @@ export function AppMainContent({
   onOpenSettleUp,
   onOpenInvitePartner,
   onOpenAddMember,
+  onOpenDateRangeInSpending,
   onDuplicateExpense,
   onConvertedToRefund,
   onGroupUpdated,
@@ -422,6 +425,9 @@ export function AppMainContent({
                   onBulkEdited={onBumpMutationRefresh}
                   ledgerView={nav.ledgerView}
                   onChangeLedgerView={nav.handleChangeLedgerView}
+                  dateRange={nav.ledgerDateRange}
+                  onChangeDateRange={nav.handleChangeLedgerDateRange}
+                  onOpenDateRangeInSpending={onOpenDateRangeInSpending}
                   chronologicalLoading={ledgerData.chronologicalLoading}
                   chronologicalLoadingMore={ledgerData.chronologicalLoadingMore}
                   chronologicalLoadMoreError={ledgerData.chronologicalLoadMoreError}

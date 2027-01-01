@@ -19,6 +19,8 @@ export const ledgerApi = {
       q?: string;
       category?: string;
       tag?: string;
+      dateFrom?: string;
+      dateTo?: string;
       view?: 'grouped' | 'chronological';
       limit?: number;
       cursor?: string;
@@ -39,6 +41,12 @@ export const ledgerApi = {
     }
     if (params.tag && params.tag.trim() && params.tag !== 'all') {
       qs.set('tag', params.tag.trim());
+    }
+    if (params.dateFrom && params.dateFrom.trim()) {
+      qs.set('date_from', params.dateFrom.trim());
+    }
+    if (params.dateTo && params.dateTo.trim()) {
+      qs.set('date_to', params.dateTo.trim());
     }
     if (params.view === 'chronological') {
       qs.set('view', 'chronological');

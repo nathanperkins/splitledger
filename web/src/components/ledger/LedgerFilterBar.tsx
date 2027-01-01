@@ -1,5 +1,7 @@
+import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import { formatSignedMinor } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
+import { LedgerActiveDateRangeBar, LedgerDateRangeControl } from './LedgerDateRangeControl';
 import { MAX_BULK_SELECT } from './ledgerFeedHelpers';
 
 interface LedgerFilterBarProps {
@@ -11,6 +13,9 @@ interface LedgerFilterBarProps {
   activeTag: string;
   onTagChange: (tag: string) => void;
   availableTags: string[];
+  dateRange?: LedgerDateRange;
+  onChangeDateRange?: (next: LedgerDateRange) => void;
+  onOpenDateRangeInSpending?: (range: LedgerDateRange) => void;
   isChronological: boolean;
   onChangeLedgerView?: (view: LedgerViewMode) => void;
   showOpenSumBadge: boolean;
@@ -41,6 +46,9 @@ export function LedgerFilterBar({
   activeTag,
   onTagChange,
   availableTags,
+  dateRange = ALL_LEDGER_DATE_RANGE,
+  onChangeDateRange,
+  onOpenDateRangeInSpending,
   isChronological,
   onChangeLedgerView,
   showOpenSumBadge,
@@ -93,6 +101,13 @@ export function LedgerFilterBar({
               </option>
             ))}
           </select>
+          {onChangeDateRange && (
+            <LedgerDateRangeControl
+              range={dateRange}
+              onChange={onChangeDateRange}
+              offline={offline}
+            />
+          )}
           {onChangeLedgerView && (
             <div className="ledger-view-toggle" role="group" aria-label="Ledger order">
               <button
@@ -118,6 +133,14 @@ export function LedgerFilterBar({
             </div>
           )}
         </div>
+        {onChangeDateRange && dateRange.kind !== 'all' && (
+          <LedgerActiveDateRangeBar
+            range={dateRange}
+            onChange={onChangeDateRange}
+            onOpenInSpending={onOpenDateRangeInSpending}
+            offline={offline}
+          />
+        )}
         <div className="tag-row">
           <div className="tag-chips" role="group" aria-label="Filter by tag">
             <button

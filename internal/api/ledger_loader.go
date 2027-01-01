@@ -17,6 +17,7 @@ type ledgerFilterParams struct {
 	qLower         string
 	filterCategory string
 	normTag        string
+	dateRange      ledger.DateRange
 }
 
 type settledNonCallerExp struct {
@@ -75,7 +76,11 @@ type ledgerLoaderState struct {
 	filters ledgerFilterParams
 }
 
-func parseLedgerFilterParams(in *getLedgerInput) ledgerFilterParams {
+func parseLedgerFilterParams(in *getLedgerInput) (ledgerFilterParams, error) {
+	dateRange, err := ledger.ParseDateRange(in.DateFrom, in.DateTo)
+	if err != nil {
+		return ledgerFilterParams{}, err
+	}
 	normTag := ""
 	if strings.TrimSpace(in.Tag) != "" {
 		nt := ledger.NormalizeTags([]string{in.Tag})
@@ -87,7 +92,8 @@ func parseLedgerFilterParams(in *getLedgerInput) ledgerFilterParams {
 		qLower:         strings.ToLower(strings.TrimSpace(in.Q)),
 		filterCategory: strings.Join(strings.Fields(in.Category), " "),
 		normTag:        normTag,
-	}
+		dateRange:      dateRange,
+	}, nil
 }
 
 func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc.User, group sqlc.Group, in *getLedgerInput) (*getLedgerOutput, error) {
@@ -375,7 +381,10 @@ func loadLedgerMetadata(ctx context.Context, q *sqlc.Queries, group sqlc.Group, 
 		commentCounts[row.ExpenseID] = row.CommentCount
 	}
 
-	filters := parseLedgerFilterParams(in)
+	filters, err := parseLedgerFilterParams(in)
+	if err != nil {
+		return ledgerMetadataState{}, ledgerFilterParams{}, huma.Error422UnprocessableEntity(err.Error())
+	}
 	var commentsByExp map[string][]string
 	if filters.qLower != "" {
 		allComments, err := q.ListGroupComments(ctx, group.ID)
@@ -560,6 +569,9 @@ func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, 
 	}
 	dueRecurring := make([]RecurringRuleDTO, 0, len(dueRecurringRows))
 	for _, rr := range dueRecurringRows {
+		if !filters.dateRange.Matches(rr.NextRunDate) {
+			continue
+		}
 		if !matchesCategoryFilter(rr.Category, filters.filterCategory) {
 			continue
 		}
