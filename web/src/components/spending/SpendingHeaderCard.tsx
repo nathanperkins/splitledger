@@ -1,11 +1,13 @@
+import type { SpendingSummaryDTO } from '../../api/client';
 import {
   SPENDING_PERIOD_OPTIONS,
-  SPENDING_SCOPE_OPTIONS,
   SPENDING_VIEW_MODE_OPTIONS,
   type SpendingPeriod,
   type SpendingScope,
   type SpendingViewMode,
 } from '../../lib/spending';
+import { SpendingExportMenu } from './SpendingExportMenu';
+import { SpendingHeaderFilters } from './SpendingHeaderFilters';
 
 interface SpendingHeaderCardProps {
   headingTitle: string;
@@ -16,6 +18,29 @@ interface SpendingHeaderCardProps {
   onChangeViewMode: (next: SpendingViewMode) => void;
   scope: SpendingScope;
   onChangeScope: (nextScope: SpendingScope) => void;
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
+  involvedOnly: boolean;
+  onChangeInvolvedOnly: (next: boolean) => void;
+  displayedCategories: string[];
+  activeCategory: string;
+  onSelectCategory: (category: string) => void;
+  showTagsFilterGroup: boolean;
+  displayedTags: string[];
+  activeTag: string;
+  activeUntagged: boolean;
+  showUntaggedChip: boolean;
+  onSelectTag: (tag: string) => void;
+  onSelectUntagged: (untagged: boolean) => void;
+  selectedDay: string;
+  onClearDay: () => void;
+  activeMerchantKey: string;
+  selectedMerchantName: string;
+  onClearMerchant: () => void;
+  hasActiveFilter: boolean;
+  onClearAllFilters: () => void;
+  summary: SpendingSummaryDTO | null;
+  summaryMatchesFilters: boolean;
   period: SpendingPeriod;
   onChangePeriod: (next: SpendingPeriod) => void;
   periodLabel: string;
@@ -36,6 +61,29 @@ export function SpendingHeaderCard({
   onChangeViewMode,
   scope,
   onChangeScope,
+  sharedOnly,
+  onChangeSharedOnly,
+  involvedOnly,
+  onChangeInvolvedOnly,
+  displayedCategories,
+  activeCategory,
+  onSelectCategory,
+  showTagsFilterGroup,
+  displayedTags,
+  activeTag,
+  activeUntagged,
+  showUntaggedChip,
+  onSelectTag,
+  onSelectUntagged,
+  selectedDay,
+  onClearDay,
+  activeMerchantKey,
+  selectedMerchantName,
+  onClearMerchant,
+  hasActiveFilter,
+  onClearAllFilters,
+  summary,
+  summaryMatchesFilters,
   period,
   onChangePeriod,
   periodLabel,
@@ -73,20 +121,6 @@ export function SpendingHeaderCard({
             ))}
           </div>
 
-          <div className="spending-segmented" role="group" aria-label="Spending scope">
-            {SPENDING_SCOPE_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className="spending-segmented-btn"
-                aria-pressed={scope === opt.value}
-                onClick={() => onChangeScope(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
           {!isTagsView && groupId && (
             <div
               className="export-actions"
@@ -103,26 +137,7 @@ export function SpendingHeaderCard({
               >
                 Budgets
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-haspopup="dialog"
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={() => onOpenExport('csv')}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-haspopup="dialog"
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={() => onOpenExport('json')}
-              >
-                Export JSON
-              </button>
+              <SpendingExportMenu disabled={offline} onOpenExport={onOpenExport} />
             </div>
           )}
         </div>
@@ -185,6 +200,36 @@ export function SpendingHeaderCard({
           )}
         </div>
       )}
+
+      <SpendingHeaderFilters
+        groupId={groupId}
+        isTagsView={isTagsView}
+        scope={scope}
+        onChangeScope={onChangeScope}
+        sharedOnly={sharedOnly}
+        onChangeSharedOnly={onChangeSharedOnly}
+        involvedOnly={involvedOnly}
+        onChangeInvolvedOnly={onChangeInvolvedOnly}
+        displayedCategories={displayedCategories}
+        activeCategory={activeCategory}
+        onSelectCategory={onSelectCategory}
+        showTagsFilterGroup={showTagsFilterGroup}
+        displayedTags={displayedTags}
+        activeTag={activeTag}
+        activeUntagged={activeUntagged}
+        showUntaggedChip={showUntaggedChip}
+        onSelectTag={onSelectTag}
+        onSelectUntagged={onSelectUntagged}
+        selectedDay={selectedDay}
+        onClearDay={onClearDay}
+        activeMerchantKey={activeMerchantKey}
+        selectedMerchantName={selectedMerchantName}
+        onClearMerchant={onClearMerchant}
+        hasActiveFilter={hasActiveFilter}
+        onClearAllFilters={onClearAllFilters}
+        summary={summary}
+        summaryMatchesFilters={summaryMatchesFilters}
+      />
     </div>
   );
 }

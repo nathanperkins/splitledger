@@ -7,6 +7,7 @@
 @import './activity.css';
 @import './refunds.css';
 @import './spending.css';
+@import './spending-toolbar.css';
 @import './recurring.css';
 @import './receipts-and-notifications.css';
 @import './imports.css';

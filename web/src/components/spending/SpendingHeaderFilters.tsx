@@ -1,0 +1,247 @@
+import type { SpendingSummaryDTO } from '../../api/client';
+import { formatDateWithYear } from '../../lib/dates';
+import { SPENDING_SCOPE_OPTIONS, type SpendingScope } from '../../lib/spending';
+import { SpendingTagFilterControl } from './SpendingTagFilterControl';
+
+interface SpendingHeaderFiltersProps {
+  groupId: string | null;
+  isTagsView: boolean;
+  scope: SpendingScope;
+  onChangeScope: (nextScope: SpendingScope) => void;
+  sharedOnly: boolean;
+  onChangeSharedOnly: (next: boolean) => void;
+  involvedOnly: boolean;
+  onChangeInvolvedOnly: (next: boolean) => void;
+  displayedCategories: string[];
+  activeCategory: string;
+  onSelectCategory: (category: string) => void;
+  showTagsFilterGroup: boolean;
+  displayedTags: string[];
+  activeTag: string;
+  activeUntagged: boolean;
+  showUntaggedChip: boolean;
+  onSelectTag: (tag: string) => void;
+  onSelectUntagged: (untagged: boolean) => void;
+  selectedDay: string;
+  onClearDay: () => void;
+  activeMerchantKey: string;
+  selectedMerchantName: string;
+  onClearMerchant: () => void;
+  hasActiveFilter: boolean;
+  onClearAllFilters: () => void;
+  summary: SpendingSummaryDTO | null;
+  summaryMatchesFilters: boolean;
+}
+
+interface ActiveChip {
+  key: string;
+  label: string;
+  removeLabel: string;
+  onRemove: () => void;
+}
+
+export function SpendingHeaderFilters({
+  groupId,
+  isTagsView,
+  scope,
+  onChangeScope,
+  sharedOnly,
+  onChangeSharedOnly,
+  involvedOnly,
+  onChangeInvolvedOnly,
+  displayedCategories,
+  activeCategory,
+  onSelectCategory,
+  showTagsFilterGroup,
+  displayedTags,
+  activeTag,
+  activeUntagged,
+  showUntaggedChip,
+  onSelectTag,
+  onSelectUntagged,
+  selectedDay,
+  onClearDay,
+  activeMerchantKey,
+  selectedMerchantName,
+  onClearMerchant,
+  hasActiveFilter,
+  onClearAllFilters,
+  summary,
+  summaryMatchesFilters,
+}: SpendingHeaderFiltersProps) {
+  const matchedCategory =
+    displayedCategories.find((cat) => cat.toLowerCase() === activeCategory.toLowerCase()) ?? '';
+
+  const activeChips: ActiveChip[] = [];
+  if (!isTagsView) {
+    if (sharedOnly) {
+      activeChips.push({
+        key: 'shared-only',
+        label: 'Shared only',
+        removeLabel: 'Remove Shared only filter',
+        onRemove: () => onChangeSharedOnly(false),
+      });
+    }
+    if (scope === 'group' && involvedOnly) {
+      activeChips.push({
+        key: 'involved-only',
+        label: 'Involving me',
+        removeLabel: 'Remove Involving me filter',
+        onRemove: () => onChangeInvolvedOnly(false),
+      });
+    }
+    if (activeCategory) {
+      const catLabel =
+        summaryMatchesFilters && summary?.active_category
+          ? summary.active_category
+          : activeCategory;
+      activeChips.push({
+        key: 'category',
+        label: `Category: ${catLabel}`,
+        removeLabel: `Remove Category ${catLabel} filter`,
+        onRemove: () => onSelectCategory(''),
+      });
+    }
+    if (activeUntagged) {
+      activeChips.push({
+        key: 'untagged',
+        label: 'No tag',
+        removeLabel: 'Remove No tag filter',
+        onRemove: () => onSelectUntagged(false),
+      });
+    } else if (activeTag) {
+      const tagLabel =
+        summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag;
+      activeChips.push({
+        key: 'tag',
+        label: `Tag: #${tagLabel}`,
+        removeLabel: `Remove Tag #${tagLabel} filter`,
+        onRemove: () => onSelectTag(''),
+      });
+    }
+    if (selectedDay) {
+      const dayLabel = formatDateWithYear(selectedDay);
+      activeChips.push({
+        key: 'day',
+        label: `Day: ${dayLabel}`,
+        removeLabel: `Remove Day ${dayLabel} filter`,
+        onRemove: onClearDay,
+      });
+    }
+    if (activeMerchantKey) {
+      const merchantLabel = selectedMerchantName || activeMerchantKey;
+      activeChips.push({
+        key: 'merchant',
+        label: `Merchant: ${merchantLabel}`,
+        removeLabel: `Remove Merchant ${merchantLabel} filter`,
+        onRemove: onClearMerchant,
+      });
+    }
+  }
+
+  return (
+    <>
+      <div className="spending-filter-strip">
+        <div className="spending-segmented" role="group" aria-label="Spending scope">
+          {SPENDING_SCOPE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="spending-segmented-btn"
+              aria-pressed={scope === opt.value}
+              onClick={() => onChangeScope(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div
+          className="spending-toggle-group"
+          role="group"
+          aria-label="Filter spending by expense type"
+        >
+          <button
+            type="button"
+            className={`spending-toggle-pill${sharedOnly ? ' is-active' : ''}`}
+            aria-pressed={sharedOnly}
+            onClick={() => onChangeSharedOnly(!sharedOnly)}
+          >
+            Shared only
+          </button>
+        </div>
+
+        {!isTagsView && scope === 'group' && (
+          <div
+            className="spending-toggle-group"
+            role="group"
+            aria-label="Filter group spending by involvement"
+          >
+            <button
+              type="button"
+              className={`spending-toggle-pill${involvedOnly ? ' is-active' : ''}`}
+              aria-pressed={involvedOnly}
+              onClick={() => onChangeInvolvedOnly(!involvedOnly)}
+            >
+              Involving me
+            </button>
+          </div>
+        )}
+
+        {!isTagsView && displayedCategories.length > 0 && (
+          <select
+            className={`input spending-category-select${matchedCategory ? ' is-active' : ''}`}
+            aria-label="Filter by category"
+            value={matchedCategory}
+            onChange={(e) => onSelectCategory(e.target.value)}
+          >
+            <option value="">All categories</option>
+            {displayedCategories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {!isTagsView && showTagsFilterGroup && (
+          <SpendingTagFilterControl
+            groupId={groupId}
+            displayedTags={displayedTags}
+            activeTag={activeTag}
+            activeUntagged={activeUntagged}
+            showUntaggedChip={showUntaggedChip}
+            onSelectTag={onSelectTag}
+            onSelectUntagged={onSelectUntagged}
+          />
+        )}
+      </div>
+
+      {!isTagsView && hasActiveFilter && activeChips.length > 0 && (
+        <div className="spending-active-filters" role="group" aria-label="Active spending filters">
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className="spending-active-pill"
+              aria-label={chip.removeLabel}
+              onClick={chip.onRemove}
+            >
+              <span className="spending-active-pill-text">{chip.label}</span>
+              <span className="spending-active-pill-x" aria-hidden="true">
+                ×
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn btn-sm spending-clear-filters-btn"
+            onClick={onClearAllFilters}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  SPENDING_ITEMS_PAGE_SIZE,
   computeBarWidthPct,
   computeFixedVariableSplit,
   computeSharedPersonalSplit,
@@ -16,6 +17,7 @@ import {
   isDateOutsidePeriod,
   normalizeSpendingCategory,
   normalizeSpendingTag,
+  paginateSpendingItems,
 } from './spending.ts';
 
 describe('spending helpers', () => {
@@ -461,5 +463,70 @@ describe('spending helpers', () => {
     assert.equal(formatMerchantCounts(3, 0), '3 visits');
     assert.equal(formatMerchantCounts(0, 1), '0 visits · 1 refund');
     assert.equal(formatMerchantCounts(2, 3), '2 visits · 3 refunds');
+  });
+
+  it('paginates spending items with 1-indexed ranges and safe page clamping', () => {
+    assert.equal(SPENDING_ITEMS_PAGE_SIZE, 20);
+
+    assert.deepEqual(paginateSpendingItems([], 1), {
+      items: [],
+      page: 1,
+      totalPages: 1,
+      totalItems: 0,
+      startIndex: 0,
+      endIndex: 0,
+    });
+
+    const small = ['a', 'b', 'c'];
+    assert.deepEqual(paginateSpendingItems(small, 1), {
+      items: ['a', 'b', 'c'],
+      page: 1,
+      totalPages: 1,
+      totalItems: 3,
+      startIndex: 1,
+      endIndex: 3,
+    });
+
+    const exact = Array.from({ length: 40 }, (_, i) => i + 1);
+    const exactP2 = paginateSpendingItems(exact, 2);
+    assert.equal(exactP2.page, 2);
+    assert.equal(exactP2.totalPages, 2);
+    assert.equal(exactP2.totalItems, 40);
+    assert.equal(exactP2.startIndex, 21);
+    assert.equal(exactP2.endIndex, 40);
+    assert.equal(exactP2.items.length, 20);
+    assert.equal(exactP2.items[0], 21);
+    assert.equal(exactP2.items[19], 40);
+
+    const partial = Array.from({ length: 47 }, (_, i) => i + 1);
+    const p1 = paginateSpendingItems(partial, 1);
+    assert.equal(p1.startIndex, 1);
+    assert.equal(p1.endIndex, 20);
+    assert.equal(p1.totalPages, 3);
+    assert.equal(p1.totalItems, 47);
+
+    const p3 = paginateSpendingItems(partial, 3);
+    assert.equal(p3.page, 3);
+    assert.equal(p3.startIndex, 41);
+    assert.equal(p3.endIndex, 47);
+    assert.equal(p3.items.length, 7);
+    assert.deepEqual(p3.items, [41, 42, 43, 44, 45, 46, 47]);
+
+    const clampedLow = paginateSpendingItems(partial, 0);
+    assert.equal(clampedLow.page, 1);
+    assert.equal(clampedLow.startIndex, 1);
+    assert.equal(clampedLow.endIndex, 20);
+
+    const clampedNeg = paginateSpendingItems(partial, -5);
+    assert.equal(clampedNeg.page, 1);
+
+    const clampedHigh = paginateSpendingItems(partial, 99);
+    assert.equal(clampedHigh.page, 3);
+    assert.equal(clampedHigh.startIndex, 41);
+    assert.equal(clampedHigh.endIndex, 47);
+
+    const clampedNaN = paginateSpendingItems(partial, Number.NaN);
+    assert.equal(clampedNaN.page, 1);
+    assert.equal(clampedNaN.startIndex, 1);
   });
 });

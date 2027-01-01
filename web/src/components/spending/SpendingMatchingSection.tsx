@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { type RefObject, useId, useState } from 'react';
 import type { SpendingItemDTO, SpendingSummaryDTO } from '../../api/client';
 import { resolveItemIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
@@ -8,8 +8,10 @@ import {
   type SpendingPeriod,
   formatSpendingItemsCount,
   isDateOutsidePeriod,
+  paginateSpendingItems,
 } from '../../lib/spending';
 import { DateBadge } from '../ui/DateBadge';
+import { SpendingPaginationNav } from './SpendingPaginationNav';
 
 interface SpendingMatchingItemRowProps {
   item: SpendingItemDTO;
@@ -253,6 +255,10 @@ interface SpendingMatchingSectionProps {
   merchantItemsLoading: boolean;
   merchantItemsError: string;
   error: string;
+  collapsible?: boolean;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  paginationResetKey?: string;
   onClearDay: () => void;
   onClearMerchant: () => void;
   onRetryMerchantItems: () => void;
@@ -277,16 +283,44 @@ export function SpendingMatchingSection({
   merchantItemsLoading,
   merchantItemsError,
   error,
+  collapsible = false,
+  expanded = true,
+  onToggleExpanded,
+  paginationResetKey = '',
   onClearDay,
   onClearMerchant,
   onRetryMerchantItems,
   onOpenExpense,
 }: SpendingMatchingSectionProps) {
+  const isExpanded = !collapsible || expanded;
+  const bodyId = useId();
+  const effectiveResetKey = `${paginationResetKey}|${matchingItems?.length ?? -1}`;
+  const [lastResetKey, setLastResetKey] = useState(effectiveResetKey);
+  const [page, setPage] = useState(1);
+
+  if (lastResetKey !== effectiveResetKey) {
+    setLastResetKey(effectiveResetKey);
+    setPage(1);
+  }
+
+  const paged = matchingItems ? paginateSpendingItems(matchingItems, page) : null;
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    const el = sectionRef.current;
+    if (el && el.getBoundingClientRect().top < 0) {
+      const reduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <article
       id="spending-matching-section"
       ref={sectionRef}
-      className="card stack-md spending-matching-card"
+      className={`card stack-md spending-matching-card${!isExpanded ? ' is-collapsed' : ''}`}
       aria-labelledby="spending-matching-heading"
     >
       <div className="spending-matching-header">
@@ -309,65 +343,93 @@ export function SpendingMatchingSection({
               Clear merchant
             </button>
           )}
-          {matchingItems && (
-            <div className="spending-matching-summary mono tabular">
+          <div className="spending-matching-summary mono tabular">
+            {matchingItems && (
               <span className="hint">{formatSpendingItemsCount(matchingItems)}</span>
-              <strong>Net {formatMinor(matchingNetMinor, groupCurrency)}</strong>
-            </div>
+            )}
+            <strong>Net {formatMinor(matchingNetMinor, groupCurrency)}</strong>
+          </div>
+          {collapsible && onToggleExpanded && (
+            <button
+              type="button"
+              className="btn btn-sm spending-matching-toggle"
+              aria-expanded={isExpanded}
+              aria-controls={isExpanded ? bodyId : undefined}
+              onClick={onToggleExpanded}
+            >
+              {isExpanded ? 'Hide expenses' : 'Show expenses'}
+            </button>
           )}
         </div>
       </div>
 
-      {!matchingItems ? (
-        loading || merchantItemsLoading ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            Loading matching expenses…
-          </p>
-        ) : merchantItemsError && !error ? (
-          <div
-            className="spending-slices-head"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-          >
-            <p className="muted" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
-              {merchantItemsError}
+      {isExpanded && (
+        <div id={bodyId} className="stack-md">
+          {!matchingItems ? (
+            loading || merchantItemsLoading ? (
+              <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                Loading matching expenses…
+              </p>
+            ) : merchantItemsError && !error ? (
+              <div
+                className="spending-slices-head"
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+              >
+                <p className="muted" role="alert" style={{ margin: 0, fontSize: '0.85rem' }}>
+                  {merchantItemsError}
+                </p>
+                <div className="spending-slices-actions">
+                  <button type="button" className="btn btn-sm" onClick={onRetryMerchantItems}>
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : error ? (
+              <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                Unable to load matching expenses for the selected filter.
+              </p>
+            ) : (
+              <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                No matching expenses available.
+              </p>
+            )
+          ) : matchingItems.length === 0 ? (
+            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+              No expenses or refunds match {activeFilterLabel} in {periodLabel}.
             </p>
-            <div className="spending-slices-actions">
-              <button type="button" className="btn btn-sm" onClick={onRetryMerchantItems}>
-                Retry
-              </button>
-            </div>
-          </div>
-        ) : error ? (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            Unable to load matching expenses for the selected filter.
-          </p>
-        ) : (
-          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-            No matching expenses available.
-          </p>
-        )
-      ) : matchingItems.length === 0 ? (
-        <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-          No expenses or refunds match {activeFilterLabel} in {periodLabel}.
-        </p>
-      ) : (
-        <div
-          className={`feed-list spending-match-list${loading || merchantItemsLoading ? ' is-refreshing' : ''}`}
-        >
-          {matchingItems.map((item) => (
-            <SpendingMatchingItemRow
-              key={`${item.kind}-${item.id}`}
-              item={item}
-              isAllTime={false}
-              groupCurrency={groupCurrency}
-              groupCategoryIcons={groupCategoryIcons}
-              currentUserId={currentUserId}
-              isMyShare={isMyShare}
-              period={period}
-              summary={summary}
-              onOpenExpense={onOpenExpense}
-            />
-          ))}
+          ) : (
+            <>
+              <div
+                className={`feed-list spending-match-list${loading || merchantItemsLoading ? ' is-refreshing' : ''}`}
+              >
+                {(paged?.items ?? matchingItems).map((item) => (
+                  <SpendingMatchingItemRow
+                    key={`${item.kind}-${item.id}`}
+                    item={item}
+                    isAllTime={false}
+                    groupCurrency={groupCurrency}
+                    groupCategoryIcons={groupCategoryIcons}
+                    currentUserId={currentUserId}
+                    isMyShare={isMyShare}
+                    period={period}
+                    summary={summary}
+                    onOpenExpense={onOpenExpense}
+                  />
+                ))}
+              </div>
+              {paged && (
+                <SpendingPaginationNav
+                  page={paged.page}
+                  totalPages={paged.totalPages}
+                  startIndex={paged.startIndex}
+                  endIndex={paged.endIndex}
+                  totalItems={paged.totalItems}
+                  ariaLabel="Matching expenses pagination"
+                  onPageChange={handlePageChange}
+                />
+              )}
+            </>
+          )}
         </div>
       )}
     </article>
