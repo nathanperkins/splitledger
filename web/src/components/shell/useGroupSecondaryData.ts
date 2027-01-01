@@ -79,6 +79,9 @@ export function useGroupSecondaryData({
     groupId: string;
     tags: string[];
     metadataKeys: string[];
+    payees: string[];
+    descriptions: string[];
+    payeeDescriptions: Record<string, string[]>;
   } | null>(null);
   const [spending, setSpending] = useState<SpendingSummaryDTO | null>(null);
   const [spendingLoading, setSpendingLoading] = useState(false);
@@ -93,7 +96,7 @@ export function useGroupSecondaryData({
   const lastRecurringGroupIdRef = useRef('');
   const lastImportDraftsGroupIdRef = useRef('');
 
-  // Load group tag and metadata-key autocomplete suggestions (refreshed on mutations).
+  // Load group tag, metadata-key, payee, and description autocomplete suggestions (refreshed on mutations).
   useEffect(() => {
     if (!activeGroupAuthorized || !activeGroupId || offlineSnapshotSavedAt) {
       return;
@@ -108,6 +111,9 @@ export function useGroupSecondaryData({
             groupId: targetGroupId,
             tags: res.tags,
             metadataKeys: res.metadata_keys,
+            payees: res.payees,
+            descriptions: res.descriptions,
+            payeeDescriptions: res.payee_descriptions,
           });
         }
       })

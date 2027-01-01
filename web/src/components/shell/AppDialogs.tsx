@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import type {
   GroupDetailDTO,
   GroupSummaryDTO,
@@ -11,6 +11,7 @@ import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor } from '../../lib/money';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
 import { formatFrequencyAdjective, formatFrequencyPerUnit } from '../../lib/recurring';
+import { resolveTextSuggestions } from '../../lib/textSuggestions';
 import { AddMemberDialog, CreateGroupDialog } from '../groups/GroupDialogs';
 import { InvitePartnerDialog } from '../groups/InvitePartnerDialog';
 import { DeleteDraftReviewDialog } from '../ledger/DeleteDraftReviewDialog';
@@ -55,7 +56,14 @@ interface AppDialogsProps {
   syncedGroup: GroupDetailDTO | null;
   syncedLedger: LedgerResponse | null;
   activeGroupCurrency: string;
-  groupSuggestions: { groupId: string; tags: string[]; metadataKeys: string[] } | null;
+  groupSuggestions: {
+    groupId: string;
+    tags: string[];
+    metadataKeys: string[];
+    payees: string[];
+    descriptions: string[];
+    payeeDescriptions: Record<string, string[]>;
+  } | null;
   knownTags: string[];
   isOffline: boolean;
   offlineSnapshotSavedAt: string | null;
@@ -154,6 +162,11 @@ export function AppDialogs({
   );
   const hasSyncedGroup = Boolean(syncedGroup);
 
+  const textSuggestions = useMemo(
+    () => resolveTextSuggestions(syncedGroup?.id, groupSuggestions, syncedLedger),
+    [syncedGroup?.id, groupSuggestions, syncedLedger],
+  );
+
   // Warm AddExpenseDialog and SettleUpDialog on idle while online so offline drafting works
   // even if the user goes offline before ever opening the dialogs.
   useEffect(() => {
@@ -225,6 +238,7 @@ export function AppDialogs({
                 suggestedMetadataKeys={
                   groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
                 }
+                textSuggestions={textSuggestions}
                 duplicateExpense={duplicateExpense}
                 editingQueuedItem={editingQueuedItem}
                 editingLocalDraft={localDrafts.activeExpenseDraft}

@@ -90,10 +90,13 @@ export type CheckDuplicatesResponse = Omit<RawCheckDuplicatesResponse, 'matches'
 };
 export type GroupSuggestionsResponse = Omit<
   RawGroupSuggestionsResponse,
-  'tags' | 'metadata_keys'
+  'tags' | 'metadata_keys' | 'payees' | 'descriptions' | 'payee_descriptions'
 > & {
   tags: string[];
   metadata_keys: string[];
+  payees: string[];
+  descriptions: string[];
+  payee_descriptions: Record<string, string[]>;
 };
 
 export type UserDTO = components['schemas']['UserDTO'];

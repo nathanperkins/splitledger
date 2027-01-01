@@ -2970,8 +2970,16 @@ export interface components {
              * @example https://example.com/schemas/GroupSuggestionsResponse.json
              */
             readonly $schema?: string;
+            /** @description Distinct normalized descriptions from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200) */
+            descriptions: string[] | null;
             /** @description Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200) */
             metadata_keys: string[] | null;
+            /** @description Top descriptions grouped by canonical payee from non-deleted expenses and active recurring rules (max 10 per payee) */
+            payee_descriptions: {
+                [key: string]: string[] | null;
+            };
+            /** @description Distinct normalized payees from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200) */
+            payees: string[] | null;
             /** @description Distinct normalized tags used in non-deleted expenses and active recurring rules, ranked by frequency then alphabetically (max 200) */
             tags: string[] | null;
         };

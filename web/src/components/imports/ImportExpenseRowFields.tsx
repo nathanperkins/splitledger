@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type {
   GroupMemberDTO,
   ImportDraftRowDTO,
@@ -6,6 +7,12 @@ import type {
 } from '../../api/client';
 import { formatShortDate } from '../../lib/dates';
 import { formatMinor } from '../../lib/money';
+import {
+  EMPTY_SUGGESTIONS,
+  lookupPayeeDescriptions,
+  type TextSuggestionsData,
+} from '../../lib/textSuggestions';
+import { AutocompleteInput } from '../expenses/AutocompleteInput';
 import { MetadataPairsEditor } from '../expenses/MetadataPairsEditor';
 import { TagsAutocompleteInput } from '../expenses/TagsAutocompleteInput';
 import {
@@ -29,6 +36,7 @@ interface ImportExpenseRowFieldsProps {
   draftMemberNames: Record<string, string>;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
+  textSuggestions?: TextSuggestionsData;
   parentOptions: ParentExpenseOption[];
   parentOptionsError: boolean;
   rowIdPrefix: string;
@@ -68,6 +76,7 @@ export function ImportExpenseRowFields({
   draftMemberNames,
   suggestedTags,
   suggestedMetadataKeys,
+  textSuggestions,
   parentOptions,
   parentOptionsError,
   rowIdPrefix,
@@ -94,23 +103,29 @@ export function ImportExpenseRowFields({
   onSaveRow,
   onRequestDiscardRow,
 }: ImportExpenseRowFieldsProps) {
+  const prioritizedDescriptions = useMemo(
+    () => lookupPayeeDescriptions(textSuggestions, local.payee),
+    [textSuggestions, local.payee],
+  );
+
   return (
     <>
       <div className="import-row-grid">
         <div className="field import-field-payee">
           <label htmlFor={`${descId}-payee`}>Payee</label>
-          <input
+          <AutocompleteInput
             id={`${descId}-payee`}
-            type="text"
             className="input input-compact"
             maxLength={120}
             placeholder="Optional"
+            listboxLabel="Payee suggestions"
             disabled={controlsDisabled}
             value={local.payee}
-            onChange={(e) =>
+            suggestions={textSuggestions?.payees ?? EMPTY_SUGGESTIONS}
+            onChange={(next) =>
               updateRowField(row.id, (prev) => ({
                 ...prev,
-                payee: e.target.value,
+                payee: next,
               }))
             }
           />
@@ -118,18 +133,20 @@ export function ImportExpenseRowFields({
 
         <div className="field import-field-desc">
           <label htmlFor={descId}>Description</label>
-          <input
+          <AutocompleteInput
             id={descId}
-            type="text"
             className="input input-compact"
             maxLength={200}
             placeholder="Optional"
+            listboxLabel="Description suggestions"
             disabled={controlsDisabled}
             value={local.description}
-            onChange={(e) =>
+            suggestions={textSuggestions?.descriptions ?? EMPTY_SUGGESTIONS}
+            prioritized={prioritizedDescriptions}
+            onChange={(next) =>
               updateRowField(row.id, (prev) => ({
                 ...prev,
-                description: e.target.value,
+                description: next,
               }))
             }
           />

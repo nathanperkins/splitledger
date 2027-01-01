@@ -8,6 +8,7 @@ import {
   type SplitwiseBalancePreview,
   type SplitwiseInspectResponse,
 } from '../../api/client';
+import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { computeDraftStats, filterDraftRows, formatCommitSummaryLabel } from './importDraftStats';
 import { ImportConfirmDialogs } from './ImportConfirmDialogs';
 import { ImportCommitBanner, ImportDraftHeader, ImportPagination } from './ImportDraftHeader';
@@ -38,6 +39,7 @@ interface ImportViewProps {
   draftsError: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
+  textSuggestions?: TextSuggestionsData;
   onDraftsChanged: () => void;
   onCommitted: () => void;
   onViewLedger: () => void;
@@ -52,6 +54,7 @@ export function ImportView({
   draftsError,
   suggestedTags = [],
   suggestedMetadataKeys = [],
+  textSuggestions,
   onDraftsChanged,
   onCommitted,
   onViewLedger,
@@ -526,6 +529,7 @@ export function ImportView({
                     draftMemberNames={draftMemberNames}
                     suggestedTags={suggestedTags}
                     suggestedMetadataKeys={suggestedMetadataKeys}
+                    textSuggestions={textSuggestions}
                     parentOptions={parentOptions}
                     parentOptionsError={parentOptionsError}
                     compactView={compactView}

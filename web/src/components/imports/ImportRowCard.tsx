@@ -15,6 +15,7 @@ import {
   normalizeCurrency,
   parseDecimalToMinor,
 } from '../../lib/money';
+import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { ImportCompactRow } from './ImportCompactRow';
 import { ImportExpenseRowFields } from './ImportExpenseRowFields';
 import {
@@ -39,6 +40,7 @@ interface ImportRowCardProps {
   draftMemberNames: Record<string, string>;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
+  textSuggestions?: TextSuggestionsData;
   parentOptions: ParentExpenseOption[];
   parentOptionsError: boolean;
   compactView: boolean;
@@ -66,6 +68,7 @@ export function ImportRowCard({
   draftMemberNames,
   suggestedTags,
   suggestedMetadataKeys,
+  textSuggestions,
   parentOptions,
   parentOptionsError,
   compactView,
@@ -339,6 +342,7 @@ export function ImportRowCard({
           draftMemberNames={draftMemberNames}
           suggestedTags={suggestedTags}
           suggestedMetadataKeys={suggestedMetadataKeys}
+          textSuggestions={textSuggestions}
           parentOptions={parentOptions}
           parentOptionsError={parentOptionsError}
           rowIdPrefix={rowIdPrefix}

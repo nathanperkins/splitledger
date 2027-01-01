@@ -36,10 +36,13 @@ type groupSuggestionsInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 }
 
-// GroupSuggestionsResponse returns distinct group tags and metadata keys for autocomplete.
+// GroupSuggestionsResponse returns distinct group tags, metadata keys, payees, and descriptions for autocomplete.
 type GroupSuggestionsResponse struct {
-	Tags         []string `json:"tags" doc:"Distinct normalized tags used in non-deleted expenses and active recurring rules, ranked by frequency then alphabetically (max 200)"`
-	MetadataKeys []string `json:"metadata_keys" doc:"Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200)"`
+	Tags              []string            `json:"tags" doc:"Distinct normalized tags used in non-deleted expenses and active recurring rules, ranked by frequency then alphabetically (max 200)"`
+	MetadataKeys      []string            `json:"metadata_keys" doc:"Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200)"`
+	Payees            []string            `json:"payees" doc:"Distinct normalized payees from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200)"`
+	Descriptions      []string            `json:"descriptions" doc:"Distinct normalized descriptions from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200)"`
+	PayeeDescriptions map[string][]string `json:"payee_descriptions" doc:"Top descriptions grouped by canonical payee from non-deleted expenses and active recurring rules (max 10 per payee)"`
 }
 
 type groupSuggestionsOutput struct {
@@ -347,8 +350,11 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 	}
 	out := &groupSuggestionsOutput{
 		Body: GroupSuggestionsResponse{
-			Tags:         []string{},
-			MetadataKeys: []string{},
+			Tags:              []string{},
+			MetadataKeys:      []string{},
+			Payees:            []string{},
+			Descriptions:      []string{},
+			PayeeDescriptions: map[string][]string{},
 		},
 	}
 	err := s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -366,6 +372,7 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 		}
 		tagCounts := make(map[string]int)
 		metaKeyCounts := make(map[string]int)
+		textRecords := make([]ledger.SuggestionRecord, 0, len(exps)+len(rules))
 		for _, exp := range exps {
 			for _, tag := range ledger.NormalizeTags(parseTagsJSON(exp.TagsJson)) {
 				tagCounts[tag]++
@@ -376,6 +383,11 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 					metaKeyCounts[trimmed]++
 				}
 			}
+			textRecords = append(textRecords, ledger.SuggestionRecord{
+				Payee:       exp.Payee,
+				Description: exp.Description,
+				Date:        exp.ExpenseDate,
+			})
 		}
 		for _, rule := range rules {
 			if rule.Active != 1 {
@@ -384,9 +396,24 @@ func (s *server) handleGetGroupSuggestions(ctx context.Context, in *groupSuggest
 			for _, tag := range ledger.NormalizeTags(parseTagsJSON(rule.TagsJson)) {
 				tagCounts[tag]++
 			}
+			ruleDate := rule.UpdatedAt
+			if len(ruleDate) >= 10 {
+				ruleDate = ruleDate[:10]
+			} else {
+				ruleDate = rule.NextRunDate
+			}
+			textRecords = append(textRecords, ledger.SuggestionRecord{
+				Payee:       rule.Payee,
+				Description: rule.Description,
+				Date:        ruleDate,
+			})
 		}
+		rankedText := ledger.RankPayeeDescriptionSuggestions(textRecords, maxGroupSuggestions, maxGroupSuggestions, 10)
 		out.Body.Tags = rankSuggestions(tagCounts, maxGroupSuggestions)
 		out.Body.MetadataKeys = rankSuggestions(metaKeyCounts, maxGroupSuggestions)
+		out.Body.Payees = rankedText.Payees
+		out.Body.Descriptions = rankedText.Descriptions
+		out.Body.PayeeDescriptions = rankedText.PayeeDescriptions
 		return nil
 	})
 	if err != nil {

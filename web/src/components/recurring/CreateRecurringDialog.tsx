@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   api,
   type CreateRecurringInput,
@@ -41,6 +41,8 @@ import {
   type SplitDraftState,
   type SplitMode,
 } from '../expenses/SplitEditor';
+import { EMPTY_SUGGESTIONS, lookupPayeeDescriptions, type TextSuggestionsData } from '../../lib/textSuggestions';
+import { AutocompleteInput } from '../expenses/AutocompleteInput';
 import { parseTagsText, TagsAutocompleteInput } from '../expenses/TagsAutocompleteInput';
 
 export interface CreateRecurringResult {
@@ -58,6 +60,7 @@ interface CreateRecurringDialogProps {
   groupCategories: string[];
   groupCategoryIcons?: Record<string, string>;
   suggestedTags?: string[];
+  textSuggestions?: TextSuggestionsData;
   currentUserId: string;
   sourceExpense?: ExpenseDetailDTO | null;
   onCreated: (result: CreateRecurringResult) => void;
@@ -155,6 +158,7 @@ export function CreateRecurringDialog({
   groupCategories,
   groupCategoryIcons,
   suggestedTags = [],
+  textSuggestions,
   currentUserId,
   sourceExpense = null,
   onCreated,
@@ -231,6 +235,7 @@ export function CreateRecurringDialog({
             groupCategories={groupCategories}
             groupCategoryIcons={groupCategoryIcons}
             suggestedTags={suggestedTags}
+            textSuggestions={textSuggestions}
             currentUserId={currentUserId}
             sourceExpense={sourceExpense}
             onSubmittingChange={setSubmitting}
@@ -267,6 +272,7 @@ function CreateRecurringForm({
   groupCategories,
   groupCategoryIcons,
   suggestedTags,
+  textSuggestions,
   currentUserId,
   sourceExpense,
   onSubmittingChange,
@@ -282,6 +288,7 @@ function CreateRecurringForm({
   groupCategories: string[];
   groupCategoryIcons?: Record<string, string>;
   suggestedTags: string[];
+  textSuggestions?: TextSuggestionsData;
   currentUserId: string;
   sourceExpense: ExpenseDetailDTO | null;
   onSubmittingChange: (submitting: boolean) => void;
@@ -577,6 +584,11 @@ function CreateRecurringForm({
     onCreated({ rule: created });
   };
 
+  const clearNameErr = (p: string, d: string) => {
+    if (invalidField === 'name' && (p.trim() || d.trim())) { setInvalidField(null); setError(''); }
+  };
+  const prioritizedDescs = useMemo(() => lookupPayeeDescriptions(textSuggestions, payee), [textSuggestions, payee]);
+
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
       {error && (
@@ -588,52 +600,35 @@ function CreateRecurringForm({
       <div className="form-row-2">
         <div className="field">
           <label htmlFor={payeeId}>Payee (optional)</label>
-          <input
-            ref={payeeInputRef}
+          <AutocompleteInput
+            inputRef={payeeInputRef}
             id={payeeId}
-            type="text"
-            className="input"
             placeholder="e.g. Con Edison, Netflix"
             maxLength={120}
             data-initial-focus="true"
             disabled={submitting || lockedAfterPartialCreate}
             aria-invalid={invalidField === 'name' ? 'true' : 'false'}
             aria-describedby={payeeDescHintId}
+            listboxLabel="Payee suggestions"
             value={payee}
-            onChange={(e) => {
-              const next = e.target.value;
-              setPayee(next);
-              if (next.trim() || description.trim()) {
-                if (invalidField === 'name') {
-                  setInvalidField(null);
-                  setError('');
-                }
-              }
-            }}
+            suggestions={textSuggestions?.payees ?? EMPTY_SUGGESTIONS}
+            onChange={(next) => { setPayee(next); clearNameErr(next, description); }}
           />
         </div>
         <div className="field">
           <label htmlFor={descId}>Description (optional)</label>
-          <input
+          <AutocompleteInput
             id={descId}
-            type="text"
-            className="input"
             placeholder="e.g. Monthly internet, Electric bill"
             maxLength={200}
             disabled={submitting || lockedAfterPartialCreate}
             aria-invalid={invalidField === 'name' ? 'true' : 'false'}
             aria-describedby={payeeDescHintId}
+            listboxLabel="Description suggestions"
             value={description}
-            onChange={(e) => {
-              const next = e.target.value;
-              setDescription(next);
-              if (payee.trim() || next.trim()) {
-                if (invalidField === 'name') {
-                  setInvalidField(null);
-                  setError('');
-                }
-              }
-            }}
+            suggestions={textSuggestions?.descriptions ?? EMPTY_SUGGESTIONS}
+            prioritized={prioritizedDescs}
+            onChange={(next) => { setDescription(next); clearNameErr(payee, next); }}
           />
         </div>
       </div>

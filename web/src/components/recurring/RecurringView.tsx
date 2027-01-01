@@ -9,6 +9,7 @@ import {
   groupRecurringByCadence,
   isDayOfMonthAnchored,
 } from '../../lib/recurring';
+import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 
@@ -22,6 +23,7 @@ interface RecurringViewProps {
   group: GroupDetailDTO;
   currentUserId: string;
   suggestedTags?: string[];
+  textSuggestions?: TextSuggestionsData;
   recurringRules: RecurringRuleDTO[];
   recurringLoading: boolean;
   recurringError: string;
@@ -36,6 +38,7 @@ export function RecurringView({
   group,
   currentUserId,
   suggestedTags = [],
+  textSuggestions,
   recurringRules,
   recurringLoading,
   recurringError,
@@ -307,6 +310,7 @@ export function RecurringView({
             groupCategories={group.categories}
             groupCategoryIcons={group.category_icons}
             suggestedTags={suggestedTags}
+            textSuggestions={textSuggestions}
             currentUserId={currentUserId}
             onCreated={() => {
               setCreateRecurringOpen(false);
