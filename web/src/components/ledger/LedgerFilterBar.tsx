@@ -2,7 +2,7 @@ import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDat
 import { formatSignedMinor } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
 import { LedgerActiveDateRangeBar, LedgerDateRangeControl } from './LedgerDateRangeControl';
-import { LedgerTagFilter } from './LedgerTagFilter';
+import { LedgerTagFilterControl } from './LedgerTagFilter';
 import { MAX_BULK_SELECT } from './ledgerFeedHelpers';
 
 interface LedgerFilterBarProps {
@@ -73,35 +73,6 @@ export function LedgerFilterBar({
   offline,
 }: LedgerFilterBarProps) {
   const showRightSlot = showOpenSumBadge || (bulkEditEnabled && visibleSelectableCount > 0);
-  const rightSlot = showRightSlot ? (
-    <>
-      {showOpenSumBadge && (
-        <span className="open-sum-badge tabular">
-          Open sum:{' '}
-          <span
-            className={
-              openCycleNetMinor > 0 ? 'tone-pos' : openCycleNetMinor < 0 ? 'tone-neg' : undefined
-            }
-          >
-            {formatSignedMinor(openCycleNetMinor, groupCurrency)}
-          </span>{' '}
-          {sumMatches ? '✓ matches balance' : '≠ check balance'}
-        </span>
-      )}
-      {bulkEditEnabled && visibleSelectableCount > 0 && (
-        <button
-          type="button"
-          className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
-          aria-pressed={selectionMode}
-          disabled={offline && !selectionMode}
-          title={offline && !selectionMode ? 'Requires an internet connection' : undefined}
-          onClick={onToggleSelectionMode}
-        >
-          {selectionMode ? 'Done' : 'Select'}
-        </button>
-      )}
-    </>
-  ) : undefined;
 
   return (
     <>
@@ -124,7 +95,7 @@ export function LedgerFilterBar({
           <select
             id="ledger-category-filter"
             aria-label="Filter by category"
-            className="input ledger-category-select"
+            className={`input ledger-category-select${activeCategory !== 'all' ? ' is-active' : ''}`}
             value={activeCategory}
             onChange={(e) => onCategoryChange(e.target.value)}
           >
@@ -135,6 +106,12 @@ export function LedgerFilterBar({
               </option>
             ))}
           </select>
+          <LedgerTagFilterControl
+            groupId={groupId}
+            activeTag={activeTag}
+            onTagChange={onTagChange}
+            availableTags={availableTags}
+          />
           {onChangeDateRange && (
             <LedgerDateRangeControl
               range={dateRange}
@@ -175,13 +152,41 @@ export function LedgerFilterBar({
             offline={offline}
           />
         )}
-        <LedgerTagFilter
-          groupId={groupId}
-          activeTag={activeTag}
-          onTagChange={onTagChange}
-          availableTags={availableTags}
-          rightSlot={rightSlot}
-        />
+        {showRightSlot && (
+          <div className="tag-row">
+            <div className="tag-row-right">
+              {showOpenSumBadge && (
+                <span className="open-sum-badge tabular">
+                  Open sum:{' '}
+                  <span
+                    className={
+                      openCycleNetMinor > 0
+                        ? 'tone-pos'
+                        : openCycleNetMinor < 0
+                          ? 'tone-neg'
+                          : undefined
+                    }
+                  >
+                    {formatSignedMinor(openCycleNetMinor, groupCurrency)}
+                  </span>{' '}
+                  {sumMatches ? '✓ matches balance' : '≠ check balance'}
+                </span>
+              )}
+              {bulkEditEnabled && visibleSelectableCount > 0 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
+                  aria-pressed={selectionMode}
+                  disabled={offline && !selectionMode}
+                  title={offline && !selectionMode ? 'Requires an internet connection' : undefined}
+                  onClick={onToggleSelectionMode}
+                >
+                  {selectionMode ? 'Done' : 'Select'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {bulkFeedback && !selectionMode && (

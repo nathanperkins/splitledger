@@ -1,25 +1,27 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
   filterLedgerTags,
   getEffectiveLedgerTags,
   shouldShowLedgerTagSearch,
 } from '../../lib/ledgerTagFilter';
+import { useAnchoredPopover } from './useAnchoredPopover';
 
-interface LedgerTagFilterProps {
+const TAG_PANEL_WIDTH = 340;
+const TAG_ESTIMATED_PANEL_HEIGHT = 280;
+
+interface LedgerTagFilterControlProps {
   groupId?: string;
   activeTag: string;
   onTagChange: (tag: string) => void;
   availableTags: string[];
-  rightSlot?: ReactNode;
 }
 
-export function LedgerTagFilter({
+export function LedgerTagFilterControl({
   groupId,
   activeTag,
   onTagChange,
   availableTags,
-  rightSlot,
-}: LedgerTagFilterProps) {
+}: LedgerTagFilterControlProps) {
   const effectiveTags = getEffectiveLedgerTags(availableTags, activeTag);
   const hasTags = effectiveTags.length > 0;
   const hasRealTags = getEffectiveLedgerTags(availableTags, 'all').length > 0;
@@ -28,23 +30,49 @@ export function LedgerTagFilter({
   const showSearch = shouldShowLedgerTagSearch(effectiveTags.length);
 
   const [lastGroupId, setLastGroupId] = useState(groupId);
-  const [tagsExpanded, setTagsExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
   const [tagSearch, setTagSearch] = useState('');
 
   if (lastGroupId !== groupId) {
     setLastGroupId(groupId);
-    setTagsExpanded(false);
+    setOpen(false);
     setTagSearch('');
   } else if (!showSearch && tagSearch !== '') {
     setTagSearch('');
   }
 
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const panelId = useId();
+  const popoverId = useId();
   const searchInputId = useId();
 
-  if (!hasTags && !rightSlot) {
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    setTagSearch('');
+  }, []);
+
+  const handleEscape = useCallback(
+    (event: KeyboardEvent) => {
+      if (document.activeElement === searchInputRef.current && tagSearch !== '') {
+        event.preventDefault();
+        event.stopPropagation();
+        setTagSearch('');
+        return true;
+      }
+      return false;
+    },
+    [tagSearch],
+  );
+
+  const { triggerRef, panelRef, panelStyle, closePopover } = useAnchoredPopover({
+    open,
+    onClose: handleClose,
+    panelWidth: TAG_PANEL_WIDTH,
+    estimatedPanelHeight: TAG_ESTIMATED_PANEL_HEIGHT,
+    repositionKey: `${tagSearch}|${effectiveTags.length}|${hasActiveTag}`,
+    onEscape: handleEscape,
+  });
+
+  if (!hasTags) {
     return null;
   }
 
@@ -58,77 +86,72 @@ export function LedgerTagFilter({
         ? `No tags matching “${activeSearch}”.`
         : `${filteredTags.length} of ${effectiveTags.length} tags`;
 
-  const handleToggle = () => {
-    if (tagsExpanded) {
-      setTagSearch('');
-      setTagsExpanded(false);
-    } else {
-      setTagsExpanded(true);
-    }
-  };
-
-  const handleClearActive = () => {
-    onTagChange('all');
-    if (hasRealTags && toggleRef.current) {
-      toggleRef.current.focus();
+  const focusAfterClear = () => {
+    if (hasRealTags && triggerRef.current) {
+      triggerRef.current.focus();
     } else {
       document.getElementById('ledger-search')?.focus();
     }
   };
 
-  const handlePanelKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Escape') {
-      return;
+  const handleSelect = (nextTag: string) => {
+    const isClearing = nextTag === 'all';
+    onTagChange(nextTag);
+    closePopover(!isClearing);
+    if (isClearing) {
+      focusAfterClear();
     }
-    if (document.activeElement === searchInputRef.current && tagSearch !== '') {
-      e.preventDefault();
-      setTagSearch('');
-      return;
-    }
-    e.preventDefault();
-    setTagSearch('');
-    setTagsExpanded(false);
-    toggleRef.current?.focus();
+  };
+
+  const handleClear = () => {
+    onTagChange('all');
+    closePopover(false);
+    focusAfterClear();
   };
 
   return (
-    <>
-      <div className="tag-row">
-        {hasTags && (
-          <div className="tag-row-left">
-            <button
-              ref={toggleRef}
-              type="button"
-              className={`chip tag-disclosure-btn${hasActiveTag ? ' has-active-tag' : ''}`}
-              aria-expanded={tagsExpanded}
-              aria-controls={tagsExpanded ? panelId : undefined}
-              onClick={handleToggle}
-            >
-              Tags ({effectiveTags.length}){' '}
-              <span className="tag-disclosure-caret" aria-hidden="true">
-                {tagsExpanded ? '▴' : '▾'}
-              </span>
-            </button>
+    <div className="ledger-tag-control">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`input ledger-filter-trigger ledger-tag-trigger${hasActiveTag ? ' is-active' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls={open ? popoverId : undefined}
+        aria-label={hasActiveTag ? `#${normalizedActiveTag}, tag filter` : undefined}
+        onClick={() => (open ? closePopover(false) : setOpen(true))}
+      >
+        <span className="ledger-filter-trigger-text">
+          {hasActiveTag ? `#${normalizedActiveTag}` : 'All tags'}
+        </span>
+        <svg
+          className="ledger-filter-caret"
+          width={10}
+          height={6}
+          viewBox="0 0 10 6"
+          aria-hidden="true"
+        >
+          <path d="M0 0.5L5 5.5L10 0.5Z" fill="currentColor" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          ref={panelRef}
+          id={popoverId}
+          role="dialog"
+          aria-label="Filter by tag"
+          className="ledger-tag-popover"
+          style={panelStyle}
+        >
+          <div className="ledger-tag-popover-head">
+            <span className="ledger-date-section-label">Tags ({effectiveTags.length})</span>
             {hasActiveTag && (
-              <button
-                type="button"
-                className="chip is-active tag-active-clear-chip"
-                aria-label={`#${normalizedActiveTag}, clear tag filter`}
-                onClick={handleClearActive}
-              >
-                #{normalizedActiveTag}{' '}
-                <span className="tag-clear-x" aria-hidden="true">
-                  ×
-                </span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleClear}>
+                Clear
               </button>
             )}
           </div>
-        )}
-        {rightSlot && <div className="tag-row-right">{rightSlot}</div>}
-      </div>
-
-      {hasTags && tagsExpanded && (
-        <div id={panelId} className="tag-disclosure-panel" onKeyDown={handlePanelKeyDown}>
           {showSearch && (
             <div className="tag-filter-search-row">
               <label htmlFor={searchInputId} className="visually-hidden">
@@ -156,7 +179,7 @@ export function LedgerTagFilter({
                 type="button"
                 className="chip"
                 aria-pressed={!hasActiveTag}
-                onClick={() => onTagChange('all')}
+                onClick={() => handleSelect('all')}
               >
                 #all
               </button>
@@ -167,7 +190,7 @@ export function LedgerTagFilter({
                 type="button"
                 className="chip"
                 aria-pressed={normalizedActiveTag === tag}
-                onClick={() => onTagChange(normalizedActiveTag === tag ? 'all' : tag)}
+                onClick={() => handleSelect(normalizedActiveTag === tag ? 'all' : tag)}
               >
                 #{tag}
               </button>
@@ -184,6 +207,6 @@ export function LedgerTagFilter({
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
