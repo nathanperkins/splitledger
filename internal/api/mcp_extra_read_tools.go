@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -558,20 +557,19 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 		// Strictly filter active expenses to caller's Section 7.6 visibility window
 		// so ZERO out-of-window payees, tags, or metadata keys ever leak.
 		visibleExps := make([]sqlc.Expense, 0, len(exps))
+		payeeRecords := make([]ledger.SuggestionRecord, 0, len(exps))
 		tagCounts := make(map[string]int)
 		metaKeyCounts := make(map[string]int)
-		type payeeStat struct {
-			canonical  string
-			count      int
-			latestDate string
-		}
-		payeeStats := make(map[string]*payeeStat)
 
 		for _, exp := range exps {
 			if !win.IsExpenseVisible(exp, splitsByExp[exp.ID]) {
 				continue
 			}
 			visibleExps = append(visibleExps, exp)
+			payeeRecords = append(payeeRecords, ledger.SuggestionRecord{
+				Payee: exp.Payee,
+				Date:  exp.ExpenseDate,
+			})
 			for _, tag := range ledger.NormalizeTags(parseTagsJSON(exp.TagsJson)) {
 				tagCounts[tag]++
 			}
@@ -579,20 +577,6 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 				trimmed := strings.TrimSpace(key)
 				if trimmed != "" {
 					metaKeyCounts[trimmed]++
-				}
-			}
-			p := strings.TrimSpace(exp.Payee)
-			if p != "" {
-				key := strings.ToLower(p)
-				st, ok := payeeStats[key]
-				if !ok {
-					st = &payeeStat{canonical: p, latestDate: exp.ExpenseDate}
-					payeeStats[key] = st
-				}
-				st.count++
-				if exp.ExpenseDate > st.latestDate {
-					st.latestDate = exp.ExpenseDate
-					st.canonical = p
 				}
 			}
 		}
@@ -607,26 +591,7 @@ func (s *server) mcpListSuggestions(ctx context.Context, _ *mcp.CallToolRequest,
 			}
 		}
 
-		payeeList := make([]*payeeStat, 0, len(payeeStats))
-		for _, st := range payeeStats {
-			payeeList = append(payeeList, st)
-		}
-		slices.SortFunc(payeeList, func(a, b *payeeStat) int {
-			if c := cmp.Compare(b.count, a.count); c != 0 {
-				return c
-			}
-			if a.latestDate != b.latestDate {
-				return strings.Compare(b.latestDate, a.latestDate)
-			}
-			return strings.Compare(strings.ToLower(a.canonical), strings.ToLower(b.canonical))
-		})
-		if len(payeeList) > maxGroupSuggestions {
-			payeeList = payeeList[:maxGroupSuggestions]
-		}
-		payees := make([]string, 0, len(payeeList))
-		for _, st := range payeeList {
-			payees = append(payees, st.canonical)
-		}
+		payees := ledger.RankPayees(payeeRecords, maxGroupSuggestions)
 
 		categories := parseGroupCategoriesJSON(group.CategoriesJson)
 		categoryIcons := parseGroupCategoryIconsJSON(group.CategoryIconsJson, categories)

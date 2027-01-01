@@ -493,3 +493,96 @@
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+
+/* Payee & Description autocomplete combobox */
+.autocomplete-field {
+  position: relative;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.autocomplete-field > input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.autocomplete-listbox {
+  position: absolute;
+  inset-block-start: calc(100% + 0.25rem);
+  inset-inline: 0;
+  z-index: 80;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-block-size: min(16rem, 45dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-modal);
+}
+
+.autocomplete-listbox.is-flipped-up {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + 0.25rem);
+}
+
+.autocomplete-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 2.25rem;
+  padding-block: 0.35rem;
+  padding-inline: 0.6rem;
+  border-radius: calc(var(--radius-sm) - 2px);
+  color: var(--color-text);
+  font-size: 0.875rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.autocomplete-option:hover,
+.autocomplete-option.is-active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.autocomplete-option.is-active {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.autocomplete-option-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.autocomplete-option-badge {
+  flex-shrink: 0;
+  padding-block: 0.1rem;
+  padding-inline: 0.45rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.autocomplete-option.is-active .autocomplete-option-badge {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  .autocomplete-option {
+    min-block-size: 2.75rem;
+    padding-block: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+}
+

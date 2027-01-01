@@ -1,4 +1,4 @@
-import { type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react';
+import { useMemo, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react';
 import {
   type EditPreviewResponse,
   type ExpenseDetailDTO,
@@ -18,7 +18,13 @@ import {
   SUPPORTED_CURRENCIES,
   type SupportedCurrency,
 } from '../../lib/money';
+import {
+  EMPTY_SUGGESTIONS,
+  lookupPayeeDescriptions,
+  type TextSuggestionsData,
+} from '../../lib/textSuggestions';
 import { EmojiField } from '../ui/EmojiPicker';
+import { AutocompleteInput } from './AutocompleteInput';
 import { FxRateFields, type useFxRate } from './FxRateFields';
 import { MetadataPairsEditor, type MetadataPairRow } from './MetadataPairsEditor';
 import {
@@ -41,6 +47,7 @@ interface ItemDetailEditFormProps {
   groupDefaultSplitLabel?: string;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
+  textSuggestions?: TextSuggestionsData;
   currentUserId: string;
   offline: boolean;
   saving: boolean;
@@ -104,6 +111,7 @@ export function ItemDetailEditForm({
   groupDefaultSplitLabel,
   suggestedTags,
   suggestedMetadataKeys,
+  textSuggestions,
   currentUserId,
   offline,
   saving,
@@ -154,6 +162,11 @@ export function ItemDetailEditForm({
   onSaveDraft,
   onRequestCancel,
 }: ItemDetailEditFormProps) {
+  const prioritizedDescriptions = useMemo(
+    () => lookupPayeeDescriptions(textSuggestions, editPayee),
+    [textSuggestions, editPayee],
+  );
+
   return (
     <form className="edit-panel" onSubmit={onSubmit}>
       <div className="flex-between">
@@ -195,17 +208,17 @@ export function ItemDetailEditForm({
       <div className="form-row-2">
         <div className="field">
           <label htmlFor="edit-payee">Payee (optional)</label>
-          <input
-            ref={editPayeeRef}
+          <AutocompleteInput
+            inputRef={editPayeeRef}
             id="edit-payee"
-            type="text"
-            className="input"
             maxLength={120}
             aria-invalid={editMissingName ? 'true' : 'false'}
+            aria-describedby="edit-payee-desc-hint"
+            listboxLabel="Payee suggestions"
             placeholder="e.g. Target, Blue Bottle"
             value={editPayee}
-            onChange={(e) => {
-              const next = e.target.value;
+            suggestions={textSuggestions?.payees ?? EMPTY_SUGGESTIONS}
+            onChange={(next) => {
               setEditPayee(next);
               if (next.trim() || editDesc.trim()) {
                 setEditMissingName(false);
@@ -218,16 +231,17 @@ export function ItemDetailEditForm({
         </div>
         <div className="field">
           <label htmlFor="edit-desc">Description (optional)</label>
-          <input
+          <AutocompleteInput
             id="edit-desc"
-            type="text"
-            className="input"
             maxLength={200}
             aria-invalid={editMissingName ? 'true' : 'false'}
+            aria-describedby="edit-payee-desc-hint"
+            listboxLabel="Description suggestions"
             placeholder="e.g. Ibuprofen & bandages"
             value={editDesc}
-            onChange={(e) => {
-              const next = e.target.value;
+            suggestions={textSuggestions?.descriptions ?? EMPTY_SUGGESTIONS}
+            prioritized={prioritizedDescriptions}
+            onChange={(next) => {
               setEditDesc(next);
               if (editPayee.trim() || next.trim()) {
                 setEditMissingName(false);
@@ -239,7 +253,7 @@ export function ItemDetailEditForm({
           />
         </div>
       </div>
-      <p className="hint" style={{ marginTop: '-0.5rem' }}>
+      <p id="edit-payee-desc-hint" className="hint" style={{ marginTop: '-0.5rem' }}>
         Enter a payee, a description, or both.
       </p>
       <div className="field">

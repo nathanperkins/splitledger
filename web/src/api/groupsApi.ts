@@ -112,6 +112,11 @@ export const groupsApi = {
       ...raw,
       tags: raw.tags ?? [],
       metadata_keys: raw.metadata_keys ?? [],
+      payees: raw.payees ?? [],
+      descriptions: raw.descriptions ?? [],
+      payee_descriptions: Object.fromEntries(
+        Object.entries(raw.payee_descriptions ?? {}).map(([k, v]) => [k, v ?? []]),
+      ),
     };
   },
 

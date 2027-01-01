@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type {
   ExpenseDetailDTO,
   GroupDetailDTO,
@@ -8,6 +8,7 @@ import type {
   UserDTO,
 } from '../../api/client';
 import type { LedgerDateRange } from '../../lib/ledgerDateRange';
+import { resolveTextSuggestions } from '../../lib/textSuggestions';
 import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
 import { LocalDraftsSection } from '../ledger/LocalDraftsSection';
@@ -170,6 +171,11 @@ export function AppMainContent({
   const { knownTags, knownCategories } = ledgerData;
   const hasSyncedGroup = Boolean(syncedGroup);
 
+  const textSuggestions = useMemo(
+    () => resolveTextSuggestions(syncedGroup?.id, groupSuggestions, syncedLedger),
+    [syncedGroup?.id, groupSuggestions, syncedLedger],
+  );
+
   // Warm ItemDetailView and AddRefundDialog chunks while online so drafting works offline.
   useEffect(() => {
     if (!hasSyncedGroup || isOffline) {
@@ -241,6 +247,7 @@ export function AppMainContent({
             suggestedMetadataKeys={
               groupSuggestions?.groupId === syncedGroup.id ? groupSuggestions.metadataKeys : []
             }
+            textSuggestions={textSuggestions}
             recurringRules={syncedRecurringRules}
             currentUserId={user.id}
             currentUserName={user.name}
@@ -577,6 +584,7 @@ export function AppMainContent({
                         ? groupSuggestions.metadataKeys
                         : []
                     }
+                    textSuggestions={textSuggestions}
                     onDraftsChanged={onBumpImportDrafts}
                     onCommitted={onBumpMutationRefresh}
                     onViewLedger={() => nav.switchTab('ledger')}
@@ -608,6 +616,7 @@ export function AppMainContent({
                         ? groupSuggestions.tags
                         : knownTags
                     }
+                    textSuggestions={textSuggestions}
                     recurringRules={syncedRecurringRules}
                     recurringLoading={recurringLoading}
                     recurringError={recurringError}

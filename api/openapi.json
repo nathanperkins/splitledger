@@ -4043,8 +4043,41 @@
             "readOnly": true,
             "type": "string"
           },
+          "descriptions": {
+            "description": "Distinct normalized descriptions from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200)",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "metadata_keys": {
             "description": "Distinct metadata keys used in non-deleted expenses, ranked by frequency then alphabetically (max 200)",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "payee_descriptions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "description": "Top descriptions grouped by canonical payee from non-deleted expenses and active recurring rules (max 10 per payee)",
+            "type": "object"
+          },
+          "payees": {
+            "description": "Distinct normalized payees from non-deleted expenses and active recurring rules, ranked by frequency descending, latest date descending, then alphabetically (max 200)",
             "items": {
               "type": "string"
             },
@@ -4066,7 +4099,10 @@
         },
         "required": [
           "tags",
-          "metadata_keys"
+          "metadata_keys",
+          "payees",
+          "descriptions",
+          "payee_descriptions"
         ],
         "type": "object"
       },

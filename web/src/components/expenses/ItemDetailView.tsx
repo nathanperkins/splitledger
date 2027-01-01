@@ -18,6 +18,7 @@ import {
   removeOfflineExpenseDetail,
   saveOfflineExpenseDetail,
 } from '../../lib/offlineExpenseCache';
+import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { CopyLinkButton } from '../ui/CopyLinkButton';
 import { buildDeleteExpenseDraftRecord } from './editExpenseDraftHelpers';
 import { ItemDetailDialogs } from './ItemDetailDialogs';
@@ -45,6 +46,7 @@ interface ItemDetailViewProps {
   groupDefaultSplitLabel?: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
+  textSuggestions?: TextSuggestionsData;
   recurringRules?: RecurringRuleDTO[];
   currentUserId: string;
   currentUserName: string;
@@ -85,6 +87,7 @@ export function ItemDetailView({
   groupDefaultSplitLabel,
   suggestedTags = [],
   suggestedMetadataKeys = [],
+  textSuggestions,
   recurringRules = [],
   currentUserId,
   currentUserName,
@@ -481,6 +484,7 @@ export function ItemDetailView({
             groupDefaultSplitLabel={groupDefaultSplitLabel}
             suggestedTags={suggestedTags}
             suggestedMetadataKeys={suggestedMetadataKeys}
+            textSuggestions={textSuggestions}
             currentUserId={currentUserId}
             offline={offline}
             saving={edit.saving}

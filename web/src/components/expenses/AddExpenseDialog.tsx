@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ExpenseDetailDTO, GroupDetailDTO } from '../../api/client';
 import { clearExpenseDraft } from '../../lib/expenseDraft';
 import {
@@ -10,10 +10,16 @@ import {
 } from '../../lib/money';
 import type { LocalExpenseDraft } from '../../lib/localDrafts';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
+import {
+  EMPTY_SUGGESTIONS,
+  lookupPayeeDescriptions,
+  type TextSuggestionsData,
+} from '../../lib/textSuggestions';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
 import { AddExpenseMoreOptions } from './AddExpenseMoreOptions';
+import { AutocompleteInput } from './AutocompleteInput';
 import { DuplicateWarningBanner, ReplaceExpenseConfirmPanel } from './DuplicateWarningBanner';
 import { FxRateFields } from './FxRateFields';
 import { useAddExpenseForm } from './useAddExpenseForm';
@@ -27,6 +33,7 @@ interface AddExpenseDialogProps {
   currentUserId: string;
   suggestedTags?: string[];
   suggestedMetadataKeys?: string[];
+  textSuggestions?: TextSuggestionsData;
   duplicateExpense?: ExpenseDetailDTO | null;
   editingQueuedItem?: QueuedExpenseItem | null;
   editingLocalDraft?: LocalExpenseDraft | null;
@@ -47,6 +54,7 @@ export function AddExpenseDialog({
   currentUserId,
   suggestedTags = [],
   suggestedMetadataKeys = [],
+  textSuggestions,
   duplicateExpense = null,
   editingQueuedItem = null,
   editingLocalDraft = null,
@@ -135,6 +143,7 @@ export function AddExpenseDialog({
             currentUserId={currentUserId}
             suggestedTags={suggestedTags}
             suggestedMetadataKeys={suggestedMetadataKeys}
+            textSuggestions={textSuggestions}
             duplicateExpense={duplicateExpense}
             editingQueuedItem={editingQueuedItem}
             editingLocalDraft={isEditingLocalDraft ? editingLocalDraft : null}
@@ -197,6 +206,7 @@ function AddExpenseForm({
   currentUserId,
   suggestedTags,
   suggestedMetadataKeys,
+  textSuggestions,
   duplicateExpense,
   editingQueuedItem,
   editingLocalDraft,
@@ -213,6 +223,7 @@ function AddExpenseForm({
   currentUserId: string;
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
+  textSuggestions?: TextSuggestionsData;
   duplicateExpense: ExpenseDetailDTO | null;
   editingQueuedItem: QueuedExpenseItem | null;
   editingLocalDraft: LocalExpenseDraft | null;
@@ -327,6 +338,11 @@ function AddExpenseForm({
     onCreated,
   });
 
+  const prioritizedDescriptions = useMemo(
+    () => lookupPayeeDescriptions(textSuggestions, form.payee),
+    [textSuggestions, form.payee],
+  );
+
   if (form.replaceState) {
     return (
       <ReplaceExpenseConfirmPanel
@@ -404,19 +420,18 @@ function AddExpenseForm({
       <div className="form-row-2">
         <div className="field">
           <label htmlFor="add-exp-payee">Payee (optional)</label>
-          <input
-            ref={form.payeeInputRef}
+          <AutocompleteInput
+            inputRef={form.payeeInputRef}
             id="add-exp-payee"
-            type="text"
-            className="input"
             placeholder="e.g. Target, Amazon, Blue Bottle"
             maxLength={120}
             data-initial-focus="true"
             aria-invalid={form.missingNameError ? 'true' : 'false'}
             aria-describedby="add-exp-payee-desc-hint"
+            listboxLabel="Payee suggestions"
             value={form.payee}
-            onChange={(e) => {
-              const next = e.target.value;
+            suggestions={textSuggestions?.payees ?? EMPTY_SUGGESTIONS}
+            onChange={(next) => {
               form.setPayee(next);
               if (next.trim() || form.description.trim()) {
                 form.setMissingNameError(false);
@@ -430,17 +445,17 @@ function AddExpenseForm({
 
         <div className="field">
           <label htmlFor="add-exp-desc">Description (optional)</label>
-          <input
+          <AutocompleteInput
             id="add-exp-desc"
-            type="text"
-            className="input"
             placeholder="e.g. Ibuprofen & bandages, Weekly groceries"
             maxLength={200}
             aria-invalid={form.missingNameError ? 'true' : 'false'}
             aria-describedby="add-exp-payee-desc-hint"
+            listboxLabel="Description suggestions"
             value={form.description}
-            onChange={(e) => {
-              const next = e.target.value;
+            suggestions={textSuggestions?.descriptions ?? EMPTY_SUGGESTIONS}
+            prioritized={prioritizedDescriptions}
+            onChange={(next) => {
               form.setDescription(next);
               if (form.payee.trim() || next.trim()) {
                 form.setMissingNameError(false);

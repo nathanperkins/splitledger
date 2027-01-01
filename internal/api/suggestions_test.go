@@ -47,6 +47,15 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 	if emptyResp.MetadataKeys == nil || len(emptyResp.MetadataKeys) != 0 {
 		t.Fatalf("expected non-nil empty metadata_keys, got %#v", emptyResp.MetadataKeys)
 	}
+	if emptyResp.Payees == nil || len(emptyResp.Payees) != 0 {
+		t.Fatalf("expected non-nil empty payees, got %#v", emptyResp.Payees)
+	}
+	if emptyResp.Descriptions == nil || len(emptyResp.Descriptions) != 0 {
+		t.Fatalf("expected non-nil empty descriptions, got %#v", emptyResp.Descriptions)
+	}
+	if emptyResp.PayeeDescriptions == nil || len(emptyResp.PayeeDescriptions) != 0 {
+		t.Fatalf("expected non-nil empty payee_descriptions, got %#v", emptyResp.PayeeDescriptions)
+	}
 
 	// 4. Seed active expenses, a soft-deleted expense, active & stopped recurring rules, and another group's expense.
 	createExp := func(groupID string, body map[string]any) api.ExpenseDetailDTO {
@@ -62,6 +71,13 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		return out
 	}
 
+	createExp(groupA.ID, map[string]any{
+		"payee":           "  trader  joe's ",
+		"description":     "Snacks run",
+		"expense_date":    "2026-12-05",
+		"amount_minor":    1500,
+		"paid_by_user_id": h.alex.ID,
+	})
 	createExp(groupA.ID, map[string]any{
 		"payee":           "Trader Joe's",
 		"description":     "Weekly groceries",
@@ -80,7 +96,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"tags":            []string{"groceries", "alpha"},
 		"metadata":        map[string]string{"order_id": "ORD-2", "receipt_ref": "R-2"},
 	})
-	// Soft-deleted expense — its unique tag and metadata key must be excluded.
+	// Soft-deleted expense — its unique tag, metadata key, payee, and description must be excluded.
 	deleted := createExp(groupA.ID, map[string]any{
 		"payee":           "Ghost Store",
 		"description":     "Should be deleted",
@@ -106,7 +122,7 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 		"metadata":        map[string]string{"other_group_key": "secret"},
 	})
 
-	// Active recurring rule (contributes tags: weekly, utilities) + stopped recurring rule (excluded).
+	// Active recurring rule (contributes tags: weekly, utilities; payee: Sonic Fiber) + stopped recurring rule (excluded).
 	activeRule := createExp(groupA.ID, map[string]any{
 		"payee":           "Sonic Fiber",
 		"description":     "Internet",
@@ -155,6 +171,33 @@ func TestGroupSuggestionsAPI(t *testing.T) {
 	if !slices.Equal(resp.MetadataKeys, wantMetaKeys) {
 		t.Fatalf("metadata_keys = %v, want %v", resp.MetadataKeys, wantMetaKeys)
 	}
+
+	// payees: Trader Joe's=2 (latest casing preserved, whitespace collapsed), Sonic Fiber=2 (expense + active rule), Costco=1
+	if slices.Contains(resp.Payees, "Ghost Store") || slices.Contains(resp.Payees, "Old Gym") || slices.Contains(resp.Payees, "Airbnb") {
+		t.Fatalf("excluded payee leaked into payees: %v", resp.Payees)
+	}
+	if len(resp.Payees) != 3 || !slices.Contains(resp.Payees, "Trader Joe's") || !slices.Contains(resp.Payees, "Sonic Fiber") || !slices.Contains(resp.Payees, "Costco") {
+		t.Fatalf("unexpected payees = %v", resp.Payees)
+	}
+	if resp.Payees[2] != "Costco" {
+		t.Fatalf("expected Costco (count=1) ranked last, got %v", resp.Payees)
+	}
+	if slices.Contains(resp.Descriptions, "Should be deleted") || slices.Contains(resp.Descriptions, "Stopped membership") || slices.Contains(resp.Descriptions, "Cabin") {
+		t.Fatalf("excluded description leaked into descriptions: %v", resp.Descriptions)
+	}
+	if len(resp.Descriptions) == 0 || resp.Descriptions[0] != "Internet" {
+		t.Fatalf("expected Internet (count=2) ranked first in descriptions, got %v", resp.Descriptions)
+	}
+	wantTJDescs := []string{"Weekly groceries", "Snacks run"}
+	if !slices.Equal(resp.PayeeDescriptions["Trader Joe's"], wantTJDescs) {
+		t.Fatalf("payee_descriptions[Trader Joe's] = %v, want %v", resp.PayeeDescriptions["Trader Joe's"], wantTJDescs)
+	}
+	if !slices.Equal(resp.PayeeDescriptions["Costco"], []string{"Bulk run"}) {
+		t.Fatalf("payee_descriptions[Costco] = %v, want [Bulk run]", resp.PayeeDescriptions["Costco"])
+	}
+	if !slices.Equal(resp.PayeeDescriptions["Sonic Fiber"], []string{"Internet"}) {
+		t.Fatalf("payee_descriptions[Sonic Fiber] = %v, want [Internet]", resp.PayeeDescriptions["Sonic Fiber"])
+	}
 }
 
 func TestGroupSuggestionsCap200(t *testing.T) {
@@ -180,8 +223,21 @@ func TestGroupSuggestionsCap200(t *testing.T) {
 				expense_date, amount_minor, currency, paid_by_user_id, split_mode,
 				created_by, created_at, updated_at
 			) VALUES (?, ?, 'Bulk', ?, '', 'Other', ?, ?, '2026-12-10', 1000, 'USD', ?, 'equal', ?, '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')
-		`, fmt.Sprintf("e_cap_%d", i), group.ID, fmt.Sprintf("Expense %d", i), string(tagsJSON), string(metaJSON), h.alex.ID, h.alex.ID); err != nil {
+		`, fmt.Sprintf("e_cap_%d", i), group.ID, fmt.Sprintf("Expense %02d", i), string(tagsJSON), string(metaJSON), h.alex.ID, h.alex.ID); err != nil {
 			t.Fatalf("insert expense %d: %v", i, err)
+		}
+	}
+
+	// Insert 210 additional distinct payees and descriptions so payees & descriptions exceed 200.
+	for i := range 210 {
+		if _, err := h.db.ExecContext(ctx, `
+			INSERT INTO expenses (
+				id, group_id, payee, description, icon, category, tags_json, metadata_json,
+				expense_date, amount_minor, currency, paid_by_user_id, split_mode,
+				created_by, created_at, updated_at
+			) VALUES (?, ?, ?, ?, '', 'Other', '[]', '{}', '2026-12-09', 500, 'USD', ?, 'equal', ?, '2026-12-09T00:00:00Z', '2026-12-09T00:00:00Z')
+		`, fmt.Sprintf("e_pd_cap_%d", i), group.ID, fmt.Sprintf("Payee-%03d", i), fmt.Sprintf("Desc-%03d", i), h.alex.ID, h.alex.ID); err != nil {
+			t.Fatalf("insert payee/desc cap expense %d: %v", i, err)
 		}
 	}
 
@@ -198,6 +254,18 @@ func TestGroupSuggestionsCap200(t *testing.T) {
 	}
 	if len(resp.MetadataKeys) != 200 {
 		t.Fatalf("len(metadata_keys) = %d, want 200", len(resp.MetadataKeys))
+	}
+	if len(resp.Payees) != 200 {
+		t.Fatalf("len(payees) = %d, want 200", len(resp.Payees))
+	}
+	if len(resp.Descriptions) != 200 {
+		t.Fatalf("len(descriptions) = %d, want 200", len(resp.Descriptions))
+	}
+	if resp.Payees[0] != "Bulk" {
+		t.Fatalf("expected Bulk (count=12) first in payees, got %q", resp.Payees[0])
+	}
+	if len(resp.PayeeDescriptions["Bulk"]) != 10 {
+		t.Fatalf("len(payee_descriptions[Bulk]) = %d, want 10", len(resp.PayeeDescriptions["Bulk"]))
 	}
 	if resp.Tags[0] != "tag-000" || resp.Tags[199] != "tag-199" {
 		t.Fatalf("unexpected tag bounds: first=%q last=%q", resp.Tags[0], resp.Tags[199])
