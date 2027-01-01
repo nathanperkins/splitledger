@@ -199,17 +199,22 @@ def run() -> None:
             expect(matching_card).not_to_contain_text("Trader Joe's")
             maybe_shot(page, shot_dir, "spending_slices_merchant_filtered.png", full_page=True)
 
-            # Clear merchant via button.
+            # Clear merchant via button -> bottom Matching Expenses card collapses by default.
             matching_card.get_by_role("button", name="Clear merchant").click()
             expect(costco_btn).to_have_attribute("aria-pressed", "false")
-            expect(page.get_by_role("article", name="Matching Expenses & Refunds")).to_have_count(0)
+            collapsed_matching = page.get_by_role("article", name="Matching Expenses & Refunds")
+            expect(collapsed_matching.get_by_role("button", name="Show expenses")).to_have_attribute(
+                "aria-expanded", "false"
+            )
 
             # Select Trader Joe's, then switch scope to My Share -> merchant filter clears automatically
             # and slices update to Alex's exact share ($580 shared / $150 personal, $500 fixed / $230 variable).
             rows.nth(1).click()
             expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
             page.get_by_role("group", name="Spending scope").get_by_role("button", name="My Share").click()
-            expect(page.get_by_role("article", name="Matching Expenses & Refunds")).to_have_count(0)
+            expect(collapsed_matching.get_by_role("button", name="Show expenses")).to_have_attribute(
+                "aria-expanded", "false"
+            )
             expect(merchants_card.get_by_role("button", name="Clear merchant")).to_have_count(0)
             expect(sp_card).to_contain_text("$580.00")
             expect(sp_card).to_contain_text("79%")

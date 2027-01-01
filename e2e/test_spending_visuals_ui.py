@@ -165,12 +165,14 @@ def run() -> None:
             expect(matching_card).to_contain_text("Oct dinner")
             expect(matching_card).not_to_contain_text("Oct groceries 1")
 
-            # Clear day restores unfiltered state and removes Clear day button.
+            # Clear day restores unfiltered state (collapsed bottom card) and removes Clear day button.
             clear_day_btn = matching_card.get_by_role("button", name="Clear day")
             clear_day_btn.click()
             expect(oct_10_btn).to_have_attribute("aria-pressed", "false")
             expect(clear_day_btn).to_have_count(0)
-            expect(page.get_by_role("article", name="Matching Expenses & Refunds")).to_have_count(0)
+            expect(
+                page.get_by_role("article", name="Matching Expenses & Refunds").get_by_role("button", name="Show expenses")
+            ).to_have_attribute("aria-expanded", "false")
 
             # Activate Groceries Donut slice via keyboard focus + Enter (avoid clicking center of hollow SVG circle).
             groceries_slice = donut_svg.get_by_role("button", name=re.compile(r"^Groceries:"))

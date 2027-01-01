@@ -184,6 +184,20 @@ export function buildActiveFilterLabel(params: {
   return parts.join(' · ');
 }
 
+export function buildUnfilteredMatchingLabel(
+  scope: SpendingScope,
+  effectiveInvolvedOnly: boolean,
+  sharedOnly: boolean,
+): string {
+  if (scope === 'my_share') {
+    return sharedOnly ? 'Your share · Shared only' : 'Your share';
+  }
+  if (effectiveInvolvedOnly) {
+    return sharedOnly ? 'Involving you · Shared only' : 'Involving you';
+  }
+  return sharedOnly ? 'Shared only' : 'All group spending';
+}
+
 export function getEmptyPeriodMessage(params: {
   isMyShare: boolean;
   sharedOnly: boolean;

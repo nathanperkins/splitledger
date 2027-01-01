@@ -126,12 +126,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             mpage.get_by_role("button", name="← Back to Ledger").click()
             expect(m_rec).to_be_visible()
 
-            # Mobile Spending view check (Export buttons only; Recurring Bills moved to Recurring tab)
+            # Mobile Spending view check (Export popover menu; Recurring Bills moved to Recurring tab)
             mpage.get_by_role("tab", name="Spending").click()
             expect(mpage.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             navigate_spending_to_month(mpage, "2026-12")
-            expect(mpage.get_by_role("button", name="Export CSV")).to_be_visible()
-            expect(mpage.get_by_role("button", name="Export JSON")).to_be_visible()
+            mpage.get_by_role("button", name="Export", exact=True).click()
+            m_export_menu = mpage.get_by_role("dialog", name="Export spending report")
+            expect(m_export_menu.get_by_role("button", name="Export CSV")).to_be_visible()
+            expect(m_export_menu.get_by_role("button", name="Export JSON")).to_be_visible()
+            mpage.keyboard.press("Escape")
+            expect(m_export_menu).to_be_hidden()
             expect(mpage.locator("#recurring-bills-section")).to_have_count(0)
             assert_no_horizontal_overflow(mpage, "mobile-spending-export")
 
@@ -325,16 +329,21 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             navigate_spending_to_month(page, export_ym)
             expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
-            csv_btn = page.get_by_role("button", name="Export CSV")
-            json_btn = page.get_by_role("button", name="Export JSON")
-            expect(csv_btn).to_be_visible()
-            expect(json_btn).to_be_visible()
+            def open_export_option(label: str) -> None:
+                page.get_by_role("button", name="Export", exact=True).click()
+                menu = page.get_by_role("dialog", name="Export spending report")
+                expect(menu).to_be_visible()
+                menu.get_by_role("button", name=label).click()
 
             assert_no_horizontal_overflow(page, "desktop-spending-export")
             maybe_shot(page, shot_dir, "desktop-spending-export-recurring.png", full_page=True)
 
-            # Open Export CSV confirmation dialog, check active filter summary & Group Settings note, then download scoped CSV
-            csv_btn.click()
+            # Open Export popover, verify Export CSV & JSON items, then open Export CSV confirmation dialog
+            page.get_by_role("button", name="Export", exact=True).click()
+            export_menu = page.get_by_role("dialog", name="Export spending report")
+            expect(export_menu.get_by_role("button", name="Export CSV")).to_be_visible()
+            expect(export_menu.get_by_role("button", name="Export JSON")).to_be_visible()
+            export_menu.get_by_role("button", name="Export CSV").click()
             export_csv_dialog = page.get_by_role("dialog", name="Export Spending CSV")
             expect(export_csv_dialog).to_be_visible()
             expect(export_csv_dialog).to_contain_text(export_ym)
@@ -387,7 +396,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             )
 
             # Open Export JSON confirmation dialog and download scoped SpendingReportExport JSON
-            json_btn.click()
+            open_export_option("Export JSON")
             export_json_dialog = page.get_by_role("dialog", name="Export Spending JSON")
             expect(export_json_dialog).to_be_visible()
             expect(export_json_dialog).to_contain_text(
@@ -424,7 +433,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert report["filters"]["scope"] == "group"
 
             # Follow "Go to Group Settings" from the Spending export dialog -> focuses Data & Backups heading
-            csv_btn.click()
+            open_export_option("Export CSV")
             export_csv_dialog = page.get_by_role("dialog", name="Export Spending CSV")
             expect(export_csv_dialog).to_be_visible()
             export_csv_dialog.get_by_role("button", name="Go to Group Settings").click()

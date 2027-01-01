@@ -1,12 +1,18 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import type { SpendingItemDTO } from '../../api/client';
 import { formatMinor } from '../../lib/money';
-import { formatSpendingItemsCount, type SpendingItemsTotals } from '../../lib/spending';
+import {
+  formatSpendingItemsCount,
+  paginateSpendingItems,
+  type SpendingItemsTotals,
+} from '../../lib/spending';
+import { SpendingPaginationNav } from './SpendingPaginationNav';
 
 interface SpendingTagsMatchingCardProps {
   selectedTagTitle: string;
   selectedCategory: string;
   sharedOnly: boolean;
+  isMyShare?: boolean;
   filteredItems: SpendingItemDTO[];
   filteredTotals: SpendingItemsTotals;
   groupCurrency: string;
@@ -17,13 +23,38 @@ export function SpendingTagsMatchingCard({
   selectedTagTitle,
   selectedCategory,
   sharedOnly,
+  isMyShare = false,
   filteredItems,
   filteredTotals,
   groupCurrency,
   renderItem,
 }: SpendingTagsMatchingCardProps) {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const resetKey = `${selectedTagTitle}|${selectedCategory}|${sharedOnly}|${isMyShare}|${filteredItems.length}`;
+  const [lastResetKey, setLastResetKey] = useState(resetKey);
+  const [page, setPage] = useState(1);
+
+  if (lastResetKey !== resetKey) {
+    setLastResetKey(resetKey);
+    setPage(1);
+  }
+
+  const paged = paginateSpendingItems(filteredItems, page);
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    const el = cardRef.current;
+    if (el && el.getBoundingClientRect().top < 0) {
+      const reduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <article
+      ref={cardRef}
       className="card stack-md spending-matching-card"
       aria-labelledby="spending-tags-items-heading"
     >
@@ -54,7 +85,18 @@ export function SpendingTagsMatchingCard({
             : `No expenses or refunds recorded under ${selectedTagTitle}.`}
         </p>
       ) : (
-        <div className="feed-list spending-match-list">{filteredItems.map(renderItem)}</div>
+        <>
+          <div className="feed-list spending-match-list">{paged.items.map(renderItem)}</div>
+          <SpendingPaginationNav
+            page={paged.page}
+            totalPages={paged.totalPages}
+            startIndex={paged.startIndex}
+            endIndex={paged.endIndex}
+            totalItems={paged.totalItems}
+            ariaLabel="Matching tag expenses pagination"
+            onPageChange={handlePageChange}
+          />
+        </>
       )}
     </article>
   );

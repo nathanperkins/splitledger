@@ -94,7 +94,7 @@ def run() -> None:
 
             # 2. Toggle 'Shared only' in My Share -> excludes Alex's personal $70 -> $50.00.
             shared_only_btn = expense_group.get_by_role("button", name="Shared only")
-            all_expenses_btn = expense_group.get_by_role("button", name="All expenses")
+            expect(shared_only_btn).to_have_attribute("aria-pressed", "false")
             shared_only_btn.click()
             expect(shared_only_btn).to_have_attribute("aria-pressed", "true")
             expect(page).to_have_url(re.compile(r"scope=my_share"))
@@ -103,15 +103,23 @@ def run() -> None:
             maybe_shot(page, shot_dir, "spending-my-share-shared-only.png", full_page=True)
 
             # 3. Verify Export CSV & Export JSON dialogs show 'Expenses: Shared only'.
-            page.get_by_role("button", name="Export CSV").click()
-            dialog = page.get_by_role("dialog")
+            export_trigger = page.get_by_role("button", name="Export", exact=True)
+            export_trigger.click()
+            export_menu = page.get_by_role("dialog", name="Export spending report")
+            expect(export_menu).to_be_visible()
+            export_menu.get_by_role("button", name="Export CSV").click()
+            dialog = page.get_by_role("dialog", name="Export Spending CSV")
             expect(dialog).to_be_visible()
             expect(dialog).to_contain_text("Expenses")
             expect(dialog).to_contain_text("Shared only")
             dialog.get_by_role("button", name="Cancel").click()
             expect(dialog).not_to_be_visible()
 
-            page.get_by_role("button", name="Export JSON").click()
+            export_trigger.click()
+            export_menu = page.get_by_role("dialog", name="Export spending report")
+            expect(export_menu).to_be_visible()
+            export_menu.get_by_role("button", name="Export JSON").click()
+            dialog = page.get_by_role("dialog", name="Export Spending JSON")
             expect(dialog).to_be_visible()
             expect(dialog).to_contain_text("Shared only")
             dialog.get_by_role("button", name="Cancel").click()
@@ -155,7 +163,7 @@ def run() -> None:
             expect(page.locator(".spending-matching-card")).to_contain_text("Shared only")
             maybe_shot(page, shot_dir, "spending-tags-shared-only.png", full_page=True)
 
-            # 8. Clear filters resets Shared only back to All expenses.
+            # 8. Clear filters resets Shared only back to unchecked.
             page.goto(
                 f"{base_url}/groups/{gid}/spending?month=2026-12&scope=my_share&shared_only=true",
                 wait_until="networkidle",
@@ -163,7 +171,9 @@ def run() -> None:
             clear_btn = page.get_by_role("button", name="Clear filters")
             expect(clear_btn).to_be_visible()
             clear_btn.click()
-            expect(all_expenses_btn).to_have_attribute("aria-pressed", "true")
+            expect(
+                page.get_by_role("group", name="Filter spending by expense type").get_by_role("button", name="Shared only")
+            ).to_have_attribute("aria-pressed", "false")
             expect(page).not_to_have_url(re.compile(r"shared_only=true"))
             expect(net_card).to_have_text("$120.00")
 

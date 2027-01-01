@@ -18,7 +18,6 @@ import {
   normalizeSpendingCategory,
   normalizeSpendingTag,
 } from '../../lib/spending';
-import { SpendingExpensesToggle } from './SpendingFilterCard';
 import { SpendingTagsMatchingCard } from './SpendingTagsMatchingCard';
 import { SpendingWrappedCard } from './SpendingWrappedCard';
 
@@ -29,7 +28,6 @@ interface SpendingTagsViewProps {
   currentUserId?: string;
   scope: SpendingScope;
   sharedOnly: boolean;
-  onChangeSharedOnly: (next: boolean) => void;
   activeTag: string;
   activeUntagged: boolean;
   onSelectTag: (tag: string) => void;
@@ -47,7 +45,6 @@ export function SpendingTagsView({
   currentUserId,
   scope,
   sharedOnly,
-  onChangeSharedOnly,
   activeTag,
   activeUntagged,
   onSelectTag,
@@ -239,9 +236,6 @@ export function SpendingTagsView({
 
   return (
     <div className="spending-tags-layout">
-      <div className="card spending-filters-card spending-tags-full">
-        <SpendingExpensesToggle sharedOnly={sharedOnly} onChangeSharedOnly={onChangeSharedOnly} />
-      </div>
       {error && (
         <div className="alert alert-danger spending-tags-alert" role="alert">
           {error}
@@ -776,6 +770,7 @@ export function SpendingTagsView({
                   selectedTagTitle={selectedTagTitle}
                   selectedCategory={selectedCategory}
                   sharedOnly={sharedOnly}
+                  isMyShare={isMyShare}
                   filteredItems={filteredItems}
                   filteredTotals={filteredTotals}
                   groupCurrency={groupCurrency}

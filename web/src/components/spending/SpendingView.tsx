@@ -7,7 +7,6 @@ import { SpendingBudgetsDialog } from './SpendingBudgetsDialog';
 import { SpendingBudgetsSection } from './SpendingBudgetsSection';
 import { SpendingCalendarHeatmap } from './SpendingCalendarHeatmap';
 import { SpendingExportDialog } from './SpendingExportDialog';
-import { SpendingFilterCard } from './SpendingFilterCard';
 import { SpendingHeaderCard } from './SpendingHeaderCard';
 import { SpendingInsightsStrip } from './SpendingInsightsStrip';
 import { SpendingMatchingItemRow, SpendingMatchingSection } from './SpendingMatchingSection';
@@ -139,6 +138,9 @@ export function SpendingView({
         : 'All-time gross spend minus confirmed linked refunds by tag'
     : getPeriodSubtitle(period, scope, sharedOnly);
 
+  const staleClass = `spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`;
+  const staleBusy = state.isStaleSummary ? true : undefined;
+
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
       <SpendingHeaderCard
@@ -150,6 +152,29 @@ export function SpendingView({
         onChangeViewMode={onChangeViewMode}
         scope={scope}
         onChangeScope={onChangeScope}
+        sharedOnly={sharedOnly}
+        onChangeSharedOnly={onChangeSharedOnly}
+        involvedOnly={involvedOnly}
+        onChangeInvolvedOnly={onChangeInvolvedOnly}
+        displayedCategories={state.displayedCategories}
+        activeCategory={activeCategory}
+        onSelectCategory={onSelectCategory}
+        showTagsFilterGroup={state.showTagsFilterGroup}
+        displayedTags={state.displayedTags}
+        activeTag={activeTag}
+        activeUntagged={activeUntagged}
+        showUntaggedChip={state.showUntaggedChip}
+        onSelectTag={onSelectTag}
+        onSelectUntagged={onSelectUntagged}
+        selectedDay={state.selectedDay}
+        onClearDay={() => state.handleSelectDay('')}
+        activeMerchantKey={state.activeMerchantKey}
+        selectedMerchantName={state.selectedMerchantName}
+        onClearMerchant={() => state.handleSelectMerchant('')}
+        hasActiveFilter={state.hasActiveFilter}
+        onClearAllFilters={state.handleClearAllFilters}
+        summary={summary}
+        summaryMatchesFilters={state.summaryMatchesFilters}
         period={period}
         onChangePeriod={onChangePeriod}
         periodLabel={state.periodLabel}
@@ -169,7 +194,6 @@ export function SpendingView({
           currentUserId={currentUserId}
           scope={scope}
           sharedOnly={sharedOnly}
-          onChangeSharedOnly={onChangeSharedOnly}
           activeTag={activeTag}
           activeUntagged={activeUntagged}
           onSelectTag={onSelectTag}
@@ -207,10 +231,7 @@ export function SpendingView({
               </p>
             </div>
           ) : state.showSummarySections && summary ? (
-            <div
-              className={`spending-stat-grid spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
-              aria-busy={state.isStaleSummary ? true : undefined}
-            >
+            <div className={`spending-stat-grid ${staleClass}`} aria-busy={staleBusy}>
               <article className="card spending-stat-card">
                 <div className="spending-stat-label">Gross Spend</div>
                 <div className="spending-stat-value mono tabular">
@@ -265,6 +286,50 @@ export function SpendingView({
             </div>
           ) : null}
 
+          {state.showSummarySections && summary && state.isEmptyPeriod && (
+            <div className={`empty-cycle ${staleClass}`} aria-busy={staleBusy}>
+              {getEmptyPeriodMessage({
+                isMyShare: state.isMyShare,
+                sharedOnly,
+                effectiveInvolvedOnly: state.effectiveInvolvedOnly,
+                hasBreakdownFilter: state.hasBreakdownFilter,
+                emptyContextLabel: state.emptyContextLabel,
+              })}
+            </div>
+          )}
+
+          {state.showSummarySections &&
+            summary &&
+            !state.isEmptyPeriod &&
+            state.hasBreakdownFilter && (
+              <div className={staleClass} aria-busy={staleBusy}>
+                <SpendingMatchingSection
+                  sectionRef={state.matchingSectionRef}
+                  activeFilterLabel={state.activeFilterLabel}
+                  periodLabel={state.periodLabel}
+                  selectedDay={state.selectedDay}
+                  activeMerchantKey={state.activeMerchantKey}
+                  matchingItems={state.matchingItems}
+                  matchingNetMinor={state.matchingNetMinor}
+                  groupCurrency={groupCurrency}
+                  groupCategoryIcons={groupCategoryIcons}
+                  currentUserId={currentUserId}
+                  isMyShare={state.isMyShare}
+                  period={period}
+                  summary={summary}
+                  loading={loading}
+                  merchantItemsLoading={state.merchantItemsLoading}
+                  merchantItemsError={state.merchantItemsError}
+                  error={error}
+                  paginationResetKey={state.paginationResetKey}
+                  onClearDay={() => state.handleSelectDay('')}
+                  onClearMerchant={() => state.handleSelectMerchant('')}
+                  onRetryMerchantItems={state.handleRetryMerchantItems}
+                  onOpenExpense={onOpenExpense}
+                />
+              </div>
+            )}
+
           {!isTagsView &&
             period === 'month' &&
             state.budgetsStatus &&
@@ -298,10 +363,7 @@ export function SpendingView({
             state.summaryMatchesPeriod &&
             (period === 'quarter' || period === 'year' || period === 'all_time') &&
             summary.wrapped && (
-              <div
-                className={`spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
-                aria-busy={state.isStaleSummary ? true : undefined}
-              >
+              <div className={staleClass} aria-busy={staleBusy}>
                 <SpendingWrappedCard
                   wrapped={summary.wrapped}
                   contextLabel={state.periodLabel}
@@ -314,6 +376,33 @@ export function SpendingView({
                 />
               </div>
             )}
+
+          {state.showSummarySections && summary && !state.isEmptyPeriod && (
+            <div className={`stack-md ${staleClass}`} aria-busy={staleBusy}>
+              <SpendingBreakdowns
+                summary={summary}
+                summaryMatchesPeriod={state.summaryMatchesPeriod}
+                summaryMatchesFilters={state.summaryMatchesFilters}
+                periodLabel={state.periodLabel}
+                groupCurrency={groupCurrency}
+                groupCategoryIcons={groupCategoryIcons}
+                isMyShare={state.isMyShare}
+                sortedCategories={state.sortedCategories}
+                catColorInfo={state.catColorInfo}
+                maxCatNet={state.maxCatNet}
+                activeCategory={activeCategory}
+                compositionMode={state.compositionMode}
+                onCompositionModeChange={state.setCompositionMode}
+                onBarSelectCategory={state.handleBarSelectCategory}
+                sortedTags={state.sortedTags}
+                maxTagNet={state.maxTagNet}
+                tagCountLabel={state.tagCountLabel}
+                activeTag={activeTag}
+                activeUntagged={activeUntagged}
+                onBarSelectTagItem={state.handleBarSelectTagItem}
+              />
+            </div>
+          )}
 
           <SpendingTrendsCard
             groupId={groupId}
@@ -339,12 +428,27 @@ export function SpendingView({
 
           {state.showSummarySections &&
             summary &&
+            !state.isEmptyPeriod &&
+            state.summaryMatchesFilters && (
+              <div className={staleClass} aria-busy={staleBusy}>
+                <SpendingSlicesCards
+                  sharedVsPersonal={summary.shared_vs_personal}
+                  fixedVsVariable={summary.fixed_vs_variable}
+                  topMerchants={summary.top_merchants}
+                  groupCurrency={groupCurrency}
+                  isMyShare={state.isMyShare}
+                  periodLabel={state.periodLabel}
+                  activeMerchantKey={state.activeMerchantKey}
+                  onSelectMerchant={state.handleSelectMerchant}
+                />
+              </div>
+            )}
+
+          {state.showSummarySections &&
+            summary &&
             state.summaryMatchesPeriod &&
             period === 'month' && (
-              <div
-                className={`spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
-                aria-busy={state.isStaleSummary ? true : undefined}
-              >
+              <div className={staleClass} aria-busy={staleBusy}>
                 <SpendingCalendarHeatmap
                   month={month}
                   dailyNet={summary.daily_net}
@@ -356,110 +460,41 @@ export function SpendingView({
               </div>
             )}
 
-          {state.showFilterCard && (
-            <SpendingFilterCard
-              scope={scope}
-              hasActiveFilter={state.hasActiveFilter}
-              involvedOnly={involvedOnly}
-              onChangeInvolvedOnly={onChangeInvolvedOnly}
-              sharedOnly={sharedOnly}
-              onChangeSharedOnly={onChangeSharedOnly}
-              displayedCategories={state.displayedCategories}
-              activeCategory={activeCategory}
-              onSelectCategory={onSelectCategory}
-              showTagsFilterGroup={state.showTagsFilterGroup}
-              displayedTags={state.displayedTags}
-              activeTag={activeTag}
-              activeUntagged={activeUntagged}
-              showUntaggedChip={state.showUntaggedChip}
-              onSelectTag={onSelectTag}
-              onSelectUntagged={onSelectUntagged}
-              onClearAllFilters={state.handleClearAllFilters}
-            />
-          )}
-
-          {state.showSummarySections && summary ? (
-            <div
-              className={`stack-md spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`}
-              aria-busy={state.isStaleSummary ? true : undefined}
-            >
-              {state.isEmptyPeriod ? (
-                <div className="empty-cycle">
-                  {getEmptyPeriodMessage({
-                    isMyShare: state.isMyShare,
-                    sharedOnly,
-                    effectiveInvolvedOnly: state.effectiveInvolvedOnly,
-                    hasBreakdownFilter: state.hasBreakdownFilter,
-                    emptyContextLabel: state.emptyContextLabel,
-                  })}
-                </div>
-              ) : (
-                <>
-                  {state.hasBreakdownFilter && (
-                    <SpendingMatchingSection
-                      sectionRef={state.matchingSectionRef}
-                      activeFilterLabel={state.activeFilterLabel}
-                      periodLabel={state.periodLabel}
-                      selectedDay={state.selectedDay}
-                      activeMerchantKey={state.activeMerchantKey}
-                      matchingItems={state.matchingItems}
-                      matchingNetMinor={state.matchingNetMinor}
-                      groupCurrency={groupCurrency}
-                      groupCategoryIcons={groupCategoryIcons}
-                      currentUserId={currentUserId}
-                      isMyShare={state.isMyShare}
-                      period={period}
-                      summary={summary}
-                      loading={loading}
-                      merchantItemsLoading={state.merchantItemsLoading}
-                      merchantItemsError={state.merchantItemsError}
-                      error={error}
-                      onClearDay={() => state.handleSelectDay('')}
-                      onClearMerchant={() => state.handleSelectMerchant('')}
-                      onRetryMerchantItems={state.handleRetryMerchantItems}
-                      onOpenExpense={onOpenExpense}
-                    />
-                  )}
-
-                  {state.summaryMatchesFilters && (
-                    <SpendingSlicesCards
-                      sharedVsPersonal={summary.shared_vs_personal}
-                      fixedVsVariable={summary.fixed_vs_variable}
-                      topMerchants={summary.top_merchants}
-                      groupCurrency={groupCurrency}
-                      isMyShare={state.isMyShare}
-                      periodLabel={state.periodLabel}
-                      activeMerchantKey={state.activeMerchantKey}
-                      onSelectMerchant={state.handleSelectMerchant}
-                    />
-                  )}
-
-                  <SpendingBreakdowns
-                    summary={summary}
-                    summaryMatchesPeriod={state.summaryMatchesPeriod}
-                    summaryMatchesFilters={state.summaryMatchesFilters}
-                    periodLabel={state.periodLabel}
-                    groupCurrency={groupCurrency}
-                    groupCategoryIcons={groupCategoryIcons}
-                    isMyShare={state.isMyShare}
-                    sortedCategories={state.sortedCategories}
-                    catColorInfo={state.catColorInfo}
-                    maxCatNet={state.maxCatNet}
-                    activeCategory={activeCategory}
-                    compositionMode={state.compositionMode}
-                    onCompositionModeChange={state.setCompositionMode}
-                    onBarSelectCategory={state.handleBarSelectCategory}
-                    sortedTags={state.sortedTags}
-                    maxTagNet={state.maxTagNet}
-                    tagCountLabel={state.tagCountLabel}
-                    activeTag={activeTag}
-                    activeUntagged={activeUntagged}
-                    onBarSelectTagItem={state.handleBarSelectTagItem}
-                  />
-                </>
-              )}
-            </div>
-          ) : null}
+          {state.showSummarySections &&
+            summary &&
+            !state.isEmptyPeriod &&
+            !state.hasBreakdownFilter &&
+            state.summaryMatchesFilters && (
+              <div className={staleClass} aria-busy={staleBusy}>
+                <SpendingMatchingSection
+                  sectionRef={state.matchingSectionRef}
+                  activeFilterLabel={state.unfilteredMatchingLabel}
+                  periodLabel={state.periodLabel}
+                  selectedDay={state.selectedDay}
+                  activeMerchantKey={state.activeMerchantKey}
+                  matchingItems={state.matchingItems}
+                  matchingNetMinor={state.matchingNetMinor}
+                  groupCurrency={groupCurrency}
+                  groupCategoryIcons={groupCategoryIcons}
+                  currentUserId={currentUserId}
+                  isMyShare={state.isMyShare}
+                  period={period}
+                  summary={summary}
+                  loading={loading}
+                  merchantItemsLoading={state.merchantItemsLoading}
+                  merchantItemsError={state.merchantItemsError}
+                  error={error}
+                  collapsible={true}
+                  expanded={state.manualMatchingExpanded}
+                  onToggleExpanded={state.handleToggleMatchingExpanded}
+                  paginationResetKey={state.paginationResetKey}
+                  onClearDay={() => state.handleSelectDay('')}
+                  onClearMerchant={() => state.handleSelectMerchant('')}
+                  onRetryMerchantItems={state.handleRetryMerchantItems}
+                  onOpenExpense={onOpenExpense}
+                />
+              </div>
+            )}
         </>
       )}
 

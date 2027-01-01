@@ -21,6 +21,49 @@ export const SPENDING_VIEW_MODE_OPTIONS: readonly { value: SpendingViewMode; lab
   { value: 'tags', label: 'Tags' },
 ];
 
+export const SPENDING_ITEMS_PAGE_SIZE = 20;
+
+export interface SpendingItemsPage<T> {
+  items: T[];
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+export function paginateSpendingItems<T>(
+  items: readonly T[],
+  page: number,
+  pageSize: number = SPENDING_ITEMS_PAGE_SIZE,
+): SpendingItemsPage<T> {
+  const safePageSize =
+    Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : SPENDING_ITEMS_PAGE_SIZE;
+  const totalItems = items.length;
+  if (totalItems === 0) {
+    return {
+      items: [],
+      page: 1,
+      totalPages: 1,
+      totalItems: 0,
+      startIndex: 0,
+      endIndex: 0,
+    };
+  }
+  const totalPages = Math.ceil(totalItems / safePageSize);
+  const safePage = Number.isFinite(page) ? Math.min(totalPages, Math.max(1, Math.floor(page))) : 1;
+  const offset = (safePage - 1) * safePageSize;
+  const slice = items.slice(offset, offset + safePageSize);
+  return {
+    items: slice,
+    page: safePage,
+    totalPages,
+    totalItems,
+    startIndex: offset + 1,
+    endIndex: offset + slice.length,
+  };
+}
+
 export interface SpendingItemsTotals {
   expenseCount: number;
   refundCount: number;

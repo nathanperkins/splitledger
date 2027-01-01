@@ -18,6 +18,7 @@ import {
 import type { CompositionChartMode } from './SpendingCompositionChart';
 import {
   buildActiveFilterLabel,
+  buildUnfilteredMatchingLabel,
   formatTagCountLabel,
   getActivePeriodKey,
   getPeriodHeadingLabel,
@@ -167,6 +168,31 @@ export function useSpendingViewState({
   const hasBreakdownFilter = Boolean(
     activeCategory || activeTag || activeUntagged || activeMerchantKey || selectedDay,
   );
+  const matchingExpandResetKey = JSON.stringify([
+    groupId ?? '',
+    viewMode,
+    period,
+    activePeriodKey,
+    scope,
+    effectiveInvolvedOnly,
+    sharedOnly,
+    hasBreakdownFilter,
+  ]);
+  const [lastMatchingExpandResetKey, setLastMatchingExpandResetKey] =
+    useState(matchingExpandResetKey);
+  const [manualMatchingExpanded, setManualMatchingExpanded] = useState(false);
+  if (lastMatchingExpandResetKey !== matchingExpandResetKey) {
+    setLastMatchingExpandResetKey(matchingExpandResetKey);
+    setManualMatchingExpanded(false);
+  }
+  const isMatchingExpanded = hasBreakdownFilter || manualMatchingExpanded;
+  const paginationResetKey = JSON.stringify([
+    merchantFetchKey,
+    activeMerchantKey,
+    selectedDay,
+    isMatchingExpanded,
+  ]);
+
   const hasActiveFilter = Boolean(
     activeCategory ||
     activeTag ||
@@ -209,15 +235,15 @@ export function useSpendingViewState({
     summary.month === activePeriodKey,
   );
   const summaryHasItems = summaryMatchesFilters && Array.isArray(summary?.items);
-  const needMerchantItemsFetch =
+  const needItemsFetch =
     viewMode === 'periods' &&
     Boolean(groupId) &&
-    Boolean(activeMerchantKey || selectedDay) &&
+    isMatchingExpanded &&
     summaryMatchesFilters &&
     !summaryHasItems;
 
   useEffect(() => {
-    if (!needMerchantItemsFetch || !groupId) {
+    if (!needItemsFetch || !groupId) {
       setMerchantItemsLoading(false);
       setMerchantItemsError('');
       return;
@@ -287,7 +313,7 @@ export function useSpendingViewState({
       });
     return () => controller.abort();
   }, [
-    needMerchantItemsFetch,
+    needItemsFetch,
     groupId,
     merchantItemsState?.key,
     merchantFetchKey,
@@ -313,7 +339,7 @@ export function useSpendingViewState({
 
   const baseMatchingItems = summaryHasItems
     ? (summary?.items ?? null)
-    : (activeMerchantKey || selectedDay) && merchantItemsState?.key === merchantFetchKey
+    : isMatchingExpanded && merchantItemsState?.key === merchantFetchKey
       ? merchantItemsState.items
       : null;
 
@@ -341,7 +367,6 @@ export function useSpendingViewState({
     summary.gross_spend_minor === 0 &&
     summary.confirmed_refunds_minor === 0 &&
     summary.pending_refunds_minor === 0;
-  const showFilterCard = summary !== null || hasActiveFilter || Boolean(error) || loading;
 
   useEffect(() => {
     if (!hasBreakdownFilter || !pendingScrollToMatchingRef.current) {
@@ -473,6 +498,10 @@ export function useSpendingViewState({
     setBudgetsRefreshTick((n) => n + 1);
   };
 
+  const handleToggleMatchingExpanded = () => {
+    setManualMatchingExpanded((prev) => !prev);
+  };
+
   const activeFilterLabel = buildActiveFilterLabel({
     isMyShare,
     sharedOnly,
@@ -486,6 +515,11 @@ export function useSpendingViewState({
     summaryMatchesFilters,
     summary,
   });
+  const unfilteredMatchingLabel = buildUnfilteredMatchingLabel(
+    scope,
+    effectiveInvolvedOnly,
+    sharedOnly,
+  );
 
   const showSummarySections = Boolean(summary && (summaryMatchesFilters || !error));
   const isStaleSummary = !summaryMatchesFilters && loading;
@@ -508,6 +542,9 @@ export function useSpendingViewState({
     setTrendChartMode,
     selectedDay,
     activeMerchantKey,
+    selectedMerchantName,
+    manualMatchingExpanded,
+    paginationResetKey,
     merchantItemsLoading,
     merchantItemsError,
     matchingSectionRef,
@@ -534,8 +571,8 @@ export function useSpendingViewState({
     matchingItems,
     matchingNetMinor,
     isEmptyPeriod,
-    showFilterCard,
     activeFilterLabel,
+    unfilteredMatchingLabel,
     showSummarySections,
     isStaleSummary,
     emptyContextLabel,
@@ -547,6 +584,7 @@ export function useSpendingViewState({
     handlePrevPeriod,
     handleNextPeriod,
     handleRetryMerchantItems,
+    handleToggleMatchingExpanded,
     handleBudgetsSaved,
     handleBudgetsCleared,
   };
