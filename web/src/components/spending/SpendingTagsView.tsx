@@ -14,12 +14,12 @@ import {
   computeSpendingItemsTotals,
   filterSpendingItemsByCategory,
   formatSpendingDateSpan,
-  formatSpendingItemsCount,
   formatSpendingTagCounts,
   normalizeSpendingCategory,
   normalizeSpendingTag,
 } from '../../lib/spending';
 import { SpendingExpensesToggle } from './SpendingFilterCard';
+import { SpendingTagsMatchingCard } from './SpendingTagsMatchingCard';
 import { SpendingWrappedCard } from './SpendingWrappedCard';
 
 interface SpendingTagsViewProps {
@@ -41,9 +41,21 @@ interface SpendingTagsViewProps {
 }
 
 export function SpendingTagsView({
-  groupId, groupCurrency = 'USD', categoryIcons, currentUserId, scope, sharedOnly,
-  onChangeSharedOnly, activeTag, activeUntagged, onSelectTag, onSelectUntagged,
-  onAutoSelectTag, onOpenExpense, refreshTick, renderItem,
+  groupId,
+  groupCurrency = 'USD',
+  categoryIcons,
+  currentUserId,
+  scope,
+  sharedOnly,
+  onChangeSharedOnly,
+  activeTag,
+  activeUntagged,
+  onSelectTag,
+  onSelectUntagged,
+  onAutoSelectTag,
+  onOpenExpense,
+  refreshTick,
+  renderItem,
 }: SpendingTagsViewProps) {
   const [data, setData] = useState<SpendingTagsResponseDTO | null>(null);
   const [loading, setLoading] = useState(false);
@@ -73,7 +85,10 @@ export function SpendingTagsView({
     const isSilentRefresh = hasDataRef.current && lastTagsQueryKeyRef.current === requestKey;
     lastTagsQueryKeyRef.current = requestKey;
     const controller = new AbortController();
-    if (!isSilentRefresh) { setLoading(true); setError(''); }
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setError('');
+    }
     const normalizedTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
     api
       .getSpendingTags(
@@ -112,7 +127,17 @@ export function SpendingTagsView({
         }
       });
     return () => controller.abort();
-  }, [groupId, scope, sharedOnly, activeTag, activeUntagged, refreshTick, onAutoSelectTag, onSelectTag, onSelectUntagged]);
+  }, [
+    groupId,
+    scope,
+    sharedOnly,
+    activeTag,
+    activeUntagged,
+    refreshTick,
+    onAutoSelectTag,
+    onSelectTag,
+    onSelectUntagged,
+  ]);
 
   const normalizedActiveTag = activeUntagged ? '' : normalizeSpendingTag(activeTag);
   const hasSelection = Boolean(activeUntagged || normalizedActiveTag);
@@ -135,7 +160,9 @@ export function SpendingTagsView({
     const raw = searchQuery.trim().replace(/^#+/, '').toLowerCase();
     if (!raw) return tagsList;
     return tagsList.filter((item) =>
-      item.untagged ? 'no tag'.includes(raw) || 'untagged'.includes(raw) : item.tag.toLowerCase().includes(raw),
+      item.untagged
+        ? 'no tag'.includes(raw) || 'untagged'.includes(raw)
+        : item.tag.toLowerCase().includes(raw),
     );
   }, [tagsList, searchQuery]);
 
@@ -745,42 +772,15 @@ export function SpendingTagsView({
                   </p>
                 </article>
 
-                <article
-                  className="card stack-md spending-matching-card"
-                  aria-labelledby="spending-tags-items-heading"
-                >
-                  <div className="spending-matching-header">
-                    <div>
-                      <h3 id="spending-tags-items-heading" className="history-heading">
-                        Matching Expenses &amp; Refunds
-                      </h3>
-                      <p className="card-meta" style={{ margin: '0.15rem 0 0' }}>
-                        {selectedTagTitle}
-                        {selectedCategory ? ` · ${selectedCategory}` : ''}
-                        {' · All-Time'}
-                        {sharedOnly ? ' · Shared only' : ''}
-                      </p>
-                    </div>
-                    <div className="spending-matching-summary mono tabular">
-                      <span className="hint">{formatSpendingItemsCount(filteredItems)}</span>
-                      <strong className={filteredTotals.netMinor < 0 ? 'tone-pos' : undefined}>
-                        Net {formatMinor(filteredTotals.netMinor, groupCurrency)}
-                      </strong>
-                    </div>
-                  </div>
-
-                  {filteredItems.length === 0 ? (
-                    <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
-                      {selectedCategory
-                        ? `No expenses or refunds match ${selectedCategory} under ${selectedTagTitle}.`
-                        : `No expenses or refunds recorded under ${selectedTagTitle}.`}
-                    </p>
-                  ) : (
-                    <div className="feed-list spending-match-list">
-                      {filteredItems.map(renderItem)}
-                    </div>
-                  )}
-                </article>
+                <SpendingTagsMatchingCard
+                  selectedTagTitle={selectedTagTitle}
+                  selectedCategory={selectedCategory}
+                  sharedOnly={sharedOnly}
+                  filteredItems={filteredItems}
+                  filteredTotals={filteredTotals}
+                  groupCurrency={groupCurrency}
+                  renderItem={renderItem}
+                />
               </>
             ) : null}
           </div>
