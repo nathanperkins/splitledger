@@ -204,6 +204,7 @@ export function LedgerFeed({
   return (
     <div className="stack-md">
       <LedgerFilterBar
+        groupId={effectiveGroupId}
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
         activeCategory={activeCategory}
