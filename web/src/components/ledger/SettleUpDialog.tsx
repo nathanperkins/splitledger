@@ -1,14 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   api,
-  ApiError,
   type CreateSettlementInput,
   type GroupDetailDTO,
   type LedgerResponse,
-  type VenmoLinkResponse,
 } from '../../api/client';
 import { todayPlainDate } from '../../lib/dates';
 import type { LocalSettlementDraft } from '../../lib/localDrafts';
+import { evaluateVenmoHandoffBalance, type PendingVenmoHandoff } from '../../lib/venmoHandoff';
 import {
   convertMinorWithRate,
   currencyInputMode,
@@ -31,6 +30,7 @@ import {
   findPairBalanceMinor,
   SettlementDraftBanner,
 } from './settlementDraftHelpers';
+import { useVenmoLaunchState, VenmoPaymentSection } from './VenmoPaymentSection';
 
 interface SettleUpDialogProps {
   open: boolean;
@@ -42,6 +42,8 @@ interface SettleUpDialogProps {
   offline?: boolean;
   snapshotSavedAt?: string | null;
   draft?: LocalSettlementDraft | null;
+  initialHandoff?: PendingVenmoHandoff | null;
+  onVenmoLaunched?: (handoff: PendingVenmoHandoff) => void;
   onSaveDraft?: (draft: LocalSettlementDraft) => { ok: true } | { ok: false; error: string } | void;
   onDraftPosted?: (draftId: string) => void;
 }
@@ -56,6 +58,8 @@ export function SettleUpDialog({
   offline = false,
   snapshotSavedAt = null,
   draft = null,
+  initialHandoff = null,
+  onVenmoLaunched,
   onSaveDraft,
   onDraftPosted,
 }: SettleUpDialogProps) {
@@ -108,6 +112,8 @@ export function SettleUpDialog({
           offline={offline}
           snapshotSavedAt={snapshotSavedAt}
           draft={draft}
+          initialHandoff={initialHandoff}
+          onVenmoLaunched={onVenmoLaunched}
           onSaveDraft={
             onSaveDraft
               ? (nextDraft) => {
@@ -154,6 +160,8 @@ function SettleUpForm({
   offline,
   snapshotSavedAt,
   draft,
+  initialHandoff,
+  onVenmoLaunched,
   onSaveDraft,
   onDraftPosted,
   onDirtyChange,
@@ -167,6 +175,8 @@ function SettleUpForm({
   offline: boolean;
   snapshotSavedAt: string | null;
   draft: LocalSettlementDraft | null;
+  initialHandoff: PendingVenmoHandoff | null;
+  onVenmoLaunched?: (handoff: PendingVenmoHandoff) => void;
   onSaveDraft?: (draft: LocalSettlementDraft) => { ok: true } | { ok: false; error: string } | void;
   onDraftPosted?: (draftId: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -184,17 +194,28 @@ function SettleUpForm({
   const fallbackOther =
     group.members.find((m) => m.id !== currentUserId)?.id ?? group.members[0]?.id ?? '';
   const draftPayload = draft?.payload ?? null;
+  const handoffSeed = !draftPayload ? initialHandoff : null;
   const draftCurrency = draftPayload
     ? normalizeCurrency(draftPayload.currency ?? groupCurrency)
     : null;
 
   const [fromUserId, setFromUserId] = useState(
-    () => draftPayload?.from_user_id ?? defaultTransfer?.from_user_id ?? currentUserId,
+    () =>
+      draftPayload?.from_user_id ??
+      handoffSeed?.fromUserId ??
+      defaultTransfer?.from_user_id ??
+      currentUserId,
   );
   const [toUserId, setToUserId] = useState(
-    () => draftPayload?.to_user_id ?? defaultTransfer?.to_user_id ?? fallbackOther,
+    () =>
+      draftPayload?.to_user_id ??
+      handoffSeed?.toUserId ??
+      defaultTransfer?.to_user_id ??
+      fallbackOther,
   );
-  const [currency, setCurrency] = useState<SupportedCurrency>(() => draftCurrency ?? groupCurrency);
+  const [currency, setCurrency] = useState<SupportedCurrency>(
+    () => draftCurrency ?? handoffSeed?.currency ?? groupCurrency,
+  );
   const [manualRate, setManualRate] = useState(() => draftPayload?.fx_rate ?? '');
   const [fetchRateOnSync, setFetchRateOnSync] = useState(() =>
     Boolean(
@@ -211,23 +232,26 @@ function SettleUpForm({
         ? minorToInputValue(draftPayload.amount_minor, draftCurrency)
         : '';
     }
+    if (handoffSeed && handoffSeed.amountMinor > 0) {
+      return minorToInputValue(handoffSeed.amountMinor, handoffSeed.currency);
+    }
     return minorToInputValue(
       defaultTransfer?.amount_minor ?? (Math.abs(ledger.your_balance_minor) || 0),
       groupCurrency,
     );
   });
-  const [amountTouched, setAmountTouched] = useState(() => Boolean(draftPayload));
+  const [amountTouched, setAmountTouched] = useState(() => Boolean(draftPayload || handoffSeed));
 
   const venmoAllowed = groupCurrency === 'USD' && currency === 'USD';
   const [method, setMethod] = useState<'venmo' | 'zelle' | 'cash' | 'bank'>(
     () => draftPayload?.method ?? (groupCurrency === 'USD' ? 'venmo' : 'zelle'),
   );
   const [settledDate, setSettledDate] = useState(
-    () => draftPayload?.settled_date ?? todayPlainDate(),
+    () => draftPayload?.settled_date ?? handoffSeed?.settledDate ?? todayPlainDate(),
   );
-  const [note, setNote] = useState(() => draftPayload?.note ?? `${group.name} settle up`);
-  const [venmoLink, setVenmoLink] = useState<VenmoLinkResponse | null>(null);
-  const [venmoErr, setVenmoErr] = useState('');
+  const [note, setNote] = useState(
+    () => draftPayload?.note ?? handoffSeed?.note ?? `${group.name} settle up`,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -298,8 +322,6 @@ function SettleUpForm({
   useEffect(() => {
     if (!venmoAllowed && method === 'venmo') {
       setMethod('zelle');
-      setVenmoLink(null);
-      setVenmoErr('');
     }
   }, [venmoAllowed, method]);
 
@@ -344,68 +366,22 @@ function SettleUpForm({
       : null
     : parsedAmountMinor;
 
-  useEffect(() => {
-    setVenmoLink(null);
-    setVenmoErr('');
-    if (
-      offline ||
-      !venmoAllowed ||
-      method !== 'venmo' ||
-      !toUserId ||
-      amountMinor <= 0 ||
-      fromUserId !== currentUserId
-    ) {
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      api
-        .getVenmoLink(group.id, { toUserId, amountMinor, note }, controller.signal)
-        .then((res) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          const validMobile = res.mobile_deep_link.startsWith('venmo://paycharge?');
-          let validDesktop = false;
-          try {
-            const parsed = new URL(res.desktop_url);
-            validDesktop = parsed.protocol === 'https:' && parsed.hostname === 'venmo.com';
-          } catch {
-            validDesktop = false;
-          }
-          if (!validMobile || !validDesktop) {
-            setVenmoLink(null);
-            setVenmoErr('Returned Venmo link failed safety validation.');
-            return;
-          }
-          setVenmoLink(res);
-          setVenmoErr('');
-        })
-        .catch((err) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          setVenmoLink(null);
-          setVenmoErr(
-            err instanceof ApiError ? err.message : 'Venmo link unavailable for this recipient.',
-          );
-        });
-    }, 180);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [
+  const venmoLaunch = useVenmoLaunchState({
     offline,
     venmoAllowed,
-    group.id,
+    initialHandoff,
+    isDraft: Boolean(draft),
     method,
     fromUserId,
     toUserId,
     amountMinor,
-    note,
+    groupId: group.id,
     currentUserId,
-  ]);
+    settledDate,
+    note,
+    draftId: draft?.id ?? initialHandoff?.draftId,
+    onVenmoLaunched,
+  });
 
   const handleCurrencyChange = (nextCurrency: SupportedCurrency) => {
     setCurrency(nextCurrency);
@@ -511,8 +487,9 @@ function SettleUpForm({
     setSubmitting(true);
     try {
       await api.createSettlement(group.id, body);
-      if (draft) {
-        onDraftPosted?.(draft.id);
+      const postedDraftId = draft?.id ?? initialHandoff?.draftId;
+      if (postedDraftId) {
+        onDraftPosted?.(postedDraftId);
       }
       onSettled();
     } catch (err) {
@@ -523,12 +500,33 @@ function SettleUpForm({
   };
 
   const livePairBalanceMinor = findPairBalanceMinor(ledger, fromUserId, toUserId);
+  const handoffBalanceStatus =
+    !draft && initialHandoff
+      ? evaluateVenmoHandoffBalance(
+          initialHandoff,
+          findPairBalanceMinor(ledger, initialHandoff.fromUserId, initialHandoff.toUserId),
+        )
+      : null;
 
   return (
     <form className="form-stack" onSubmit={handleSubmit}>
       {error && (
         <div className="alert alert-danger" role="alert">
           {error}
+        </div>
+      )}
+
+      {handoffBalanceStatus?.alreadySettled && initialHandoff && (
+        <div className="alert alert-warn" role="status">
+          Your balance with {initialHandoff.recipientName} is already settled — dismiss this
+          reminder instead of recording a duplicate payment.
+        </div>
+      )}
+      {handoffBalanceStatus?.balanceChanged && initialHandoff && (
+        <div className="alert alert-warn" role="status">
+          Your current balance with {initialHandoff.recipientName} is now{' '}
+          <strong>{formatMinor(handoffBalanceStatus.liveOwedMinor, 'USD')}</strong> (was{' '}
+          <strong>{formatMinor(initialHandoff.amountMinor, 'USD')}</strong> when you opened Venmo).
         </div>
       )}
 
@@ -738,40 +736,15 @@ function SettleUpForm({
       </div>
 
       {!offline && venmoAllowed && method === 'venmo' && fromUserId === currentUserId && (
-        <div className="venmo-box">
-          {venmoLink ? (
-            <>
-              <div style={{ fontSize: '0.82rem' }}>
-                Ready to pay <strong>{venmoLink.recipient_name}</strong> (
-                <span className="mono">@{venmoLink.handle}</span>){' '}
-                <strong className="mono tabular">{venmoLink.amount_formatted}</strong>
-              </div>
-              <div className="venmo-links">
-                <a className="btn btn-primary btn-sm" href={venmoLink.mobile_deep_link}>
-                  Open Venmo App
-                </a>
-                <a
-                  className="btn btn-sm"
-                  href={venmoLink.desktop_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Open Venmo Web ↗
-                </a>
-              </div>
-              <span className="hint">
-                After completing payment in Venmo, click{' '}
-                {draft ? 'Post Settlement' : 'Mark as Settled'} below.
-              </span>
-            </>
-          ) : venmoErr ? (
-            <div className="alert alert-warn" style={{ margin: 0 }}>
-              {venmoErr} You can still record the payment manually below.
-            </div>
-          ) : (
-            <span className="hint">Preparing Venmo payment link…</span>
-          )}
-        </div>
+        <VenmoPaymentSection
+          venmoLink={venmoLaunch.venmoLink}
+          venmoErr={venmoLaunch.venmoErr}
+          isDraft={Boolean(draft)}
+          launchedChannel={venmoLaunch.launchedChannel}
+          returnedFromVenmo={venmoLaunch.returnedFromVenmo}
+          alreadySettled={Boolean(handoffBalanceStatus?.alreadySettled)}
+          onLaunch={venmoLaunch.handleLaunch}
+        />
       )}
 
       <div className="form-actions">

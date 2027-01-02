@@ -78,6 +78,7 @@ export function App() {
     notificationBadges,
     offlineSync,
     localDrafts,
+    venmoHandoff,
     spendingNav,
     shareIntake,
     secondaryData,
@@ -341,6 +342,7 @@ export function App() {
         actions={actions}
         offlineSync={offlineSync}
         localDrafts={localDrafts}
+        venmoHandoff={venmoHandoff}
         onOpenDateRangeInSpending={handleOpenLedgerRangeInSpending}
         onOpenNewGroup={() => dialogs.setNewGroupOpen(true)}
         onOpenAddExpense={() => {
@@ -351,6 +353,7 @@ export function App() {
         onOpenScanReceipt={dialogs.openScanReceipt}
         onOpenSettleUp={() => {
           localDrafts.setActiveSettlementDraft(null);
+          venmoHandoff.clearDialogHandoff();
           dialogs.setSettleUpOpen(true);
         }}
         onOpenInvitePartner={() => dialogs.setInvitePartnerOpen(true)}
@@ -402,6 +405,7 @@ export function App() {
         actions={actions}
         dialogs={dialogs}
         localDrafts={localDrafts}
+        venmoHandoff={venmoHandoff}
         onCloseScanReceipt={() => {
           dialogs.setScanReceiptOpen(false);
           setSharedReceiptFiles(undefined);

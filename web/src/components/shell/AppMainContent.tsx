@@ -15,6 +15,8 @@ import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
 import { LocalDraftsSection } from '../ledger/LocalDraftsSection';
 import { PendingSyncSection } from '../ledger/PendingSyncSection';
+import { findPairBalanceMinor } from '../ledger/settlementDraftHelpers';
+import { VenmoReturnBanner } from '../ledger/VenmoReturnBanner';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
 import { AppTabBar } from './AppShellChrome';
 import type { ActiveTab } from './shellHelpers';
@@ -25,6 +27,7 @@ import type { useLedgerData } from './useLedgerData';
 import type { useLocalDrafts } from './useLocalDrafts';
 import type { useOfflineSync } from './useOfflineSync';
 import type { useSpendingNavigation } from './useSpendingNavigation';
+import type { useVenmoHandoff } from './useVenmoHandoff';
 
 const itemDetailViewLazy = createLazyModule(() =>
   import('../expenses/ItemDetailView').then((m) => ({ default: m.ItemDetailView })),
@@ -101,6 +104,7 @@ interface AppMainContentProps {
   actions: ReturnType<typeof useGroupActions>;
   offlineSync: ReturnType<typeof useOfflineSync>;
   localDrafts: ReturnType<typeof useLocalDrafts>;
+  venmoHandoff: ReturnType<typeof useVenmoHandoff>;
   onOpenNewGroup: () => void;
   onOpenAddExpense: () => void;
   onOpenScanReceipt: () => void;
@@ -153,6 +157,7 @@ export function AppMainContent({
   actions,
   offlineSync,
   localDrafts,
+  venmoHandoff,
   onOpenNewGroup,
   onOpenAddExpense,
   onOpenScanReceipt,
@@ -382,6 +387,26 @@ export function AppMainContent({
 
           {tab === 'ledger' ? (
             <div id="panel-ledger" role="tabpanel" aria-labelledby="tab-ledger">
+              {!isOffline &&
+                activeGroupCurrency === 'USD' &&
+                syncedGroup &&
+                syncedLedger &&
+                venmoHandoff.pendingHandoff &&
+                venmoHandoff.pendingHandoff.fromUserId === user.id && (
+                  <VenmoReturnBanner
+                    handoff={venmoHandoff.pendingHandoff}
+                    livePairBalanceMinor={findPairBalanceMinor(
+                      syncedLedger,
+                      venmoHandoff.pendingHandoff.fromUserId,
+                      venmoHandoff.pendingHandoff.toUserId,
+                    )}
+                    settling={venmoHandoff.settling}
+                    error={venmoHandoff.settleError}
+                    onOneTapSettle={() => void venmoHandoff.handleOneTapSettle()}
+                    onEditDetails={venmoHandoff.openEditHandoff}
+                    onDismiss={venmoHandoff.dismissHandoff}
+                  />
+                )}
               {syncedGroup && activeGroupQueuedItems.length > 0 && (
                 <PendingSyncSection
                   items={activeGroupQueuedItems}

@@ -22,6 +22,7 @@ import { ModalDialog } from '../ui/ModalDialog';
 import type { useGroupActions } from './useGroupActions';
 import type { useLocalDrafts } from './useLocalDrafts';
 import type { useShellDialogs } from './useShellDialogs';
+import type { useVenmoHandoff } from './useVenmoHandoff';
 
 const scanReceiptDialogLazy = createLazyModule(() =>
   import('../receipts/ScanReceiptDialog').then((m) => ({ default: m.ScanReceiptDialog })),
@@ -71,6 +72,7 @@ interface AppDialogsProps {
   actions: ReturnType<typeof useGroupActions>;
   dialogs: ReturnType<typeof useShellDialogs>;
   localDrafts: ReturnType<typeof useLocalDrafts>;
+  venmoHandoff: ReturnType<typeof useVenmoHandoff>;
   onCloseScanReceipt: () => void;
   onSelectGroupInScanDialog: (groupId: string) => void;
   sharedReceiptFiles: File[] | undefined;
@@ -107,6 +109,7 @@ export function AppDialogs({
   actions,
   dialogs,
   localDrafts,
+  venmoHandoff,
   onCloseScanReceipt,
   onSelectGroupInScanDialog,
   sharedReceiptFiles,
@@ -266,14 +269,19 @@ export function AppDialogs({
               onReset={settleUpDialogLazy.reset}
               onCloseDialog={() => {
                 localDrafts.setActiveSettlementDraft(null);
+                venmoHandoff.clearDialogHandoff();
                 setSettleUpOpen(false);
               }}
             >
               <SettleUpDialog
-                key={localDrafts.activeSettlementDraft?.id ?? 'new-settlement'}
+                key={
+                  localDrafts.activeSettlementDraft?.id ??
+                  (venmoHandoff.activeHandoffForDialog ? 'venmo-handoff' : 'new-settlement')
+                }
                 open={settleUpOpen}
                 onClose={() => {
                   localDrafts.setActiveSettlementDraft(null);
+                  venmoHandoff.clearDialogHandoff();
                   setSettleUpOpen(false);
                 }}
                 group={syncedGroup}
@@ -282,10 +290,15 @@ export function AppDialogs({
                 offline={isOffline}
                 snapshotSavedAt={offlineSnapshotSavedAt}
                 draft={localDrafts.activeSettlementDraft}
+                initialHandoff={
+                  localDrafts.activeSettlementDraft ? null : venmoHandoff.activeHandoffForDialog
+                }
+                onVenmoLaunched={venmoHandoff.recordHandoff}
                 onSaveDraft={localDrafts.handleSaveDraft}
                 onDraftPosted={localDrafts.handleDraftPosted}
                 onSettled={() => {
                   localDrafts.setActiveSettlementDraft(null);
+                  venmoHandoff.clearHandoffForActiveGroup();
                   onSettled();
                 }}
               />

@@ -32,6 +32,7 @@ import { usePopStateSync } from './usePopStateSync';
 import { useShareIntake } from './useShareIntake';
 import { useShellDialogs } from './useShellDialogs';
 import { useSpendingNavigation } from './useSpendingNavigation';
+import { useVenmoHandoff } from './useVenmoHandoff';
 
 export function useAppShell() {
   const [initialRoute] = useState<AppRoute>(() => readInitialRoute());
@@ -305,6 +306,19 @@ export function useAppShell() {
     onDraftMutatedOnline: bumpMutationRefresh,
   });
 
+  const { setActiveSettlementDraft, handleDraftPosted } = localDrafts;
+  const { resetGroupDialogs, closeAllShellDialogs, setSettleUpOpen } = dialogs;
+  const venmoHandoff = useVenmoHandoff({
+    currentUserId,
+    activeGroupId,
+    onOpenSettleUpDialog: useCallback(() => {
+      setActiveSettlementDraft(null);
+      setSettleUpOpen(true);
+    }, [setActiveSettlementDraft, setSettleUpOpen]),
+    onDraftPosted: handleDraftPosted,
+    onSettled: bumpMutationRefresh,
+  });
+
   const { resetSpendingFilters } = spendingNav;
   const { resetDetailNavigationState } = nav;
   const { resetLedgerDataState } = ledgerData;
@@ -312,8 +326,8 @@ export function useAppShell() {
   const { resetGroupActionState, setStopConfirmTarget, setSkipConfirmTarget, setSkipConfirmError } =
     actions;
   const { setSharedReceiptFiles } = shareIntake;
-  const { resetGroupDialogs, closeAllShellDialogs } = dialogs;
   const { clearAllActiveReviews: clearLocalDraftReviews } = localDrafts;
+  const { clearDialogHandoff } = venmoHandoff;
 
   const resetGroupViewState = useCallback(
     (opts?: { preserveScanReceipt?: boolean }) => {
@@ -326,12 +340,14 @@ export function useAppShell() {
       resetGroupActionState();
       resetGroupDialogs(preserveScan);
       clearLocalDraftReviews();
+      clearDialogHandoff();
       if (!preserveScan) setSharedReceiptFiles(undefined);
       resetLedgerDataState();
       setPendingLiveUpdate(false);
       setInlineEditActive(false);
     },
     [
+      clearDialogHandoff,
       clearLocalDraftReviews,
       resetDetailNavigationState,
       resetGroupActionState,
@@ -349,8 +365,9 @@ export function useAppShell() {
   const closeAllShellDialogsForLogout = useCallback(() => {
     closeAllShellDialogs();
     clearLocalDraftReviews();
+    clearDialogHandoff();
     setMaintenanceDialogOpenRef.current(false);
-  }, [clearLocalDraftReviews, closeAllShellDialogs]);
+  }, [clearDialogHandoff, clearLocalDraftReviews, closeAllShellDialogs]);
 
   const handleBlockedNonAdmin = useCallback(() => {
     switchSeqRef.current += 1;
@@ -693,6 +710,7 @@ export function useAppShell() {
     notificationBadges,
     offlineSync,
     localDrafts,
+    venmoHandoff,
     spendingNav,
     shareIntake,
     secondaryData,
