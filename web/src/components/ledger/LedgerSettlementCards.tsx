@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type {
   AdjustmentDTO,
   RecurringRuleDTO,
@@ -23,7 +24,7 @@ import {
   formatSettlementSummary,
 } from './ledgerFeedHelpers';
 
-export function RecurringSuggestionCard({
+export const RecurringSuggestionCard = memo(function RecurringSuggestionCard({
   rule,
   currency,
   categoryIcons,
@@ -95,9 +96,9 @@ export function RecurringSuggestionCard({
       </button>
     </article>
   );
-}
+});
 
-export function AdjustmentCard({
+export const AdjustmentCard = memo(function AdjustmentCard({
   adj,
   groupCurrency,
   groupCategoryIcons,
@@ -186,9 +187,9 @@ export function AdjustmentCard({
       </button>
     </article>
   );
-}
+});
 
-export function SettledAdjustmentCard({
+export const SettledAdjustmentCard = memo(function SettledAdjustmentCard({
   adj,
   groupCurrency,
   groupCategoryIcons,
@@ -274,9 +275,9 @@ export function SettledAdjustmentCard({
       </button>
     </article>
   );
-}
+});
 
-export function OpenSettlementCard({
+export const OpenSettlementCard = memo(function OpenSettlementCard({
   settlement: st,
   groupCurrency,
   currentUserId,
@@ -349,9 +350,9 @@ export function OpenSettlementCard({
       </div>
     </article>
   );
-}
+});
 
-export function SettledSettlementCard({
+export const SettledSettlementCard = memo(function SettledSettlementCard({
   settlement: st,
   groupCurrency,
   currentUserId,
@@ -417,9 +418,9 @@ export function SettledSettlementCard({
       </div>
     </article>
   );
-}
+});
 
-export function SettlementLine({
+export const SettlementLine = memo(function SettlementLine({
   cp,
   isLatest,
   currentUserId,
@@ -456,4 +457,4 @@ export function SettlementLine({
       <div className="settlement-divider" aria-hidden="true" />
     </div>
   );
-}
+});

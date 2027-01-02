@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   deterministicAvatarColor,
   safeGooglePhotoUrl,
@@ -28,7 +28,7 @@ export type AvatarSize = 'sm' | 'md' | 'lg';
  * When rendered inline beside a user's visible name, leave `decorative` true (default)
  * so assistive tech does not announce the name twice. When standalone, pass `decorative={false}`.
  */
-export function UserAvatar({
+export const UserAvatar = memo(function UserAvatar({
   user,
   size = 'md',
   decorative = true,
@@ -111,4 +111,4 @@ export function UserAvatar({
       <span className="user-avatar-initials">{userInitials(user.name)}</span>
     </span>
   );
-}
+});

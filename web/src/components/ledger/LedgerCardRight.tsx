@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AdjustmentDTO } from '../../api/client';
 import { formatMinor, formatSignedMinor } from '../../lib/money';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -10,7 +11,7 @@ export interface LedgerCardSummaryContext {
   resolveAvatarUser: AvatarUserResolver;
 }
 
-export function AdjustmentCardRight({
+export const AdjustmentCardRight = memo(function AdjustmentCardRight({
   adj,
   groupCurrency,
   currentUserId,
@@ -60,9 +61,9 @@ export function AdjustmentCardRight({
       )}
     </div>
   );
-}
+});
 
-export function ExpenseCardRight({
+export const ExpenseCardRight = memo(function ExpenseCardRight({
   paidByUserId,
   paidByName,
   totalMinor,
@@ -125,9 +126,9 @@ export function ExpenseCardRight({
       )}
     </div>
   );
-}
+});
 
-export function PaymentCardRight({
+export const PaymentCardRight = memo(function PaymentCardRight({
   fromUserId,
   fromName,
   toUserId,
@@ -199,9 +200,9 @@ export function PaymentCardRight({
       ) : null}
     </div>
   );
-}
+});
 
-export function RefundCardRight({
+export const RefundCardRight = memo(function RefundCardRight({
   receivedByUserId,
   receivedByName,
   amountMinor,
@@ -275,4 +276,4 @@ export function RefundCardRight({
       )}
     </div>
   );
-}
+});

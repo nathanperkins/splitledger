@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import type {
   BulkUpdateExpensesResult,
   GroupMemberDTO,
@@ -8,22 +9,23 @@ import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDat
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
 import { createLazyModule, LazyBoundary } from '../ui/LazyBoundary';
+import { LedgerBulkActionBar } from './LedgerBulkActionBar';
+import { ChronologicalLedgerView, LedgerViewMismatchState } from './LedgerChronologicalView';
 import type { LedgerEntryCardContext } from './LedgerEntryCards';
-
-const bulkEditDialogLazy = createLazyModule(() =>
-  import('../expenses/BulkEditDialog').then((m) => ({ default: m.BulkEditDialog })),
-);
-
-const BulkEditDialog = bulkEditDialogLazy.Component;
 import { LedgerFilterBar } from './LedgerFilterBar';
 import {
   buildChronologicalTimeline,
   buildOpenTimeline,
   groupSettledByCheckpoint,
 } from './ledgerFeedHelpers';
-import { ChronologicalLedgerView, LedgerViewMismatchState } from './LedgerChronologicalView';
 import { GroupedLedgerView } from './LedgerGroupedView';
 import { useLedgerBulkSelection } from './useLedgerBulkSelection';
+
+const bulkEditDialogLazy = createLazyModule(() =>
+  import('../expenses/BulkEditDialog').then((m) => ({ default: m.BulkEditDialog })),
+);
+
+const BulkEditDialog = bulkEditDialogLazy.Component;
 
 interface LedgerFeedProps {
   groupId?: string;
@@ -55,6 +57,8 @@ interface LedgerFeedProps {
   availableMetadataKeys?: string[];
   recurringRules?: RecurringRuleDTO[];
   onBulkEdited?: (result: BulkUpdateExpensesResult) => void;
+  onSelectionModeChange?: (active: boolean) => void;
+  onEnsureSettledVisible?: () => void;
   ledgerView?: LedgerViewMode;
   onChangeLedgerView?: (view: LedgerViewMode) => void;
   dateRange?: LedgerDateRange;
@@ -106,6 +110,8 @@ export function LedgerFeed({
   availableMetadataKeys = [],
   recurringRules = [],
   onBulkEdited,
+  onSelectionModeChange,
+  onEnsureSettledVisible,
   ledgerView = 'grouped',
   onChangeLedgerView,
   dateRange = ALL_LEDGER_DATE_RANGE,
@@ -136,21 +142,60 @@ export function LedgerFeed({
   const loadedView: LedgerViewMode = ledger.view === 'chronological' ? 'chronological' : 'grouped';
   const viewMismatch = loadedView !== ledgerView;
   const bulkEditEnabled = Boolean(effectiveGroupId && onBulkEdited);
+  const hasSettledHistory = ledger.settled_count > 0 || ledger.checkpoints.length > 0;
+  const filterSignature = useMemo(
+    () =>
+      JSON.stringify([
+        searchQuery.trim(),
+        [...activeCategories].map((c) => c.toLowerCase()).sort(),
+        [...excludedCategories].map((c) => c.toLowerCase()).sort(),
+        [...activeTags].sort(),
+        [...excludedTags].sort(),
+        activeUntagged,
+        excludedUntagged,
+        dateRange,
+      ]),
+    [
+      searchQuery,
+      activeCategories,
+      excludedCategories,
+      activeTags,
+      excludedTags,
+      activeUntagged,
+      excludedUntagged,
+      dateRange,
+    ],
+  );
 
   const bulk = useLedgerBulkSelection({
+    currentUserId,
     effectiveGroupId,
     ledger,
     showSettled,
+    settledLoading,
+    chronologicalLoading,
+    hasSettledHistory,
     isChronological,
     viewMismatch,
+    filterSignature,
     offline,
     onBulkEdited,
+    onSelectionModeChange,
+    onEnsureSettledVisible,
   });
+
+  const { setBulkFeedback, setBulkEditOpen } = bulk;
+  const handleDismissBulkFeedback = useCallback(() => setBulkFeedback(''), [setBulkFeedback]);
+  const handleOpenBulkEdit = useCallback(() => setBulkEditOpen(true), [setBulkEditOpen]);
+  const handleCloseBulkEdit = useCallback(() => setBulkEditOpen(false), [setBulkEditOpen]);
 
   const groupCurrency = normalizeCurrency(ledger.currency);
   const zeroStr = formatMinor(0, groupCurrency);
-  const memberNames = Object.fromEntries(members.map((m) => [m.id, m.name]));
-  const membersById = Object.fromEntries(members.map((m) => [m.id, m]));
+  const memberNames = useMemo(
+    () => Object.fromEntries(members.map((m) => [m.id, m.name])),
+    [members],
+  );
+  const membersById = useMemo(() => Object.fromEntries(members.map((m) => [m.id, m])), [members]);
   const sumMatches = ledger.open_cycle_net_minor === ledger.your_balance_minor;
   const hasOpenItems =
     ledger.due_recurring.length > 0 ||
@@ -160,15 +205,36 @@ export function LedgerFeed({
     ledger.open_settlements.length > 0;
   const latestCP = ledger.latest_checkpoint;
 
-  const resolveAvatarUser = (userId: string, fallbackName: string) =>
-    membersById[userId] ?? {
-      id: userId,
-      name: fallbackName || memberNames[userId] || 'Member',
+  const resolveAvatarUser = useMemo(() => {
+    const fallbackCache = new Map<string, { id: string; name: string }>();
+    return (userId: string, fallbackName: string) => {
+      const existing = membersById[userId];
+      if (existing) {
+        return existing;
+      }
+      const name = fallbackName || memberNames[userId] || 'Member';
+      const cacheKey = `${userId}\0${name}`;
+      let cached = fallbackCache.get(cacheKey);
+      if (!cached) {
+        cached = { id: userId, name };
+        fallbackCache.set(cacheKey, cached);
+      }
+      return cached;
     };
+  }, [membersById, memberNames]);
 
-  const openTimeline = buildOpenTimeline(ledger.open_expenses, ledger.open_refunds);
-  const currentCycleOpenTimeline = openTimeline.filter((entry) => !entry.item.is_backdated);
-  const backdatedOpenTimeline = openTimeline.filter((entry) => entry.item.is_backdated);
+  const openTimeline = useMemo(
+    () => buildOpenTimeline(ledger.open_expenses, ledger.open_refunds),
+    [ledger.open_expenses, ledger.open_refunds],
+  );
+  const currentCycleOpenTimeline = useMemo(
+    () => openTimeline.filter((entry) => !entry.item.is_backdated),
+    [openTimeline],
+  );
+  const backdatedOpenTimeline = useMemo(
+    () => openTimeline.filter((entry) => entry.item.is_backdated),
+    [openTimeline],
+  );
 
   const hasFilter =
     searchQuery.trim() !== '' ||
@@ -180,9 +246,11 @@ export function LedgerFeed({
     excludedUntagged ||
     dateRange.kind !== 'all';
 
-  const settledHistory = groupSettledByCheckpoint(ledger, hasFilter);
+  const settledHistory = useMemo(
+    () => groupSettledByCheckpoint(ledger, hasFilter),
+    [ledger, hasFilter],
+  );
 
-  const hasSettledHistory = ledger.settled_count > 0 || ledger.checkpoints.length > 0;
   const showOpenSumBadge =
     hasFilter ||
     hasOpenItems ||
@@ -205,26 +273,47 @@ export function LedgerFeed({
   const hideSettledLabel =
     ledger.settled_count > 0 ? 'Hide settled items ▴' : 'Hide settled history ▴';
 
-  const chronologicalTimeline =
-    isChronological && !viewMismatch ? buildChronologicalTimeline(ledger) : [];
+  const chronologicalTimeline = useMemo(
+    () => (isChronological && !viewMismatch ? buildChronologicalTimeline(ledger) : []),
+    [isChronological, viewMismatch, ledger],
+  );
 
-  const cardCtx: LedgerEntryCardContext = {
-    groupCurrency,
-    groupCategoryIcons,
-    currentUserId,
-    memberNames,
-    resolveAvatarUser,
-    isChronological,
-    zeroStr,
-    selectionMode: bulk.selectionMode,
-    selectedIds: bulk.selectedIds,
-    offline,
-    confirmingRefundIds,
-    onToggleSelectExpense: bulk.toggleSelectExpense,
-    onOpenExpense,
-    onToggleReaction,
-    onConfirmRefund,
-  };
+  const cardCtx: LedgerEntryCardContext = useMemo(
+    () => ({
+      groupCurrency,
+      groupCategoryIcons,
+      currentUserId,
+      memberNames,
+      resolveAvatarUser,
+      isChronological,
+      zeroStr,
+      selectionMode: bulk.selectionMode,
+      selectedIds: bulk.selectedIds,
+      offline,
+      confirmingRefundIds,
+      onToggleSelectExpense: bulk.toggleSelectExpense,
+      onOpenExpense,
+      onToggleReaction,
+      onConfirmRefund,
+    }),
+    [
+      groupCurrency,
+      groupCategoryIcons,
+      currentUserId,
+      memberNames,
+      resolveAvatarUser,
+      isChronological,
+      zeroStr,
+      bulk.selectionMode,
+      bulk.selectedIds,
+      bulk.toggleSelectExpense,
+      offline,
+      confirmingRefundIds,
+      onOpenExpense,
+      onToggleReaction,
+      onConfirmRefund,
+    ],
+  );
 
   return (
     <div className="stack-md">
@@ -259,16 +348,24 @@ export function LedgerFeed({
         bulkEditEnabled={bulkEditEnabled}
         visibleSelectableCount={bulk.visibleSelectableIds.length}
         selectionMode={bulk.selectionMode}
+        onToggleSelectionMode={bulk.toggleSelectionMode}
+        offline={offline}
+      />
+
+      <LedgerBulkActionBar
+        bulkEditEnabled={bulkEditEnabled}
+        selectionMode={bulk.selectionMode}
+        visibleSelectableCount={bulk.visibleSelectableIds.length}
         selectedCount={bulk.selectedIds.size}
         selectedSettledCount={bulk.selectedSettledCount}
         capWarning={bulk.capWarning}
         bulkFeedback={bulk.bulkFeedback}
-        onDismissBulkFeedback={() => bulk.setBulkFeedback('')}
-        onToggleSelectionMode={bulk.toggleSelectionMode}
+        offline={offline}
+        onDismissBulkFeedback={handleDismissBulkFeedback}
         onSelectAllVisible={bulk.handleSelectAllVisible}
         onClearSelection={bulk.handleClearSelection}
-        onOpenBulkEdit={() => bulk.setBulkEditOpen(true)}
-        offline={offline}
+        onOpenBulkEdit={handleOpenBulkEdit}
+        onToggleSelectionMode={bulk.toggleSelectionMode}
       />
 
       {viewMismatch ? (
@@ -321,11 +418,11 @@ export function LedgerFeed({
           loadingLabel="Loading bulk edit form…"
           errorLabel="the bulk edit dialog"
           onReset={bulkEditDialogLazy.reset}
-          onCloseDialog={() => bulk.setBulkEditOpen(false)}
+          onCloseDialog={handleCloseBulkEdit}
         >
           <BulkEditDialog
             open={bulk.bulkEditOpen}
-            onClose={() => bulk.setBulkEditOpen(false)}
+            onClose={handleCloseBulkEdit}
             groupId={effectiveGroupId}
             selectedExpenseIds={bulk.selectedExpenseIds}
             settledCount={bulk.selectedSettledCount}

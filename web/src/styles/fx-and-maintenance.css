@@ -202,11 +202,19 @@
   dialog {
     border-color: CanvasText;
   }
-  .ledger-card.ledger-card-non-participant:is(:hover, :has(:focus-visible)),
-  .ledger-card.ledger-card-personal:is(:hover, :has(:focus-visible)),
-  .ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible)),
-  .refund-detail-pending:is(:hover, :has(:focus-visible)) {
+  .ledger-card.ledger-card-non-participant:has(:focus-visible),
+  .ledger-card.ledger-card-personal:has(:focus-visible),
+  .ledger-card.ledger-card-refund-pending:has(:focus-visible),
+  .refund-detail-pending:has(:focus-visible) {
     border-color: Highlight;
+  }
+  @media (hover: hover) {
+    .ledger-card.ledger-card-non-participant:hover,
+    .ledger-card.ledger-card-personal:hover,
+    .ledger-card.ledger-card-refund-pending:hover,
+    .refund-detail-pending:hover {
+      border-color: Highlight;
+    }
   }
   .activity-batch-item-btn:hover {
     border-color: ButtonText;

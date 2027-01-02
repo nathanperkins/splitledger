@@ -232,38 +232,44 @@ export function createRevalidationThrottle(minIntervalMs: number = REVALIDATE_MI
 }
 
 /**
- * Returns true when an open dialog or active inline editor should defer
- * automatic live refreshes so forms and user input remain undisturbed.
+ * Returns true when an open dialog, active inline editor, or active bulk selection
+ * should defer automatic live refreshes so forms, input, and selections remain undisturbed.
  */
 export function shouldDeferLiveRefresh(
   hasOpenDialog: boolean,
   hasActiveInlineEdit: boolean,
+  hasActiveBulkSelection = false,
 ): boolean {
-  return hasOpenDialog || hasActiveInlineEdit;
+  return hasOpenDialog || hasActiveInlineEdit || hasActiveBulkSelection;
 }
 
 /**
  * Returns true when deferred updates should automatically apply after
- * all dialogs and inline editors close.
+ * all dialogs, inline editors, and bulk selection modes close.
  */
 export function shouldFlushPendingRefresh(
   hasPendingUpdate: boolean,
   hasOpenDialog: boolean,
   hasActiveInlineEdit: boolean,
+  hasActiveBulkSelection = false,
 ): boolean {
-  return hasPendingUpdate && !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit);
+  return (
+    hasPendingUpdate &&
+    !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit, hasActiveBulkSelection)
+  );
 }
 
 /**
  * Returns true when focus/visibility events may run a speculative silent
- * revalidation. Deferred while dialogs or inline edits are open so refocusing
- * the window (e.g. closing a file picker or switching apps) never raises a
- * false-positive update pill; SSE catch-up (`?since=&epoch=`) and Web Push
- * still surface genuine server updates.
+ * revalidation. Deferred while dialogs, inline edits, or bulk selection are active
+ * so refocusing the window (e.g. closing a file picker or switching apps) never raises a
+ * false-positive update pill or collapses paginated selections; SSE catch-up (`?since=&epoch=`)
+ * and Web Push still surface genuine server updates.
  */
 export function shouldTriggerFocusRevalidation(
   hasOpenDialog: boolean,
   hasActiveInlineEdit: boolean,
+  hasActiveBulkSelection = false,
 ): boolean {
-  return !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit);
+  return !shouldDeferLiveRefresh(hasOpenDialog, hasActiveInlineEdit, hasActiveBulkSelection);
 }
