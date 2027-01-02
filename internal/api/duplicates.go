@@ -261,20 +261,20 @@ func isoDateDayDiff(candDateStr, exDateStr string) (int, bool) {
 type AIReviewExpenseInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Mode                string            `json:"mode" enum:"create,update" doc:"Review mode: create or update"`
-		ExcludeExpenseID    string            `json:"exclude_expense_id,omitempty" maxLength:"128" doc:"Existing expense ID when editing"`
-		Payee               string            `json:"payee,omitempty" maxLength:"120" doc:"Proposed payee name"`
-		Description         string            `json:"description,omitempty" maxLength:"200" doc:"Proposed description"`
-		ExpenseDate         string            `json:"expense_date" maxLength:"10" doc:"Proposed ISO date (YYYY-MM-DD)"`
-		AmountMinor         int64             `json:"amount_minor" minimum:"0" doc:"Proposed amount in minor units"`
-		Currency            string            `json:"currency,omitempty" maxLength:"8" doc:"Proposed currency code"`
-		OriginalAmountMinor *int64            `json:"original_amount_minor,omitempty" doc:"Optional original foreign currency minor units"`
-		OriginalCurrency    string            `json:"original_currency,omitempty" maxLength:"8" doc:"Optional original foreign currency code"`
-		PaidByUserID        string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"User ID of payer"`
-		Category            string            `json:"category,omitempty" maxLength:"64" doc:"Proposed category"`
-		Tags                []string          `json:"tags,omitempty" maxItems:"20" doc:"Proposed tags"`
-		Icon                string            `json:"icon,omitempty" maxLength:"32" doc:"Proposed emoji icon"`
-		Metadata            map[string]string `json:"metadata,omitempty" doc:"Proposed metadata key/value map"`
+		Mode                     string            `json:"mode" enum:"create,update" doc:"Review mode: create or update"`
+		ExcludeExpenseID         string            `json:"exclude_expense_id,omitempty" maxLength:"128" doc:"Existing expense ID when editing"`
+		Payee                    string            `json:"payee,omitempty" maxLength:"120" doc:"Proposed payee name"`
+		Description              string            `json:"description,omitempty" maxLength:"200" doc:"Proposed description"`
+		ExpenseDate              string            `json:"expense_date" maxLength:"10" doc:"Proposed ISO date (YYYY-MM-DD)"`
+		AmountMinor              int64             `json:"amount_minor" minimum:"0" doc:"Proposed amount in minor units"`
+		Currency                 string            `json:"currency,omitempty" maxLength:"8" doc:"Proposed currency code"`
+		OriginalAmountMinor      *int64            `json:"original_amount_minor,omitempty" doc:"Optional original foreign currency minor units"`
+		OriginalCurrency         string            `json:"original_currency,omitempty" maxLength:"8" doc:"Optional original foreign currency code"`
+		PaidByUserID             string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"User ID of payer"`
+		Category                 string            `json:"category,omitempty" maxLength:"64" doc:"Proposed category"`
+		Tags                     []string          `json:"tags,omitempty" maxItems:"20" doc:"Proposed tags"`
+		Icon                     string            `json:"icon,omitempty" maxLength:"32" doc:"Proposed emoji icon"`
+		Metadata                 map[string]string `json:"metadata,omitempty" doc:"Proposed metadata key/value map"`
 		SplitMode                string            `json:"split_mode,omitempty" maxLength:"32" doc:"Proposed split mode"`
 		HasItems                 bool              `json:"has_items,omitempty" doc:"Whether the proposed expense includes line items"`
 		RecurringRuleID          string            `json:"recurring_rule_id,omitempty" maxLength:"128" doc:"Already linked recurring rule ID, if any"`
@@ -311,15 +311,15 @@ type AIReviewMatchDTO struct {
 
 // AIReviewChangeDTO describes a single proposed financial, core, or metadata diff with current and proposed values.
 type AIReviewChangeDTO struct {
-	Field            string            `json:"field" enum:"amount_minor,paid_by_user_id,split_mode,expense_date,payee,description,category,tags,icon,metadata"`
-	Financial        bool              `json:"financial,omitempty"`
-	Reason           string            `json:"reason"`
-	CurrentString    string            `json:"current_string,omitempty"`
-	ProposedString   string            `json:"proposed_string,omitempty"`
-	CurrentLabel     string            `json:"current_label,omitempty"`
-	ProposedLabel    string            `json:"proposed_label,omitempty"`
-	CurrentMinor     *int64            `json:"current_minor,omitempty"`
-	ProposedMinor    *int64            `json:"proposed_minor,omitempty"`
+	Field            string             `json:"field" enum:"amount_minor,paid_by_user_id,split_mode,expense_date,payee,description,category,tags,icon,metadata"`
+	Financial        bool               `json:"financial,omitempty"`
+	Reason           string             `json:"reason"`
+	CurrentString    string             `json:"current_string,omitempty"`
+	ProposedString   string             `json:"proposed_string,omitempty"`
+	CurrentLabel     string             `json:"current_label,omitempty"`
+	ProposedLabel    string             `json:"proposed_label,omitempty"`
+	CurrentMinor     *int64             `json:"current_minor,omitempty"`
+	ProposedMinor    *int64             `json:"proposed_minor,omitempty"`
 	CurrentTags      *[]string          `json:"current_tags,omitempty"`
 	ProposedTags     *[]string          `json:"proposed_tags,omitempty"`
 	CurrentMetadata  *map[string]string `json:"current_metadata,omitempty"`
