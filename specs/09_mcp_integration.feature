@@ -41,6 +41,14 @@ Feature: Remote MCP Server & OAuth 2.1 (Gemini Connected Apps)
   Scenario: Dynamic Client Registration allows Google redirect URIs and rejects invalid or arbitrary URIs
     When a client posts to "/oauth/register" with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger"
     Then the response status is 201 with an opaque client_id
+    When a client posts to "/oauth/register" with redirect_uri "https://antigravity.google/oauth-callback"
+    Then the response status is 201 with an opaque client_id
+    When a client posts to "/oauth/register" with redirect_uri "https://antigravity.google.com/oauth/callback"
+    Then the response status is 201 with an opaque client_id
+    When a client posts to "/oauth/register" with redirect_uri "https://antigravity.google/oauth-callback/extra"
+    Then the response status is 400 with error "invalid_redirect_uri"
+    When a client posts to "/oauth/register" with redirect_uri "https://antigravity.google.com/oauth-callback"
+    Then the response status is 400 with error "invalid_redirect_uri"
     When a client posts to "/oauth/register" with redirect_uri "https://evil.example.com/callback"
     Then the response status is 400 with error "invalid_redirect_uri"
     When a client posts to "/oauth/register" with redirect_uri "https://oauth-redirect.googleusercontent.com/r/splitledger?foo=bar"

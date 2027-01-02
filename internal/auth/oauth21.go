@@ -82,6 +82,11 @@ var (
 		"oauth-redirect-test.googleusercontent.com":    {},
 	}
 
+	allowedExactRedirectURIs = map[string]struct{}{
+		"https://antigravity.google/oauth-callback":     {},
+		"https://antigravity.google.com/oauth/callback": {},
+	}
+
 	// AllowedGoogleRedirectOrigins lists exact origins permitted in CSP form-action.
 	AllowedGoogleRedirectOrigins = []string{
 		"https://oauth-redirect.googleusercontent.com",
@@ -231,6 +236,9 @@ func ValidateRedirectURI(raw string, isProd bool) error {
 	port := u.Port()
 
 	if u.Scheme == "https" {
+		if _, ok := allowedExactRedirectURIs[raw]; ok {
+			return nil
+		}
 		if _, ok := allowedGoogleRedirectHosts[host]; ok {
 			if port != "" && port != "443" {
 				return ErrInvalidRedirectURI
