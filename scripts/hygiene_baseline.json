@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/mcp_preview_update_refunds.go for preview_mutations.update_refunds and extracted mcpUpdateRefundItemProperties (#570)"
     },
     "internal_api_prod_lines": {
-      "limit": 52105,
-      "reason": "Added pending_refund_match reason labels/age_days and preview_mutations.update_refunds dry-run handler (#570), rebased onto origin/main (base 51686)"
+      "limit": 52175,
+      "reason": "Added isPersonalSpendingExpense/isPersonalExpenseSplits helpers and wired sole-ower personal classification across spending, budgets, trends, tags, exports, and MCP (#572), rebased onto #570 (base 52105)"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

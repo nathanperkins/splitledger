@@ -21,15 +21,15 @@ var mcpValidSearchSplitModes = map[string]struct{}{
 	"itemized": {},
 }
 
-func matchesMCPSplitModeFilter(itemSplitMode, filterSplitMode string) bool {
+func matchesMCPSplitModeFilter(itemSplitMode string, splitRows []sqlc.ExpenseSplit, filterSplitMode string) bool {
 	if filterSplitMode == "" {
 		return true
 	}
 	switch filterSplitMode {
 	case "personal":
-		return itemSplitMode == "personal"
+		return isPersonalExpenseSplits(itemSplitMode, splitRows)
 	case "shared":
-		return itemSplitMode != "personal"
+		return !isPersonalExpenseSplits(itemSplitMode, splitRows)
 	default:
 		return itemSplitMode == filterSplitMode
 	}
@@ -171,7 +171,7 @@ func (s *server) searchGroupItemsMCPTx(
 		if f.Recurring != nil && (recRuleID != "") != *f.Recurring {
 			continue
 		}
-		if !matchesMCPSplitModeFilter(exp.SplitMode, f.SplitMode) {
+		if !matchesMCPSplitModeFilter(exp.SplitMode, spRows, f.SplitMode) {
 			continue
 		}
 		cat := canonicalCat(exp.Category)
@@ -329,7 +329,7 @@ func (s *server) searchGroupItemsMCPTx(
 				}
 			}
 			if f.SplitMode != "" {
-				if !parentVisible || !matchesMCPSplitModeFilter(parent.SplitMode, f.SplitMode) {
+				if !parentVisible || !matchesMCPSplitModeFilter(parent.SplitMode, dd.splitsByExp[parent.ID], f.SplitMode) {
 					continue
 				}
 			}

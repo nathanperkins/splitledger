@@ -102,7 +102,7 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 				"tag":              map[string]any{"type": "string", "description": "Optional tag filter (mutually exclusive with untagged=true)."},
 				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true for untagged expenses and refunds only (mutually exclusive with tag)."},
 				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
-				"shared_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds."},
+				"shared_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal or exactly one member with non-zero owed_minor, regardless of payer) and their linked refunds."},
 				"include_by_payee": map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
 			},
 			"required":             []string{"group_id"},
@@ -114,7 +114,7 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_group_budgets",
 		Title:       "Get Group Budgets",
-		Description: "Returns optional monthly overall and per-category budget targets for a group along with exact shared net spend (excluding personal-only expenses), remaining amount, percent used, pace delta, and status in integer minor units.",
+		Description: "Returns optional monthly overall and per-category budget targets for a group along with exact shared net spend (excluding personal / sole-ower expenses), remaining amount, percent used, pace delta, and status in integer minor units.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -1125,7 +1125,7 @@ func aggregateMCPByPayee(
 		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
 			continue
 		}
-		if opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+		if opts.ExcludePersonal && isPersonalSpendingExpense(exp, opts.OwedByExp[exp.ID]) {
 			continue
 		}
 		contrib, ok := resolveExpenseContribution(exp, itemsByExp[exp.ID], opts, canonicalCat)
@@ -1185,7 +1185,7 @@ func aggregateMCPByPayee(
 		// Never read payee, description, category, tags, or items from an out-of-window or deleted parent.
 		parent, hasParent := expByID[r.ExpenseID]
 		parentVisible := hasParent && !parent.DeletedAt.Valid && expVisibleByID[r.ExpenseID]
-		if opts.ExcludePersonal && parentVisible && parent.SplitMode == string(ledger.SplitPersonal) {
+		if opts.ExcludePersonal && parentVisible && isPersonalSpendingExpense(parent, opts.OwedByExp[parent.ID]) {
 			continue
 		}
 		var parentArg sqlc.Expense

@@ -29,7 +29,7 @@ type BudgetStatusRowDTO struct {
 	ScopeKey       string `json:"scope_key" doc:"Empty string for overall budget, lowercased category key otherwise"`
 	Category       string `json:"category" doc:"Display category name, or empty string for overall monthly budget"`
 	TargetMinor    int64  `json:"target_minor" doc:"Configured monthly budget target in integer minor units"`
-	SpentMinor     int64  `json:"spent_minor" doc:"Shared group net spend in integer minor units (excludes personal-only expenses)"`
+	SpentMinor     int64  `json:"spent_minor" doc:"Shared group net spend in integer minor units (excludes personal / sole-ower expenses)"`
 	RemainingMinor int64  `json:"remaining_minor" doc:"target_minor minus spent_minor (negative when over budget)"`
 	UsedPct        int    `json:"used_pct" doc:"Rounded integer percent of target used"`
 	PaceDeltaMinor int64  `json:"pace_delta_minor" doc:"Spent minus pro-rata pace target (positive means spending ahead of pace)"`
@@ -233,10 +233,16 @@ func (s *server) computeGroupBudgetsStatusTx(
 	if err != nil {
 		return GroupBudgetsStatusDTO{}, err
 	}
+	splitRows, err := q.ListGroupExpenseSplits(ctx, group.ID)
+	if err != nil {
+		return GroupBudgetsStatusDTO{}, err
+	}
+	owedByExp := buildOwedByExpense(splitRows)
 
 	summary := aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
 		Period:             period,
 		Scope:              SpendingScopeGroup,
+		OwedByExp:          owedByExp,
 		ExcludePersonal:    true,
 		IncludeItems:       false,
 		IncludeTrends:      false,

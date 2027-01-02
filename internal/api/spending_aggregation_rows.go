@@ -12,7 +12,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 		if exp.DeletedAt.Valid {
 			continue
 		}
-		if agg.opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+		if agg.opts.ExcludePersonal && isPersonalSpendingExpense(exp, agg.opts.OwedByExp[exp.ID]) {
 			continue
 		}
 		inPeriod := agg.matchesRowDate(exp.ExpenseDate)
@@ -92,7 +92,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 				agg.wrappedMonthNet[expYM] += matchedMinor
 			}
 			if agg.wrappedMemberAgg != nil {
-				isPersonalExp := exp.SplitMode == string(ledger.SplitPersonal)
+				isPersonalExp := isPersonalSpendingExpense(exp, agg.opts.OwedByExp[exp.ID])
 				expMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, agg.opts.OwedByExp[exp.ID], contrib.amountMinor, matchedMinor, hasCatFilter)
 				accumulateExpenseMembers(agg.wrappedMemberAgg, expMemberMap, isPersonalExp, agg.opts.Scope, agg.opts.CallerID, agg.opts.MemberNames)
 			}
@@ -108,7 +108,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 				}
 			}
 		}
-		isPersonal := exp.SplitMode == string(ledger.SplitPersonal)
+		isPersonal := isPersonalSpendingExpense(exp, agg.opts.OwedByExp[exp.ID])
 		accumulateSharedPersonalExpense(&agg.sharedPersonal, isPersonal, matchedMinor)
 		isFixed := isRecurringExpense(exp)
 		accumulateFixedVariableExpense(&agg.fixedVariable, isFixed, matchedMinor)
@@ -208,7 +208,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 		}
 
 		parent, hasParent := agg.expByID[r.ExpenseID]
-		if agg.opts.ExcludePersonal && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+		if agg.opts.ExcludePersonal && hasParent && isPersonalSpendingExpense(parent, agg.opts.OwedByExp[parent.ID]) {
 			continue
 		}
 		contrib, ok := resolveRefundContribution(r, parent, hasParent, itemsByExp[r.ExpenseID], agg.opts, agg.canonicalCat)
@@ -269,7 +269,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 			continue
 		}
 
-		isPersonal := hasParent && parent.SplitMode == string(ledger.SplitPersonal)
+		isPersonal := hasParent && isPersonalSpendingExpense(parent, agg.opts.OwedByExp[parent.ID])
 		isFixed := hasParent && isRecurringExpense(parent)
 		var mKey, mDisplay string
 		var mFromPayee bool

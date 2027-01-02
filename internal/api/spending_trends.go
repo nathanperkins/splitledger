@@ -333,6 +333,7 @@ func computeSpendingTrendsFromRows(
 	exps []sqlc.Expense,
 	itemsByExp map[string][]sqlc.ExpenseItem,
 	refunds []sqlc.Refund,
+	owedByExp map[string]map[string]int64,
 	endMonth string,
 	months int,
 	filterCategories []string,
@@ -378,7 +379,10 @@ func computeSpendingTrendsFromRows(
 	expByID := make(map[string]sqlc.Expense, len(exps))
 	for _, exp := range exps {
 		expByID[exp.ID] = exp
-		if exp.DeletedAt.Valid || (sharedOnly && exp.SplitMode == string(ledger.SplitPersonal)) {
+		if exp.DeletedAt.Valid {
+			continue
+		}
+		if sharedOnly && isPersonalSpendingExpense(exp, owedByExp[exp.ID]) {
 			continue
 		}
 		ym, ok := extractYearMonth(exp.ExpenseDate)
@@ -416,8 +420,10 @@ func computeSpendingTrendsFromRows(
 			continue
 		}
 		parent, hasParent := expByID[r.ExpenseID]
-		if (sharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal)) ||
-			(involvement != nil && (!hasParent || !involvement.involvesExpense(parent))) {
+		if sharedOnly && hasParent && isPersonalSpendingExpense(parent, owedByExp[parent.ID]) {
+			continue
+		}
+		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
 			continue
 		}
 		parentCat := ledger.DefaultFallbackCategory
@@ -514,12 +520,23 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 
 	var trends SpendingTrendsDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
-		group, exps, itemsByExp, refunds, involvement, err := s.loadSpendingRowsTx(ctx, q, in.GroupID, in.InvolvedOnly)
+		_, group, exps, itemsByExp, refunds, owedByExp, involvement, err := s.loadSpendingRowsForScopeTx(ctx, q, in.GroupID, in.SharedOnly || in.InvolvedOnly, in.InvolvedOnly)
 		if err != nil {
 			return err
 		}
 		trends = computeSpendingTrendsFromRows(
-			group, exps, itemsByExp, refunds, month, months, filterCategories, filterTag, in.Untagged, involvement, in.SharedOnly,
+			group,
+			exps,
+			itemsByExp,
+			refunds,
+			owedByExp,
+			month,
+			months,
+			filterCategories,
+			filterTag,
+			in.Untagged,
+			involvement,
+			in.SharedOnly,
 		)
 		return nil
 	})

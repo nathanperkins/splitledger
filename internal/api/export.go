@@ -1249,7 +1249,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 	}
 	_, filterTag := normalizeSpendingFilters("", rawTag)
 	effectiveInvolvedOnly := involvedOnly && scope == SpendingScopeGroup
-	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly
+	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly || sharedOnly
 
 	var (
 		group      sqlc.Group
@@ -1306,19 +1306,20 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		filename = buildSpendingExportFilename(group.Name, period, scope, sharedOnly, format)
 
 		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-			Period:           period,
-			Scope:            scope,
-			CallerID:         callerID,
-			OwedByExp:        owedByExp,
-			Involvement:      involvement,
-			FilterCategories: filterCategories,
-			FilterTag:        filterTag,
-			FilterUntagged:   untagged,
-			ExcludePersonal:  sharedOnly,
-			IncludeItems:     true,
-			IncludeTrends:    false,
-			Now:              now,
-			MemberNames:      members.Names,
+			Period:             period,
+			Scope:              scope,
+			CallerID:           callerID,
+			OwedByExp:          owedByExp,
+			Involvement:        involvement,
+			FilterCategories:   filterCategories,
+			FilterTag:          filterTag,
+			FilterUntagged:     untagged,
+			ExcludePersonal:    sharedOnly,
+			IncludeItems:       true,
+			IncludeTrends:      false,
+			SkipWrappedMembers: true,
+			Now:                now,
+			MemberNames:        members.Names,
 		})
 
 		if format == "csv" {

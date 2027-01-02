@@ -158,7 +158,7 @@ func aggregateSpendingTagsFromRows(
 		if exp.DeletedAt.Valid {
 			continue
 		}
-		if opts.SharedOnly && exp.SplitMode == string(ledger.SplitPersonal) {
+		if opts.SharedOnly && isPersonalSpendingExpense(exp, opts.OwedByExp[exp.ID]) {
 			continue
 		}
 		var amountMinor int64
@@ -185,7 +185,7 @@ func aggregateSpendingTagsFromRows(
 			}
 		}
 		if hasSelection && matchesSpendingTagFilter(tags, selectedTag, selectUntagged) {
-			isPersonal := exp.SplitMode == string(ledger.SplitPersonal)
+			isPersonal := isPersonalSpendingExpense(exp, opts.OwedByExp[exp.ID])
 			accumulateSharedPersonalExpense(&sharedPersonal, isPersonal, amountMinor)
 			accumulateExpenseMembers(memberAgg, opts.OwedByExp[exp.ID], isPersonal, scope, opts.CallerID, opts.MemberNames)
 		}
@@ -199,7 +199,7 @@ func aggregateSpendingTagsFromRows(
 			continue
 		}
 		parent, hasParent := expByID[r.ExpenseID]
-		if opts.SharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+		if opts.SharedOnly && hasParent && isPersonalSpendingExpense(parent, opts.OwedByExp[parent.ID]) {
 			continue
 		}
 		domR := refundModelToDomain(r)
@@ -233,7 +233,7 @@ func aggregateSpendingTagsFromRows(
 			}
 		}
 		if hasSelection && matchesSpendingTagFilter(tags, selectedTag, selectUntagged) {
-			isPersonal := hasParent && parent.SplitMode == string(ledger.SplitPersonal)
+			isPersonal := hasParent && isPersonalSpendingExpense(parent, opts.OwedByExp[parent.ID])
 			accumulateSharedPersonalRefund(&sharedPersonal, isPersonal, r.Status, amountMinor)
 			accumulateRefundMembers(memberAgg, domR.CreditedByUser, isPersonal, r.Status, scope, opts.CallerID, opts.MemberNames)
 		}

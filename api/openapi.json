@@ -1392,7 +1392,7 @@
             "type": "string"
           },
           "spent_minor": {
-            "description": "Shared group net spend in integer minor units (excludes personal-only expenses)",
+            "description": "Shared group net spend in integer minor units (excludes personal / sole-ower expenses)",
             "format": "int64",
             "type": "integer"
           },
@@ -9374,7 +9374,7 @@
           },
           "shared_vs_personal": {
             "$ref": "#/components/schemas/SpendingSharedPersonalDTO",
-            "description": "Exact split between shared and personal (split_mode=personal) spend"
+            "description": "Exact split between shared and personal (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer) spend"
           },
           "to_date": {
             "description": "Inclusive ISO end date (YYYY-MM-DD), if bounded",
@@ -16120,12 +16120,12 @@
             }
           },
           {
-            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
             "explode": false,
             "in": "query",
             "name": "shared_only",
             "schema": {
-              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+              "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
               "type": "boolean"
             }
           },
@@ -16447,12 +16447,12 @@
             }
           },
           {
-            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
             "explode": false,
             "in": "query",
             "name": "shared_only",
             "schema": {
-              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+              "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
               "type": "boolean"
             }
           },
@@ -16585,12 +16585,12 @@
             }
           },
           {
-            "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+            "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
             "explode": false,
             "in": "query",
             "name": "shared_only",
             "schema": {
-              "description": "When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds",
+              "description": "When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds",
               "type": "boolean"
             }
           }
