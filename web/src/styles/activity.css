@@ -453,10 +453,121 @@
   background-color: var(--color-surface-subtle);
 }
 
+.venmo-box.is-launched {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.venmo-step-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.venmo-step-label.is-launched {
+  color: var(--color-accent);
+}
+
+.venmo-summary {
+  font-size: 0.84rem;
+}
+
+.venmo-status-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
 .venmo-links {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.venmo-return-banner {
+  display: grid;
+  gap: 0.45rem;
+  margin-block-end: 1rem;
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.venmo-return-banner.is-already-settled {
+  border-color: var(--color-warn-border);
+  background-color: var(--color-warn-bg);
+}
+
+@supports (color: color-mix(in srgb, white, black)) {
+  .venmo-box.is-launched {
+    border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+    background-color: color-mix(in srgb, var(--color-accent-soft) 55%, var(--color-surface-subtle));
+  }
+
+  .venmo-return-banner {
+    border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+    background-color: color-mix(in srgb, var(--color-accent-soft) 45%, var(--color-surface));
+  }
+
+  .venmo-return-banner.is-already-settled {
+    border-color: color-mix(in srgb, var(--color-warn-border) 75%, var(--color-border));
+    background-color: color-mix(in srgb, var(--color-warn-bg) 70%, var(--color-surface));
+  }
+}
+
+.venmo-return-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.venmo-return-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.venmo-return-body {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.venmo-return-notice {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--color-warn-fg);
+}
+
+.venmo-return-hint {
+  margin: 0;
+}
+
+.venmo-return-error {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-danger-fg);
+}
+
+.venmo-return-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+}
+
+@media (pointer: coarse) {
+  .venmo-links .btn,
+  .venmo-return-actions .btn {
+    min-block-size: 2.5rem;
+    padding-inline: 0.85rem;
+  }
 }
 
 /* Utility */

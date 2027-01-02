@@ -169,6 +169,7 @@ flowchart TD
 - **USD-only guard:** Venmo links (`GET .../venmo-link`) and Venmo settlements (`POST .../settlements` with `method: "venmo"`) are strictly restricted to **USD in USD groups** (`422 Unprocessable Entity` otherwise).
 - Also supports recording `zelle`, `cash`, or `bank` transfers (full or partial, in `USD` or `JPY`).
 - After completing the external transfer, the user clicks **Mark as Settled** to post the settlement entry (and stamp a settlement line when `net[U] == 0`).
+- **Two-step handoff & return reminder:** Public Venmo P2P deep links are one-way and cannot redirect back to SplitLedger automatically. After clicking **Open Venmo App** or **Open Venmo Web**, the **Settle Up** dialog advances to **Step 2 · Confirm in SplitLedger** (demoting **Open Venmo App** to secondary style so **Mark as Settled** is the sole primary CTA, and updating to a *"Welcome back"* prompt when focus/visibility returns). Launching Venmo also stores a user-scoped pending handoff in `localStorage` (`splitledger:venmo_handoff_v1:<userId>`, 24-hour TTL, cleared on settle, dismiss, or sign-out) so if the mobile OS reloads the PWA on return, the Ledger tab displays a **Finish Venmo settlement?** banner with 1-tap confirmation, **Edit Details**, **Dismiss**, and a duplicate-payment guard when the balance is already settled.
 
 ---
 

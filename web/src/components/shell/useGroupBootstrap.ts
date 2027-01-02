@@ -27,6 +27,7 @@ import {
   countOfflineQueue,
   type QueuedExpenseItem,
 } from '../../lib/offlineQueue';
+import { clearOtherUsersVenmoHandoffs, clearVenmoHandoff } from '../../lib/venmoHandoff';
 import {
   buildRoutePath,
   clearPendingRoute,
@@ -209,6 +210,7 @@ export function useGroupBootstrap({
           clearOfflineSnapshot();
           clearAllExpenseDrafts();
           clearOtherUsersOfflineExpenseCaches(null);
+          clearOtherUsersVenmoHandoffs(null);
           setAuth({
             kind: 'signed_out',
             devUsers,
@@ -602,6 +604,7 @@ export function useGroupBootstrap({
       clearAllExpenseDrafts();
       clearOtherUsersLocalDrafts(switched.id);
       clearOtherUsersOfflineExpenseCaches(switched.id);
+      clearOtherUsersVenmoHandoffs(switched.id);
       setOfflineSnapshotSavedAt(null);
       if (isSwitchingUser) {
         clearShareIntake();
@@ -650,6 +653,7 @@ export function useGroupBootstrap({
     }
     if (uid) {
       clearUserOfflineExpenseCache(uid);
+      clearVenmoHandoff(uid);
     }
     offlineAuthPausedRef.current = false;
     setOfflineQueue([]);
