@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import type { SpendingSummaryDTO } from '../../api/client';
 import {
   SPENDING_PERIOD_OPTIONS,
@@ -46,6 +47,11 @@ interface SpendingHeaderCardProps {
   onOpenBudgets: () => void;
   onOpenExport: (format: 'csv' | 'json') => void;
   offline: boolean;
+  customizeMode?: boolean;
+  isCustomLayout?: boolean;
+  customizeBtnRef?: RefObject<HTMLButtonElement | null>;
+  onToggleCustomize?: () => void;
+  onResetLayout?: () => void;
 }
 
 export function SpendingHeaderCard({
@@ -87,6 +93,11 @@ export function SpendingHeaderCard({
   onOpenBudgets,
   onOpenExport,
   offline,
+  customizeMode = false,
+  isCustomLayout = false,
+  customizeBtnRef,
+  onToggleCustomize,
+  onResetLayout,
 }: SpendingHeaderCardProps) {
   return (
     <div className="card spending-header-card stack-sm">
@@ -101,25 +112,47 @@ export function SpendingHeaderCard({
         </div>
 
         <div className="spending-header-controls">
-          {groupId && (
-            <div
-              className="export-actions"
-              role="group"
-              aria-label="Budgets and export spending report"
-            >
+          <div
+            className="export-actions"
+            role="group"
+            aria-label="Dashboard layout, budgets, and export"
+          >
+            {onToggleCustomize && (
+              <button
+                ref={customizeBtnRef}
+                type="button"
+                className="btn btn-sm spending-customize-btn"
+                aria-pressed={customizeMode}
+                onClick={onToggleCustomize}
+              >
+                Customize
+              </button>
+            )}
+            {isCustomLayout && onResetLayout && (
               <button
                 type="button"
-                className="btn btn-sm"
-                aria-haspopup="dialog"
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={onOpenBudgets}
+                className="btn btn-sm spending-reset-layout-btn"
+                onClick={onResetLayout}
               >
-                Budgets
+                Reset layout
               </button>
-              <SpendingExportMenu disabled={offline} onOpenExport={onOpenExport} />
-            </div>
-          )}
+            )}
+            {groupId && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-haspopup="dialog"
+                  disabled={offline}
+                  title={offline ? 'Requires an internet connection' : undefined}
+                  onClick={onOpenBudgets}
+                >
+                  Budgets
+                </button>
+                <SpendingExportMenu disabled={offline} onOpenExport={onOpenExport} />
+              </>
+            )}
+          </div>
         </div>
       </div>
 

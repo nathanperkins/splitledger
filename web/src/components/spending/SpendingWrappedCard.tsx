@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { type SpendingWrappedDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
@@ -13,6 +14,7 @@ interface SpendingWrappedCardProps {
   isMyShare: boolean;
   showByMember?: boolean;
   onOpenExpense?: (expenseId: string) => void;
+  layoutControls?: ReactNode;
 }
 
 export function SpendingWrappedCard({
@@ -24,6 +26,7 @@ export function SpendingWrappedCard({
   isMyShare,
   showByMember = true,
   onOpenExpense,
+  layoutControls,
 }: SpendingWrappedCardProps) {
   const biggest = wrapped.biggest_expense;
   const merchant = wrapped.most_visited_merchant;
@@ -51,7 +54,10 @@ export function SpendingWrappedCard({
               : 'Snapshot of recorded expenses and confirmed refunds'}
           </p>
         </div>
-        <span className="badge badge-accent tabular">Wrapped</span>
+        <div className="spending-card-head-actions">
+          <span className="badge badge-accent tabular">Wrapped</span>
+          {layoutControls}
+        </div>
       </div>
 
       <dl className="spending-wrapped-grid">

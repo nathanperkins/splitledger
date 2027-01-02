@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   type SpendingFixedVariableDTO,
   type SpendingMerchantDTO,
@@ -20,6 +21,7 @@ interface SpendingSlicesCardsProps {
   periodLabel: string;
   activeMerchantKey: string;
   onSelectMerchant: (merchantKey: string) => void;
+  layoutControls?: ReactNode;
 }
 
 export function SpendingSlicesCards({
@@ -31,6 +33,7 @@ export function SpendingSlicesCards({
   periodLabel,
   activeMerchantKey,
   onSelectMerchant,
+  layoutControls,
 }: SpendingSlicesCardsProps) {
   const sharedSplit = sharedVsPersonal ? computeSharedPersonalSplit(sharedVsPersonal) : null;
   const fixedSplit = fixedVsVariable ? computeFixedVariableSplit(fixedVsVariable) : null;
@@ -70,6 +73,12 @@ export function SpendingSlicesCards({
 
   return (
     <div className="stack-md spending-slices-wrap">
+      {layoutControls && (
+        <div className="spending-section-group-head">
+          <span className="spending-section-group-title">Spending Slices</span>
+          {layoutControls}
+        </div>
+      )}
       {(sharedVsPersonal || fixedVsVariable) && (
         <div className="spending-slices-grid">
           {sharedVsPersonal && sharedSplit && (

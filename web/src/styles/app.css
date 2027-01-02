@@ -17,5 +17,6 @@
 @import './bulk-edit-and-dialogs.css';
 @import './spending-insights.css';
 @import './spending-visuals.css';
+@import './spending-layout.css';
 @import './budgets-and-live-refresh.css';
 @import './local-drafts.css';

@@ -1,4 +1,4 @@
-import { type RefObject, useId, useState } from 'react';
+import { type ReactNode, type RefObject, useId, useState } from 'react';
 import type { SpendingItemDTO, SpendingSummaryDTO } from '../../api/client';
 import { resolveItemIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
@@ -263,6 +263,7 @@ interface SpendingMatchingSectionProps {
   onClearMerchant: () => void;
   onRetryMerchantItems: () => void;
   onOpenExpense: (expenseId: string) => void;
+  layoutControls?: ReactNode;
 }
 
 export function SpendingMatchingSection({
@@ -291,6 +292,7 @@ export function SpendingMatchingSection({
   onClearMerchant,
   onRetryMerchantItems,
   onOpenExpense,
+  layoutControls,
 }: SpendingMatchingSectionProps) {
   const isExpanded = !collapsible || expanded;
   const bodyId = useId();
@@ -360,6 +362,7 @@ export function SpendingMatchingSection({
               {isExpanded ? 'Hide expenses' : 'Show expenses'}
             </button>
           )}
+          {layoutControls}
         </div>
       </div>
 

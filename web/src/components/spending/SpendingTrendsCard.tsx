@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
 import type { SpendingSummaryDTO, SpendingTrendBucketDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import { buildStackedTrendData, categoryColorVar } from '../../lib/categoryColors';
@@ -13,6 +13,25 @@ import {
   formatCompactTrendAmount,
   formatTrendBucketDelta,
 } from '../../lib/spendingTrends';
+
+export function shouldShowSpendingTrendsCard(args: {
+  groupId: string | null;
+  period: SpendingPeriod;
+  summary: SpendingSummaryDTO | null;
+  summaryMatchesFilters: boolean;
+  loading: boolean;
+  error: string;
+  trendMonths: TrendWindowMonths;
+}): boolean {
+  const trendBuckets = args.summary?.trends ?? [];
+  const trendsMatchWindow = args.period !== 'month' || trendBuckets.length === args.trendMonths;
+  return (
+    Boolean(args.groupId) &&
+    (args.loading ||
+      (trendBuckets.length > 0 &&
+        ((args.summaryMatchesFilters && trendsMatchWindow) || !args.error)))
+  );
+}
 
 interface SpendingTrendsCardProps {
   groupId: string | null;
@@ -33,6 +52,7 @@ interface SpendingTrendsCardProps {
   onChangeMonth: (nextMonth: string) => void;
   onDrillDownMonth: (targetMonth: string) => void;
   onDrillDownYear: (targetYear: string) => void;
+  layoutControls?: ReactNode;
 }
 
 export function SpendingTrendsCard({
@@ -54,6 +74,7 @@ export function SpendingTrendsCard({
   onChangeMonth,
   onDrillDownMonth,
   onDrillDownYear,
+  layoutControls,
 }: SpendingTrendsCardProps) {
   const trendsScrollerRef = useRef<HTMLDivElement | null>(null);
 
@@ -110,10 +131,15 @@ export function SpendingTrendsCard({
     trendAutoScrollKey,
   ]);
 
-  const showTrendsCard =
-    Boolean(groupId) &&
-    (loading ||
-      (trendBuckets.length > 0 && ((summaryMatchesFilters && trendsMatchWindow) || !error)));
+  const showTrendsCard = shouldShowSpendingTrendsCard({
+    groupId,
+    period,
+    summary,
+    summaryMatchesFilters,
+    loading,
+    error,
+    trendMonths,
+  });
 
   if (!showTrendsCard) {
     return null;
@@ -182,47 +208,50 @@ export function SpendingTrendsCard({
           {trendRangeLabel && <p className="spending-trends-range muted">{trendRangeLabel}</p>}
         </div>
 
-        <div className="spending-trends-controls">
-          {(stackedTrendData.canStack || stackedTrendData.hasNegativeConflict) && (
-            <div
-              className="spending-segmented spending-trends-mode-toggle"
-              role="group"
-              aria-label="Trend bar breakdown"
-            >
-              <button
-                type="button"
-                className="spending-segmented-btn spending-trends-mode-btn"
-                aria-pressed={trendChartMode === 'total'}
-                onClick={() => onChangeTrendChartMode('total')}
+        <div className="spending-card-head-actions">
+          <div className="spending-trends-controls">
+            {(stackedTrendData.canStack || stackedTrendData.hasNegativeConflict) && (
+              <div
+                className="spending-segmented spending-trends-mode-toggle"
+                role="group"
+                aria-label="Trend bar breakdown"
               >
-                Total
-              </button>
-              <button
-                type="button"
-                className="spending-segmented-btn spending-trends-mode-btn"
-                aria-pressed={trendChartMode === 'category'}
-                onClick={() => onChangeTrendChartMode('category')}
-              >
-                By Category
-              </button>
-            </div>
-          )}
-
-          {period === 'month' && (
-            <div className="spending-trends-window" role="group" aria-label="Trend window">
-              {TREND_WINDOW_OPTIONS.map((win) => (
                 <button
-                  key={win}
                   type="button"
-                  className="chip spending-trends-window-btn"
-                  aria-pressed={trendMonths === win}
-                  onClick={() => onChangeTrendMonths(win)}
+                  className="spending-segmented-btn spending-trends-mode-btn"
+                  aria-pressed={trendChartMode === 'total'}
+                  onClick={() => onChangeTrendChartMode('total')}
                 >
-                  {win}M
+                  Total
                 </button>
-              ))}
-            </div>
-          )}
+                <button
+                  type="button"
+                  className="spending-segmented-btn spending-trends-mode-btn"
+                  aria-pressed={trendChartMode === 'category'}
+                  onClick={() => onChangeTrendChartMode('category')}
+                >
+                  By Category
+                </button>
+              </div>
+            )}
+
+            {period === 'month' && (
+              <div className="spending-trends-window" role="group" aria-label="Trend window">
+                {TREND_WINDOW_OPTIONS.map((win) => (
+                  <button
+                    key={win}
+                    type="button"
+                    className="chip spending-trends-window-btn"
+                    aria-pressed={trendMonths === win}
+                    onClick={() => onChangeTrendMonths(win)}
+                  >
+                    {win}M
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {layoutControls}
         </div>
       </div>
 

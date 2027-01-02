@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { type SpendingInsightsDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import { formatMinor } from '../../lib/money';
@@ -8,6 +9,7 @@ interface SpendingInsightsStripProps {
   groupCurrency: string;
   groupCategoryIcons?: Record<string, string>;
   onSelectCategory: (category: string) => void;
+  layoutControls?: ReactNode;
 }
 
 export function SpendingInsightsStrip({
@@ -16,6 +18,7 @@ export function SpendingInsightsStrip({
   groupCurrency,
   groupCategoryIcons,
   onSelectCategory,
+  layoutControls,
 }: SpendingInsightsStripProps) {
   const movers = insights?.category_movers ?? [];
   const pace = insights?.pace ?? null;
@@ -24,6 +27,8 @@ export function SpendingInsightsStrip({
     return null;
   }
 
+  const hasBoth = Boolean(pace) && movers.length > 0;
+
   const paceElapsedPct =
     pace && pace.days_in_month > 0
       ? Math.max(0, Math.min(100, (pace.days_elapsed / pace.days_in_month) * 100))
@@ -31,15 +36,25 @@ export function SpendingInsightsStrip({
 
   return (
     <div className="spending-insights-strip stack-sm">
+      {hasBoth && layoutControls && (
+        <div className="spending-section-group-head">
+          <span className="spending-section-group-title">Pace &amp; Movers</span>
+          {layoutControls}
+        </div>
+      )}
+
       {pace && (
         <article className="card spending-pace-card" aria-labelledby="spending-pace-heading">
           <div className="spending-insights-head">
             <h3 id="spending-pace-heading" className="spending-insights-heading">
               Monthly Pace
             </h3>
-            <span className="hint tabular">
-              Day {pace.days_elapsed} of {pace.days_in_month}
-            </span>
+            <div className="spending-card-head-actions">
+              <span className="hint tabular">
+                Day {pace.days_elapsed} of {pace.days_in_month}
+              </span>
+              {!hasBoth && layoutControls}
+            </div>
           </div>
 
           <div className="spending-pace-body">
@@ -127,9 +142,12 @@ export function SpendingInsightsStrip({
             <h3 id="spending-movers-heading" className="spending-insights-heading">
               Biggest Movers
             </h3>
-            {insights?.prior_period_label && (
-              <span className="hint">vs {insights.prior_period_label}</span>
-            )}
+            <div className="spending-card-head-actions">
+              {insights?.prior_period_label && (
+                <span className="hint">vs {insights.prior_period_label}</span>
+              )}
+              {!hasBoth && layoutControls}
+            </div>
           </div>
 
           <ul className="spending-movers-list" role="list">

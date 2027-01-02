@@ -585,6 +585,7 @@ export function useSpendingViewState({
     handleNextPeriod,
     handleRetryMerchantItems,
     handleToggleMatchingExpanded,
+    handleCollapseMatching: () => setManualMatchingExpanded(false),
     handleBudgetsSaved,
     handleBudgetsCleared,
   };
