@@ -464,6 +464,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{groupId}/expenses/ai-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AI pre-save review for an expense
+         * @description Read-only fail-open AI review comparing a proposed create or update expense against recent group expenses and recurring rules. Returns status='unavailable' with HTTP 200 when AI is unconfigured, rate limited, busy, over quota, or fails.
+         */
+        post: operations["ai-review-expense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{groupId}/expenses/bulk": {
         parameters: {
             query?: never;
@@ -1668,6 +1688,124 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AIReviewChangeDTO: {
+            current_label?: string;
+            current_metadata?: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            current_minor?: number;
+            current_string?: string;
+            current_tags?: string[];
+            /** @enum {string} */
+            field: "amount_minor" | "paid_by_user_id" | "split_mode" | "expense_date" | "payee" | "description" | "category" | "tags" | "icon" | "metadata";
+            financial?: boolean;
+            proposed_label?: string;
+            proposed_metadata?: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            proposed_minor?: number;
+            proposed_string?: string;
+            proposed_tags?: string[];
+            reason: string;
+        };
+        AIReviewDuplicateDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @enum {string} */
+            confidence: "high" | "medium" | "low";
+            currency: string;
+            description: string;
+            expense_date: string;
+            expense_id: string;
+            paid_by_name: string;
+            paid_by_user_id: string;
+            payee: string;
+            reason: string;
+        };
+        AIReviewExpenseInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AIReviewExpenseInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Duplicate expense IDs already shown by deterministic duplicate check */
+            already_shown_duplicate_ids?: string[] | null;
+            /**
+             * Format: int64
+             * @description Proposed amount in minor units
+             */
+            amount_minor: number;
+            /** @description Proposed category */
+            category?: string;
+            /** @description Proposed currency code */
+            currency?: string;
+            /** @description Proposed description */
+            description?: string;
+            /** @description Existing expense ID when editing */
+            exclude_expense_id?: string;
+            /** @description Proposed ISO date (YYYY-MM-DD) */
+            expense_date: string;
+            /** @description Whether the proposed expense includes line items */
+            has_items?: boolean;
+            /** @description Proposed emoji icon */
+            icon?: string;
+            /** @description Proposed metadata key/value map */
+            metadata?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Review mode: create or update
+             * @enum {string}
+             */
+            mode: "create" | "update";
+            /**
+             * Format: int64
+             * @description Optional original foreign currency minor units
+             */
+            original_amount_minor?: number;
+            /** @description Optional original foreign currency code */
+            original_currency?: string;
+            /** @description User ID of payer */
+            paid_by_user_id?: string;
+            /** @description Proposed payee name */
+            payee?: string;
+            /** @description Already linked recurring rule ID, if any */
+            recurring_rule_id?: string;
+            /** @description Proposed split mode */
+            split_mode?: string;
+            /** @description Proposed tags */
+            tags?: string[] | null;
+        };
+        AIReviewExpenseResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AIReviewExpenseResponse.json
+             */
+            readonly $schema?: string;
+            duplicates: components["schemas"]["AIReviewDuplicateDTO"][] | null;
+            matches: components["schemas"]["AIReviewMatchDTO"][] | null;
+            proposed_changes: components["schemas"]["AIReviewChangeDTO"][] | null;
+            /** @enum {string} */
+            status: "ok" | "unavailable";
+            summary: string;
+        };
+        AIReviewMatchDTO: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            expense_date?: string;
+            frequency?: string;
+            /** @enum {string} */
+            kind: "recurring_rule" | "similar_expense";
+            reason: string;
+            subtitle?: string;
+            target_id: string;
+            title: string;
+        };
         AcceptInviteOutputBody: {
             /**
              * Format: uri
@@ -6217,6 +6355,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpenseDetailDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "ai-review-expense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Group identifier */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIReviewExpenseInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIReviewExpenseResponse"];
                 };
             };
             /** @description Error */

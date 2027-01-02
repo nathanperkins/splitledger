@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { loadOfflineQueue } from './lib/offlineQueue';
 import {
   clearPendingRoute,
@@ -22,6 +23,7 @@ import { useAppShell } from './components/shell/useAppShell';
 import { useAppUpdate } from './components/shell/useAppUpdate';
 
 export function App() {
+  const [saveNotice, setSaveNotice] = useState('');
   const appUpdate = useAppUpdate();
   const {
     auth,
@@ -294,6 +296,15 @@ export function App() {
         showLedgerError={tab === 'ledger' && !selectedExpenseId}
       />
 
+      {saveNotice && (
+        <div className="alert alert-warn flex-between" role="status">
+          <span>{saveNotice}</span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSaveNotice('')}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <AppMainContent
         activeGroupId={activeGroupId}
         groupsError={groupsError}
@@ -411,7 +422,8 @@ export function App() {
           localDrafts.setActiveExpenseDraft(null);
         }}
         editingQueuedItem={offlineSync.editingQueuedItem}
-        onExpenseCreated={(created) => {
+        onExpenseCreated={(created, meta) => {
+          setSaveNotice(meta?.warning ?? '');
           const wasDuplicate = dialogs.duplicateExpense !== null;
           const prevExpenseId = selectedExpenseId;
           dialogs.setAddExpenseOpen(false);

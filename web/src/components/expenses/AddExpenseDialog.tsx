@@ -19,6 +19,7 @@ import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
 import { AddExpenseMoreOptions } from './AddExpenseMoreOptions';
+import { AiReviewDiffCard } from './AiReviewDiffCard';
 import { AutocompleteInput } from './AutocompleteInput';
 import { DuplicateWarningBanner, ReplaceExpenseConfirmPanel } from './DuplicateWarningBanner';
 import { FxRateFields } from './FxRateFields';
@@ -39,7 +40,7 @@ interface AddExpenseDialogProps {
   editingLocalDraft?: LocalExpenseDraft | null;
   sessionKey?: number;
   readOnlyOffline?: boolean;
-  onCreated: (created: ExpenseDetailDTO) => void;
+  onCreated: (created: ExpenseDetailDTO, meta?: { warning?: string }) => void;
   onQueued?: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
   onSaveLocalDraft?: (
     draft: LocalExpenseDraft,
@@ -151,11 +152,11 @@ export function AddExpenseDialog({
             onSubmittingChange={setSubmitting}
             onDirtyChange={setIsDirty}
             onCancel={requestClose}
-            onCreated={(created) => {
+            onCreated={(created, meta) => {
               clearExpenseDraft(currentUserId, group.id);
               setIsDirty(false);
               setConfirmDiscardOpen(false);
-              onCreated(created);
+              onCreated(created, meta);
             }}
             onQueued={(item, mode) => {
               if (mode === 'created' && !isDuplicate) {
@@ -231,7 +232,7 @@ function AddExpenseForm({
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
-  onCreated: (created: ExpenseDetailDTO) => void;
+  onCreated: (created: ExpenseDetailDTO, meta?: { warning?: string }) => void;
   onQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
   onSaveLocalDraft?: (
     draft: LocalExpenseDraft,
@@ -249,7 +250,13 @@ function AddExpenseForm({
     onDirtyChange,
   });
 
-  const { handleSubmit, handleSaveLocalDraft } = useAddExpenseSubmit({
+  const {
+    handleSubmit,
+    handleSaveLocalDraft,
+    aiReview,
+    handleAcceptAiReview,
+    handleRejectAiReview,
+  } = useAddExpenseSubmit({
     group,
     currentUserId,
     groupCurrency: form.groupCurrency,
@@ -280,6 +287,7 @@ function AddExpenseForm({
     splitAmountMinor: form.splitAmountMinor,
     splitCurrency: form.splitCurrency,
     dupConfirmBeforeSubmit: form.dupCheck.confirmBeforeSubmit,
+    alreadyShownDuplicateIds: form.dupCheck.matches.map((m) => m.expense_id),
     validateForeignRate: form.validateForeignRate,
     expandIfHiddenFieldError: form.expandIfHiddenFieldError,
     submittingRef: form.submittingRef,
@@ -355,6 +363,34 @@ function AddExpenseForm({
         draftCommentSkipped={form.comment.trim().length > 0}
         onBack={handleCancelReplace}
         onConfirm={() => void handleConfirmReplace()}
+      />
+    );
+  }
+
+  if (aiReview.reviewState) {
+    const memberNameById = Object.fromEntries(group.members.map((m) => [m.id, m.name]));
+    return (
+      <AiReviewDiffCard
+        mode="create"
+        review={aiReview.reviewState.response}
+        groupCurrency={form.groupCurrency}
+        memberNameById={memberNameById}
+        repeatMonthly={Boolean(aiReview.reviewState.basePayload.repeat_monthly)}
+        submitting={form.submitting}
+        error={form.error}
+        onBack={() => {
+          form.setError('');
+          aiReview.clearReview();
+        }}
+        onReject={() => void handleRejectAiReview()}
+        onAccept={(acceptedFields, linkRuleId) =>
+          void handleAcceptAiReview(acceptedFields, linkRuleId)
+        }
+        onReplaceDuplicate={(match) => {
+          form.setError('');
+          aiReview.clearReview();
+          void handleRequestReplace(match);
+        }}
       />
     );
   }
@@ -702,6 +738,20 @@ function AddExpenseForm({
             {editingLocalDraft ? 'Update Draft' : 'Save as Draft'}
           </button>
         )}
+        {aiReview.reviewing && (
+          <>
+            <span className="visually-hidden" role="status">
+              Reviewing expense before saving…
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost ai-review-skip-btn"
+              onClick={aiReview.skipReview}
+            >
+              Skip &amp; save now
+            </button>
+          </>
+        )}
         <button
           type="submit"
           className="btn btn-primary"
@@ -715,16 +765,20 @@ function AddExpenseForm({
               ? readOnlyOffline
                 ? 'Update Draft'
                 : form.submitting
-                  ? form.dupCheck.checking
-                    ? 'Checking…'
-                    : 'Posting…'
+                  ? aiReview.reviewing
+                    ? 'Reviewing…'
+                    : form.dupCheck.checking
+                      ? 'Checking…'
+                      : 'Posting…'
                   : 'Post Expense'
               : readOnlyOffline
                 ? 'Save Offline'
                 : form.submitting
-                  ? form.dupCheck.checking
-                    ? 'Checking…'
-                    : 'Adding…'
+                  ? aiReview.reviewing
+                    ? 'Reviewing…'
+                    : form.dupCheck.checking
+                      ? 'Checking…'
+                      : 'Adding…'
                   : form.dupCheck.hasMatches
                     ? 'Add Anyway'
                     : 'Add Expense'}

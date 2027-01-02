@@ -1,5 +1,11 @@
 import type { MutableRefObject, RefObject, FormEvent } from 'react';
-import { api, type ExpenseDetailDTO, type GroupDetailDTO } from '../../api/client';
+import {
+  api,
+  type CreateExpenseInput,
+  type ExpenseDetailDTO,
+  type GroupDetailDTO,
+} from '../../api/client';
+import { applyAcceptedCreateChanges } from '../../lib/aiExpenseReview';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { generateLocalDraftId, type LocalExpenseDraft } from '../../lib/localDrafts';
 import { formatMinor, parseDecimalToMinor, type SupportedCurrency } from '../../lib/money';
@@ -14,6 +20,7 @@ import type { RecurringFrequency } from '../../lib/recurring';
 import { compileMetadataDraft, type MetadataPairRow } from './MetadataPairsEditor';
 import { compileSplitDraft, compileStoredItems, type SplitDraftState } from './SplitEditor';
 import { parseTagsText } from './TagsAutocompleteInput';
+import { useAiExpenseReview } from './useAiExpenseReview';
 
 export interface UseAddExpenseSubmitParams {
   group: GroupDetailDTO;
@@ -46,6 +53,7 @@ export interface UseAddExpenseSubmitParams {
   splitAmountMinor: number | null;
   splitCurrency: SupportedCurrency;
   dupConfirmBeforeSubmit: () => Promise<boolean>;
+  alreadyShownDuplicateIds?: string[];
   validateForeignRate: () => string | null;
   expandIfHiddenFieldError: (message: string) => void;
   submittingRef: MutableRefObject<boolean>;
@@ -57,7 +65,7 @@ export interface UseAddExpenseSubmitParams {
   setError: (error: string) => void;
   setMissingNameError: (missing: boolean) => void;
   setMoreOptionsOpen: (open: boolean) => void;
-  onCreated: (created: ExpenseDetailDTO) => void;
+  onCreated: (created: ExpenseDetailDTO, meta?: { warning?: string }) => void;
   onQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
   onSaveLocalDraft?: (
     draft: LocalExpenseDraft,
@@ -96,6 +104,7 @@ export function useAddExpenseSubmit({
   splitAmountMinor,
   splitCurrency,
   dupConfirmBeforeSubmit,
+  alreadyShownDuplicateIds = [],
   validateForeignRate,
   expandIfHiddenFieldError,
   submittingRef,
@@ -112,6 +121,8 @@ export function useAddExpenseSubmit({
   onSaveLocalDraft,
   onLocalDraftPosted,
 }: UseAddExpenseSubmitParams) {
+  const aiReview = useAiExpenseReview<CreateExpenseInput>();
+
   const saveLocalDraftRecord = (
     targetGroupId: string,
     body: Parameters<typeof api.createExpense>[1],
@@ -202,51 +213,140 @@ export function useAddExpenseSubmit({
       return;
     }
 
+    const commitCreate = async (
+      finalBody: CreateExpenseInput,
+      linkRecurringRuleId: string | null,
+    ) => {
+      submittingRef.current = true;
+      setSubmitting(true);
+      setError('');
+      try {
+        let created = await api.createExpense(targetGroupId, finalBody, idempotencyKey);
+        if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
+          return;
+        }
+        let warning: string | undefined;
+        if (linkRecurringRuleId && !finalBody.repeat_monthly) {
+          try {
+            const linked = await api.attachExpenseToRecurring(
+              targetGroupId,
+              linkRecurringRuleId,
+              created.id,
+            );
+            created = linked.expense;
+          } catch {
+            // Keep the created expense even if linking to the recurring rule fails.
+            warning = 'Expense saved, but could not link it to the selected recurring rule.';
+          }
+        }
+        aiReview.clearReview();
+        if (editingLocalDraft) {
+          onLocalDraftPosted?.(editingLocalDraft.id);
+        }
+        onCreated(created, warning ? { warning } : undefined);
+      } catch (err) {
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          if (isNetworkError(err)) {
+            aiReview.clearReview();
+            if (editingLocalDraft) {
+              saveLocalDraftRecord(targetGroupId, finalBody, isForeign && !hasManualRate);
+              return;
+            }
+            const isExactForeign =
+              isForeign &&
+              !hasManualRate &&
+              finalBody.split_mode === 'exact' &&
+              Boolean(finalBody.exact_minor && Object.keys(finalBody.exact_minor).length > 0);
+            if (isExactForeign && activeRate) {
+              queueLocally({ ...finalBody, fx_rate: activeRate, fx_rate_date: expenseDate }, false);
+              return;
+            }
+            const fallbackFxPending = isForeign && !hasManualRate;
+            queueLocally(finalBody, fallbackFxPending);
+            return;
+          }
+          const message = err instanceof Error ? err.message : 'Failed to create expense.';
+          expandIfHiddenFieldError(message);
+          setError(message);
+        }
+      } finally {
+        submittingRef.current = false;
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          setSubmitting(false);
+        }
+      }
+    };
+
     submittingRef.current = true;
     setSubmitting(true);
+    let keptSubmittingForCommit = false;
     try {
       const proceed = await dupConfirmBeforeSubmit();
       if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId || !proceed) {
         return;
       }
-      const created = await api.createExpense(targetGroupId, body, idempotencyKey);
-      if (!mountedRef.current || activeGroupIdRef.current !== targetGroupId) {
-        return;
-      }
-      if (editingLocalDraft) {
-        onLocalDraftPosted?.(editingLocalDraft.id);
-      }
-      onCreated(created);
-    } catch (err) {
-      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-        if (isNetworkError(err)) {
-          if (editingLocalDraft) {
-            saveLocalDraftRecord(targetGroupId, body, isForeign && !hasManualRate);
-            return;
-          }
-          const isExactForeign =
-            isForeign &&
-            !hasManualRate &&
-            body.split_mode === 'exact' &&
-            Boolean(body.exact_minor && Object.keys(body.exact_minor).length > 0);
-          if (isExactForeign && activeRate) {
-            queueLocally({ ...body, fx_rate: activeRate, fx_rate_date: expenseDate }, false);
-            return;
-          }
-          const fallbackFxPending = isForeign && !hasManualRate;
-          queueLocally(body, fallbackFxPending);
-          return;
-        }
-        const message = err instanceof Error ? err.message : 'Failed to create expense.';
-        expandIfHiddenFieldError(message);
-        setError(message);
-      }
+      const reviewResult = await aiReview.reviewBeforeCommit(
+        targetGroupId,
+        {
+          mode: 'create',
+          payee: body.payee,
+          description: body.description,
+          expense_date: body.expense_date,
+          amount_minor:
+            canonicalAmountMinor !== null && canonicalAmountMinor >= 0
+              ? canonicalAmountMinor
+              : (body.amount_minor ?? 0),
+          currency: groupCurrency,
+          ...(isForeign && body.amount_minor !== undefined
+            ? { original_amount_minor: body.amount_minor, original_currency: body.currency }
+            : {}),
+          paid_by_user_id: body.paid_by_user_id,
+          category: body.category,
+          tags: body.tags,
+          icon: body.icon,
+          metadata: body.metadata,
+          split_mode: body.split_mode,
+          has_items: Boolean(body.items && body.items.length > 0),
+          already_shown_duplicate_ids:
+            alreadyShownDuplicateIds.length > 0 ? alreadyShownDuplicateIds : undefined,
+        },
+        body,
+        commitCreate,
+      );
+      keptSubmittingForCommit = reviewResult === 'committed';
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
-        setSubmitting(false);
+      if (!keptSubmittingForCommit) {
+        submittingRef.current = false;
+        if (mountedRef.current && activeGroupIdRef.current === targetGroupId) {
+          setSubmitting(false);
+        }
       }
     }
+  };
+
+  const handleAcceptAiReview = async (
+    acceptedFields: Set<string>,
+    linkRecurringRuleId: string | null,
+  ) => {
+    const pending = aiReview.reviewState;
+    if (!pending || submittingRef.current || replacingRef.current) {
+      return;
+    }
+    const nextPayload = applyAcceptedCreateChanges(
+      pending.basePayload,
+      pending.response.proposed_changes,
+      acceptedFields,
+      group.members.map((m) => m.id),
+    );
+    await pending.onCommit(nextPayload, linkRecurringRuleId);
+  };
+
+  const handleRejectAiReview = async () => {
+    const pending = aiReview.reviewState;
+    if (!pending || submittingRef.current || replacingRef.current) {
+      return;
+    }
+    await pending.onCommit(pending.basePayload, null);
   };
 
   const compileExpensePayload = (
@@ -417,5 +517,11 @@ export function useAddExpenseSubmit({
     await submitOrQueueExpense(compiled.targetGroupId, compiled.body, isForeignPendingFx);
   };
 
-  return { handleSubmit, handleSaveLocalDraft };
+  return {
+    handleSubmit,
+    handleSaveLocalDraft,
+    aiReview,
+    handleAcceptAiReview,
+    handleRejectAiReview,
+  };
 }

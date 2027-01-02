@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
     },
     "internal_api_prod_lines": {
-      "limit": 51193,
-      "reason": "Added POST /api/groups/{groupId}/recurring/{ruleId}/resume handler and DTO (#553), rebased onto #551 and #552"
+      "limit": 51686,
+      "reason": "Multi-select category filtering across spending/exports/MCP (#562) plus POST /api/groups/{groupId}/expenses/ai-review handler, DTOs, metadata bounds validation, and recurring cap in existing internal/api/duplicates.go (#564) while keeping domain logic in internal/aireview/ and internal_api_prod_files at 89"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

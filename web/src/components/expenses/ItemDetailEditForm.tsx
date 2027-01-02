@@ -24,6 +24,7 @@ import {
   type TextSuggestionsData,
 } from '../../lib/textSuggestions';
 import { EmojiField } from '../ui/EmojiPicker';
+import { AiReviewDiffCard } from './AiReviewDiffCard';
 import { AutocompleteInput } from './AutocompleteInput';
 import { FxRateFields, type useFxRate } from './FxRateFields';
 import { MetadataPairsEditor, type MetadataPairRow } from './MetadataPairsEditor';
@@ -34,6 +35,7 @@ import {
   type SplitDraftState,
 } from './SplitEditor';
 import { TagsAutocompleteInput } from './TagsAutocompleteInput';
+import type { AiReviewEditPanelState } from './useItemDetailEdit';
 
 interface ItemDetailEditFormProps {
   detail: ExpenseDetailDTO;
@@ -97,6 +99,7 @@ interface ItemDetailEditFormProps {
   onSubmit: (e: FormEvent) => void;
   onSaveDraft?: () => void;
   onRequestCancel: () => void;
+  aiReviewPanel?: AiReviewEditPanelState;
 }
 
 export function ItemDetailEditForm({
@@ -161,11 +164,31 @@ export function ItemDetailEditForm({
   onSubmit,
   onSaveDraft,
   onRequestCancel,
+  aiReviewPanel,
 }: ItemDetailEditFormProps) {
   const prioritizedDescriptions = useMemo(
     () => lookupPayeeDescriptions(textSuggestions, editPayee),
     [textSuggestions, editPayee],
   );
+
+  if (aiReviewPanel?.review) {
+    const memberNameById = Object.fromEntries(members.map((m) => [m.id, m.name]));
+    return (
+      <AiReviewDiffCard
+        mode="update"
+        review={aiReviewPanel.review}
+        groupCurrency={groupCurrency}
+        memberNameById={memberNameById}
+        isSettledExpense={Boolean(detail.latest_snapshot)}
+        alreadyLinkedRecurring={aiReviewPanel.alreadyLinkedRecurring}
+        submitting={saving}
+        error={actionError}
+        onBack={aiReviewPanel.onBack}
+        onReject={aiReviewPanel.onReject}
+        onAccept={aiReviewPanel.onAccept}
+      />
+    );
+  }
 
   return (
     <form className="edit-panel" onSubmit={onSubmit}>
@@ -551,13 +574,29 @@ export function ItemDetailEditForm({
             {isReviewingDraft ? 'Update Draft' : 'Save as Draft'}
           </button>
         )}
+        {aiReviewPanel?.reviewing && (
+          <>
+            <span className="visually-hidden" role="status">
+              Reviewing expense before saving…
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost ai-review-skip-btn"
+              onClick={aiReviewPanel.onSkipReview}
+            >
+              Skip &amp; save now
+            </button>
+          </>
+        )}
         <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
           {offline
             ? isReviewingDraft
               ? 'Update Edit Draft'
               : 'Save Edit Draft'
             : saving
-              ? 'Saving…'
+              ? aiReviewPanel?.reviewing
+                ? 'Reviewing…'
+                : 'Saving…'
               : isReviewingDraft
                 ? 'Post Changes'
                 : 'Save Changes'}

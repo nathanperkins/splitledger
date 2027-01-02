@@ -1,6 +1,367 @@
 {
   "components": {
     "schemas": {
+      "AIReviewChangeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "current_label": {
+            "type": "string"
+          },
+          "current_metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "current_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "current_string": {
+            "type": "string"
+          },
+          "current_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "field": {
+            "enum": [
+              "amount_minor",
+              "paid_by_user_id",
+              "split_mode",
+              "expense_date",
+              "payee",
+              "description",
+              "category",
+              "tags",
+              "icon",
+              "metadata"
+            ],
+            "type": "string"
+          },
+          "financial": {
+            "type": "boolean"
+          },
+          "proposed_label": {
+            "type": "string"
+          },
+          "proposed_metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "proposed_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "proposed_string": {
+            "type": "string"
+          },
+          "proposed_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AIReviewDuplicateDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "expense_id": {
+            "type": "string"
+          },
+          "paid_by_name": {
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expense_id",
+          "payee",
+          "description",
+          "expense_date",
+          "amount_minor",
+          "currency",
+          "paid_by_user_id",
+          "paid_by_name",
+          "confidence",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AIReviewExpenseInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AIReviewExpenseInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "already_shown_duplicate_ids": {
+            "description": "Duplicate expense IDs already shown by deterministic duplicate check",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "amount_minor": {
+            "description": "Proposed amount in minor units",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "category": {
+            "description": "Proposed category",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "currency": {
+            "description": "Proposed currency code",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "description": {
+            "description": "Proposed description",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "exclude_expense_id": {
+            "description": "Existing expense ID when editing",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expense_date": {
+            "description": "Proposed ISO date (YYYY-MM-DD)",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "has_items": {
+            "description": "Whether the proposed expense includes line items",
+            "type": "boolean"
+          },
+          "icon": {
+            "description": "Proposed emoji icon",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Proposed metadata key/value map",
+            "type": "object"
+          },
+          "mode": {
+            "description": "Review mode: create or update",
+            "enum": [
+              "create",
+              "update"
+            ],
+            "type": "string"
+          },
+          "original_amount_minor": {
+            "description": "Optional original foreign currency minor units",
+            "format": "int64",
+            "type": "integer"
+          },
+          "original_currency": {
+            "description": "Optional original foreign currency code",
+            "maxLength": 8,
+            "type": "string"
+          },
+          "paid_by_user_id": {
+            "description": "User ID of payer",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "payee": {
+            "description": "Proposed payee name",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "recurring_rule_id": {
+            "description": "Already linked recurring rule ID, if any",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "split_mode": {
+            "description": "Proposed split mode",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Proposed tags",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "expense_date",
+          "amount_minor"
+        ],
+        "type": "object"
+      },
+      "AIReviewExpenseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AIReviewExpenseResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/AIReviewDuplicateDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/AIReviewMatchDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "proposed_changes": {
+            "items": {
+              "$ref": "#/components/schemas/AIReviewChangeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "summary",
+          "duplicates",
+          "matches",
+          "proposed_changes"
+        ],
+        "type": "object"
+      },
+      "AIReviewMatchDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "expense_date": {
+            "type": "string"
+          },
+          "frequency": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "recurring_rule",
+              "similar_expense"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target_id",
+          "title",
+          "amount_minor",
+          "currency",
+          "reason"
+        ],
+        "type": "object"
+      },
       "AcceptInviteOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -12084,6 +12445,60 @@
           }
         },
         "summary": "Create expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/groups/{groupId}/expenses/ai-review": {
+      "post": {
+        "description": "Read-only fail-open AI review comparing a proposed create or update expense against recent group expenses and recurring rules. Returns status='unavailable' with HTTP 200 when AI is unconfigured, rate limited, busy, over quota, or fails.",
+        "operationId": "ai-review-expense",
+        "parameters": [
+          {
+            "description": "Group identifier",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "Group identifier",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIReviewExpenseInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIReviewExpenseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "AI pre-save review for an expense",
         "tags": [
           "Expenses"
         ]
