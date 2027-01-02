@@ -152,7 +152,7 @@ type settlementSpendingAcc struct {
 	filterCategories []string
 	filterTag        string
 	availCatMap      map[string]string
-	availTagSet      map[string]struct{}
+	tagCatalog       ledger.TagCatalog
 	catAgg           map[string]*CategorySpendingDTO
 	tagAgg           map[string]*TagSpendingDTO
 	grossSpend       int64
@@ -172,7 +172,6 @@ func newSettlementSpendingAcc(rawCategory, rawTag string) *settlementSpendingAcc
 		filterCategories: ledger.NormalizeSpendingCategoryFilters(nil, filterCategory),
 		filterTag:        filterTag,
 		availCatMap:      make(map[string]string),
-		availTagSet:      make(map[string]struct{}),
 		catAgg:           make(map[string]*CategorySpendingDTO),
 		tagAgg:           make(map[string]*TagSpendingDTO),
 	}
@@ -183,9 +182,7 @@ func (a *settlementSpendingAcc) recordAvailable(cat string, tags []string) {
 	if _, exists := a.availCatMap[low]; !exists {
 		a.availCatMap[low] = cat
 	}
-	for _, t := range tags {
-		a.availTagSet[t] = struct{}{}
-	}
+	a.tagCatalog.RecordTagsOnly(tags)
 }
 
 func (a *settlementSpendingAcc) recordSlices(alloc map[string]int64, cat string, tags []string) {
@@ -260,11 +257,7 @@ func (a *settlementSpendingAcc) toDTO(groupCatIndex map[string]int, groupCatCano
 		return strings.Compare(strings.ToLower(x), strings.ToLower(y))
 	})
 
-	availableTags := make([]string, 0, len(a.availTagSet))
-	for tag := range a.availTagSet {
-		availableTags = append(availableTags, tag)
-	}
-	slices.Sort(availableTags)
+	availableTags := a.tagCatalog.Tags()
 
 	byCategory := make([]CategorySpendingDTO, 0, len(a.catAgg))
 	for _, entry := range a.catAgg {

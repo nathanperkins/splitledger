@@ -59,8 +59,7 @@ type spendingAggregator struct {
 	wrappedMemberAgg            map[string]*SpendingMemberShareDTO
 
 	availCatMap    map[string]string
-	availTagSet    map[string]struct{}
-	hasUntagged    bool
+	tagCatalog     ledger.TagCatalog
 	catAgg         map[string]*CategorySpendingDTO
 	tagAgg         map[string]*TagSpendingDTO
 	untaggedEntry  *TagSpendingDTO
@@ -140,7 +139,6 @@ func newSpendingAggregator(
 		fromDate:          opts.Period.FromDate,
 		toDate:            opts.Period.ToDate,
 		availCatMap:       make(map[string]string),
-		availTagSet:       make(map[string]struct{}),
 		catAgg:            make(map[string]*CategorySpendingDTO),
 		tagAgg:            make(map[string]*TagSpendingDTO),
 		merchantAgg:       make(map[string]*merchantAggEntry),
@@ -443,11 +441,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
 	})
 
-	availableTags := make([]string, 0, len(agg.availTagSet))
-	for tag := range agg.availTagSet {
-		availableTags = append(availableTags, tag)
-	}
-	slices.Sort(availableTags)
+	availableTags := agg.tagCatalog.Tags()
 
 	byCategory := make([]CategorySpendingDTO, 0, len(agg.catAgg))
 	for _, entry := range agg.catAgg {
@@ -614,7 +608,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		SharedOnly:            agg.opts.ExcludePersonal,
 		AvailableCategories:   availableCategories,
 		AvailableTags:         availableTags,
-		HasUntagged:           agg.hasUntagged,
+		HasUntagged:           agg.tagCatalog.HasUntagged(),
 		GrossSpendMinor:       agg.gross,
 		ConfirmedRefundsMinor: agg.confirmed,
 		NetSpendMinor:         netSpend,

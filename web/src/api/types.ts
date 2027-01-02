@@ -361,6 +361,8 @@ export type LedgerResponse = Omit<
   | 'settled_settlements'
   | 'settled_adjustments'
   | 'settled_cycles'
+  | 'available_tags'
+  | 'has_untagged'
 > & {
   balances: NonNullable<RawLedgerResponse['balances']>;
   simplified_transfers: TransferSuggestionDTO[];
@@ -375,6 +377,8 @@ export type LedgerResponse = Omit<
   settled_settlements: SettledSettlementDTO[];
   settled_adjustments: AdjustmentDTO[];
   settled_cycles: SettledCyclePageInfoDTO[];
+  available_tags: string[];
+  has_untagged: boolean;
 };
 
 export type ExpenseDetailDTO = Omit<

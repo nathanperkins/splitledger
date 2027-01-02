@@ -84,6 +84,7 @@ type ledgerLoaderState struct {
 	snaps   ledgerSnapshotState
 	meta    ledgerMetadataState
 	filters ledgerFilterParams
+	tags    ledger.TagCatalog
 }
 
 func parseLedgerFilterParams(in *getLedgerInput) (ledgerFilterParams, error) {
@@ -161,6 +162,12 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 	openAdjustments, openAdjByExp := collectOpenAdjustments(st, cycleNet)
 	openSettlements, settledNonCallerSts := collectOpenSettlements(st, cycleNet)
 	settledNonCallerStCount := countFilteredSettledNonCallerSts(st, settledNonCallerSts)
+	for _, sn := range snaps.latestSnaps {
+		st.tags.Record(parseTagsJSON(meta.expByID[sn.ExpenseID].TagsJson))
+	}
+	for _, sc := range settledNonCallerExps {
+		st.tags.Record(parseTagsJSON(sc.exp.TagsJson))
+	}
 
 	ledgerView, chronoLimit, chronoCursor, err := parseLedgerViewAndChronologicalParams(in)
 	if err != nil {
@@ -192,7 +199,7 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 		}
 	}
 
-	dueRecurring, err := loadDueRecurringDTOs(ctx, q, group.ID, members, filters, in.AsOf)
+	dueRecurring, err := loadDueRecurringDTOs(ctx, q, group.ID, members, filters, &st.tags, in.AsOf)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +236,8 @@ func (s *server) loadLedgerTx(ctx context.Context, q *sqlc.Queries, caller *sqlc
 			SettledRefunds:          settled.refunds,
 			SettledSettlements:      settled.settlements,
 			SettledAdjustments:      settled.adjustments,
+			AvailableTags:           st.tags.Tags(),
+			HasUntagged:             st.tags.HasUntagged(),
 		},
 	}, nil
 }
@@ -572,7 +581,7 @@ func loadAndPaginateSettledLedger(
 	return res, openExpenses, openRefunds, openAdjustments, openSettlements, nil
 }
 
-func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, members groupMembersData, filters ledgerFilterParams, rawAsOf string) ([]RecurringRuleDTO, error) {
+func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, members groupMembersData, filters ledgerFilterParams, tagCatalog *ledger.TagCatalog, rawAsOf string) ([]RecurringRuleDTO, error) {
 	asOf, err := resolveAsOfDate(rawAsOf)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
@@ -592,13 +601,14 @@ func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, 
 	}
 	dueRecurring := make([]RecurringRuleDTO, 0, len(dueRecurringRows))
 	for _, rr := range dueRecurringRows {
+		tags := parseTagsJSON(rr.TagsJson)
+		tagCatalog.Record(tags)
 		if !filters.dateRange.Matches(rr.NextRunDate) {
 			continue
 		}
 		if !ledger.MatchesSpendingCategoryFilterWithExcludes(rr.Category, filters.filterCategories, filters.excludeCategories) {
 			continue
 		}
-		tags := parseTagsJSON(rr.TagsJson)
 		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, filters.filterTags, filters.filterUntagged, filters.excludeTags, filters.excludeUntagged) {
 			continue
 		}

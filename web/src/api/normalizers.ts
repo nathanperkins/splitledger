@@ -190,6 +190,8 @@ export const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   settled_has_more: Boolean(raw.settled_has_more),
   settled_cycles: raw.settled_cycles ?? [],
   chronological_has_more: Boolean(raw.chronological_has_more),
+  available_tags: raw.available_tags ?? [],
+  has_untagged: Boolean(raw.has_untagged),
 });
 
 export const normExpenseDetail = (raw: RawExpenseDetailDTO): ExpenseDetailDTO => ({

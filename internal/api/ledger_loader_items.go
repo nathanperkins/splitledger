@@ -43,6 +43,8 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 			// Always accumulate unfiltered open cycle net so OpenCycleNet == YourBalance.
 			cycleNet.Add(cycleNet, big.NewInt(userNet))
 		}
+		tags := parseTagsJSON(exp.TagsJson)
+		st.tags.Record(tags)
 		if !st.filters.dateRange.Matches(exp.ExpenseDate) {
 			continue
 		}
@@ -52,7 +54,6 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(expAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 			continue
 		}
-		tags := parseTagsJSON(exp.TagsJson)
 		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 			continue
 		}

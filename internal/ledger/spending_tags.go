@@ -82,3 +82,54 @@ func ResolveActiveSpendingTags(filters []string) ([]string, string) {
 	}
 	return resolved, single
 }
+
+// TagCatalog tracks distinct normalized tags and whether any recorded item had no tags.
+// The zero value is ready for use.
+type TagCatalog struct {
+	tags        map[string]struct{}
+	hasUntagged bool
+}
+
+// Record normalizes rawTags, marking hasUntagged when none survive normalization
+// and otherwise adding each normalized tag to the catalog.
+func (c *TagCatalog) Record(rawTags []string) {
+	norm := NormalizeTags(rawTags)
+	if len(norm) == 0 {
+		c.hasUntagged = true
+		return
+	}
+	c.addNormalized(norm)
+}
+
+// RecordTagsOnly normalizes rawTags and adds them to the catalog without updating hasUntagged.
+func (c *TagCatalog) RecordTagsOnly(rawTags []string) {
+	norm := NormalizeTags(rawTags)
+	if len(norm) == 0 {
+		return
+	}
+	c.addNormalized(norm)
+}
+
+func (c *TagCatalog) addNormalized(norm []string) {
+	if c.tags == nil {
+		c.tags = make(map[string]struct{}, len(norm))
+	}
+	for _, tag := range norm {
+		c.tags[tag] = struct{}{}
+	}
+}
+
+// Tags returns a non-nil alphabetically sorted slice of recorded tags.
+func (c *TagCatalog) Tags() []string {
+	out := make([]string, 0, len(c.tags))
+	for tag := range c.tags {
+		out = append(out, tag)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HasUntagged reports whether Record observed any item without tags.
+func (c *TagCatalog) HasUntagged() bool {
+	return c.hasUntagged
+}

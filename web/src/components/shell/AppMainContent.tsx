@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type {
   ExpenseDetailDTO,
   GroupDetailDTO,
@@ -177,11 +177,8 @@ export function AppMainContent({
 }: AppMainContentProps) {
   const { groupSuggestions, spending, spendingLoading, spendingError, recurringLoading } =
     secondaryData;
-  const { knownTags, knownCategories, setShowSettled } = ledgerData;
+  const { knownTags, knownCategories } = ledgerData;
   const hasSyncedGroup = Boolean(syncedGroup);
-  const handleEnsureSettledVisible = useCallback(() => {
-    setShowSettled(true);
-  }, [setShowSettled]);
 
   const textSuggestions = useMemo(
     () => resolveTextSuggestions(syncedGroup?.id, groupSuggestions, syncedLedger),
@@ -487,7 +484,7 @@ export function AppMainContent({
                   settledLoading={ledgerData.settledLoading}
                   settledLoadingMore={ledgerData.settledLoadingMore}
                   settledLoadMoreError={ledgerData.settledLoadMoreError}
-                  onToggleSettled={() => ledgerData.setShowSettled((prev) => !prev)}
+                  onToggleSettled={ledgerData.toggleShowSettled}
                   onLoadMoreSettled={ledgerData.handleLoadMoreSettled}
                   onOpenExpense={(id) => nav.handleOpenExpense(id, 'ledger')}
                   onOpenSettlement={(cpId) => nav.handleOpenSettlement(cpId, 'ledger')}
@@ -498,7 +495,7 @@ export function AppMainContent({
                     nav.handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
                   }
                   onSelectionModeChange={onBulkSelectionModeChange}
-                  onEnsureSettledVisible={handleEnsureSettledVisible}
+                  onEnsureSettledVisible={ledgerData.ensureSettledVisible}
                   offline={isOffline}
                 />
               ) : (

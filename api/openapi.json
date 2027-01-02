@@ -5171,6 +5171,15 @@
             "readOnly": true,
             "type": "string"
           },
+          "available_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "balances": {
             "items": {
               "$ref": "#/components/schemas/MemberBalanceDTO"
@@ -5213,6 +5222,10 @@
           },
           "group_id": {
             "type": "string"
+          },
+          "has_untagged": {
+            "description": "True when any unfiltered ledger item in the group has no tags",
+            "type": "boolean"
           },
           "latest_checkpoint": {
             "$ref": "#/components/schemas/UserCheckpointDTO"
@@ -5351,7 +5364,8 @@
           "settled_items",
           "settled_refunds",
           "settled_settlements",
-          "settled_adjustments"
+          "settled_adjustments",
+          "available_tags"
         ],
         "type": "object"
       },
