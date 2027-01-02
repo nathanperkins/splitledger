@@ -111,7 +111,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path) -> None:
             expect(page.locator("dialog[open]")).to_have_count(0)
 
             # Status banner confirms reactivation and PG&E returns to Active with all 3 linked intact.
-            expect(rec_section.get_by_role("status")).to_contain_text("Resumed")
+            expect(rec_section.get_by_role("status").filter(has_text="Resumed")).to_be_visible()
             expect(rec_section.locator(".recurring-stopped-row").filter(has_text="PG&E")).to_have_count(0)
             pge_resumed = rec_section.locator(".recurring-row").filter(has_text="PG&E")
             expect(pge_resumed).to_be_visible()

@@ -1,3 +1,5 @@
+import { formatMinor, minorToInputValue } from './money.ts';
+
 export type RecurringFrequency = 'weekly' | 'monthly' | 'yearly' | 'custom';
 export type RecurringIntervalUnit = 'days' | 'weeks' | 'months' | 'years';
 
@@ -15,16 +17,6 @@ export const RECURRING_FREQUENCY_OPTIONS: ReadonlyArray<{
   { value: 'monthly', label: 'Monthly' },
   { value: 'yearly', label: 'Yearly' },
   { value: 'custom', label: 'Custom…' },
-];
-
-export const RECURRING_CADENCE_SECTIONS: ReadonlyArray<{
-  value: RecurringFrequency;
-  label: string;
-}> = [
-  { value: 'weekly', label: 'Weekly' },
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'yearly', label: 'Yearly' },
-  { value: 'custom', label: 'Custom' },
 ];
 
 export const RECURRING_INTERVAL_UNIT_OPTIONS: ReadonlyArray<{
@@ -361,10 +353,17 @@ export function formatRecurringListCadenceMeta(
 ): string {
   const cad = normalizeRecurringCadence(rawFreq, rawCount, rawUnit);
   if (cad.intervalUnit === 'months' || cad.intervalUnit === 'years') {
-    if (cad.frequency === 'custom') {
-      return `Every ${cad.intervalCount} ${cad.intervalUnit} · Day ${dayOfMonth}`;
-    }
     return `Day ${dayOfMonth}`;
+  }
+  if (cad.intervalUnit === 'days') {
+    return '';
+  }
+  if (
+    cad.frequency === 'custom' &&
+    cad.intervalUnit === 'weeks' &&
+    !formatWeekdayFromISO(nextRunDate)
+  ) {
+    return '';
   }
   return formatFrequencyWeekdayLabel(
     cad.frequency,
@@ -510,9 +509,41 @@ export function hasTooManyDecimals(raw: string, currency = 'USD'): boolean {
 }
 
 export interface RecurringCadenceGroup<T> {
+  key: string;
   frequency: RecurringFrequency;
+  intervalCount: number;
+  intervalUnit: RecurringIntervalUnit;
   label: string;
   items: T[];
+}
+
+const RECURRING_UNIT_ORDER: Readonly<Record<RecurringIntervalUnit, number>> = {
+  days: 0,
+  weeks: 1,
+  months: 2,
+  years: 3,
+};
+
+const APPROX_DAYS_PER_MONTH = 365.25 / 12;
+
+export function recurringCadenceGroupKey(cad: RecurringCadence): string {
+  if (cad.frequency !== 'custom') {
+    return cad.frequency;
+  }
+  return `custom-${cad.intervalCount}-${cad.intervalUnit}`;
+}
+
+export function recurringCadenceApproxDays(cad: RecurringCadence): number {
+  switch (cad.intervalUnit) {
+    case 'days':
+      return cad.intervalCount;
+    case 'weeks':
+      return cad.intervalCount * 7;
+    case 'months':
+      return cad.intervalCount * APPROX_DAYS_PER_MONTH;
+    case 'years':
+      return cad.intervalCount * 365.25;
+  }
 }
 
 export function groupRecurringByCadence<
@@ -526,24 +557,44 @@ export function groupRecurringByCadence<
     payee?: string;
   },
 >(rules: readonly T[]): RecurringCadenceGroup<T>[] {
-  const buckets = new Map<RecurringFrequency, T[]>();
+  const buckets = new Map<string, RecurringCadenceGroup<T>>();
   for (const rule of rules) {
     const cad = normalizeRecurringCadence(rule.frequency, rule.interval_count, rule.interval_unit);
-    const list = buckets.get(cad.frequency);
-    if (list) {
-      list.push(rule);
+    const key = recurringCadenceGroupKey(cad);
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.items.push(rule);
     } else {
-      buckets.set(cad.frequency, [rule]);
+      buckets.set(key, {
+        key,
+        frequency: cad.frequency,
+        intervalCount: cad.intervalCount,
+        intervalUnit: cad.intervalUnit,
+        label: formatFrequencyBadge(cad.frequency, cad.intervalCount, cad.intervalUnit),
+        items: [rule],
+      });
     }
   }
 
-  const groups: RecurringCadenceGroup<T>[] = [];
-  for (const option of RECURRING_CADENCE_SECTIONS) {
-    const items = buckets.get(option.value);
-    if (!items || items.length === 0) {
-      continue;
+  const groups = Array.from(buckets.values());
+  groups.sort((a, b) => {
+    const dayDiff = recurringCadenceApproxDays(a) - recurringCadenceApproxDays(b);
+    if (dayDiff !== 0) {
+      return dayDiff;
     }
-    items.sort((a, b) => {
+    const presetDiff = (a.frequency === 'custom' ? 1 : 0) - (b.frequency === 'custom' ? 1 : 0);
+    if (presetDiff !== 0) {
+      return presetDiff;
+    }
+    const unitDiff = RECURRING_UNIT_ORDER[a.intervalUnit] - RECURRING_UNIT_ORDER[b.intervalUnit];
+    if (unitDiff !== 0) {
+      return unitDiff;
+    }
+    return a.intervalCount - b.intervalCount;
+  });
+
+  for (const group of groups) {
+    group.items.sort((a, b) => {
       if (b.amount_minor !== a.amount_minor) {
         return b.amount_minor - a.amount_minor;
       }
@@ -558,11 +609,69 @@ export function groupRecurringByCadence<
       }
       return a.id.localeCompare(b.id);
     });
-    groups.push({
-      frequency: option.value,
-      label: option.label,
-      items,
-    });
   }
   return groups;
+}
+
+export function matchesRecurringSearch(
+  rule: {
+    payee?: string;
+    description?: string;
+    category?: string;
+    tags?: readonly string[];
+    paid_by_name?: string;
+    amount_minor: number;
+    frequency?: string;
+    interval_count?: number;
+    interval_unit?: string;
+    day_of_month?: number;
+    next_run_date?: string;
+  },
+  rawQuery: string,
+  currency = 'USD',
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (q === '') {
+    return true;
+  }
+  const formattedAmt = formatMinor(rule.amount_minor, currency);
+  const candidates: string[] = [
+    rule.payee ?? '',
+    rule.description ?? '',
+    rule.category ?? '',
+    rule.paid_by_name ?? '',
+    formattedAmt,
+    formattedAmt.replaceAll(',', ''),
+    minorToInputValue(rule.amount_minor, currency),
+    formatFrequencyBadge(rule.frequency, rule.interval_count, rule.interval_unit),
+    formatFrequencyAdjective(rule.frequency, rule.interval_count, rule.interval_unit),
+    formatFrequencyPhrase(rule.frequency, rule.interval_count, rule.interval_unit),
+  ];
+  if (typeof rule.day_of_month === 'number') {
+    candidates.push(
+      formatRecurringListCadenceMeta(
+        rule.frequency,
+        rule.day_of_month,
+        rule.next_run_date,
+        rule.interval_count,
+        rule.interval_unit,
+      ),
+    );
+  } else {
+    const weekday = formatFrequencyWeekdayLabel(
+      rule.frequency,
+      rule.next_run_date,
+      rule.interval_count,
+      rule.interval_unit,
+    );
+    if (weekday) {
+      candidates.push(weekday);
+    }
+  }
+  if (rule.tags) {
+    for (const tag of rule.tags) {
+      candidates.push(tag, `#${tag}`);
+    }
+  }
+  return candidates.some((field) => field.toLowerCase().includes(q));
 }

@@ -1,13 +1,13 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { GroupDetailDTO, RecurringRuleDTO } from '../../api/client';
 import { resolveItemIcon } from '../../lib/categories';
 import { formatDateWithYear } from '../../lib/dates';
 import { splitExpenseDisplay } from '../../lib/expenseLabel';
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import {
-  formatFrequencyBadge,
   formatRecurringListCadenceMeta,
   groupRecurringByCadence,
+  matchesRecurringSearch,
 } from '../../lib/recurring';
 import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
@@ -54,11 +54,31 @@ export function RecurringView({
 }: RecurringViewProps) {
   const groupCurrency = normalizeCurrency(group.currency);
   const idPrefix = useId();
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchQuery('');
+  }, [group.id]);
+
+  const trimmedQuery = searchQuery.trim();
+  const hasSearch = trimmedQuery !== '';
   const activeRecurring = recurringRules.filter((r) => r.active);
   const stoppedRecurring = recurringRules.filter((r) => !r.active);
-  const activeGroups = groupRecurringByCadence(activeRecurring);
-  const stoppedGroups = groupRecurringByCadence(stoppedRecurring);
-  const [createRecurringOpen, setCreateRecurringOpen] = useState(false);
+  const filteredRules = hasSearch
+    ? recurringRules.filter((r) => matchesRecurringSearch(r, trimmedQuery, groupCurrency))
+    : recurringRules;
+  const filteredActive = filteredRules.filter((r) => r.active);
+  const filteredStopped = filteredRules.filter((r) => !r.active);
+  const activeGroups = groupRecurringByCadence(filteredActive);
+  const stoppedGroups = groupRecurringByCadence(filteredStopped);
+  const visibleCount = filteredActive.length + filteredStopped.length;
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    searchInputRef.current?.focus();
+  };
 
   return (
     <section
@@ -73,7 +93,11 @@ export function RecurringView({
         </h2>
         <div className="flex-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
           {!(recurringError && recurringRules.length === 0) && (
-            <span className="hint tabular">{activeRecurring.length} active</span>
+            <span className="hint tabular">
+              {hasSearch
+                ? `${filteredActive.length} of ${activeRecurring.length} active`
+                : `${activeRecurring.length} active`}
+            </span>
           )}
           <button
             type="button"
@@ -105,6 +129,39 @@ export function RecurringView({
         </div>
       )}
 
+      {recurringRules.length > 0 && (
+        <div className="filter-bar" role="search" aria-label="Filter recurring bills">
+          <div className="filter-top-row">
+            <label htmlFor="recurring-search" className="visually-hidden">
+              Search recurring bills
+            </label>
+            <input
+              ref={searchInputRef}
+              id="recurring-search"
+              type="search"
+              className="input search-input"
+              placeholder="Search payees, descriptions, amounts, categories, tags, or cadences…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {hasSearch && (
+              <button type="button" className="btn btn-sm" onClick={handleClearSearch}>
+                Clear
+              </button>
+            )}
+          </div>
+          <div
+            className={hasSearch ? 'hint tabular' : 'visually-hidden'}
+            role="status"
+            aria-live="polite"
+          >
+            {hasSearch
+              ? `Showing ${visibleCount} of ${recurringRules.length} ${recurringRules.length === 1 ? 'bill' : 'bills'}`
+              : ''}
+          </div>
+        </div>
+      )}
+
       {recurringLoading && recurringRules.length === 0 ? (
         <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
           Loading recurring bills…
@@ -114,6 +171,21 @@ export function RecurringView({
           No active recurring bills yet. Click &ldquo;+ New Recurring Bill&rdquo; above or check
           &ldquo;Repeat&rdquo; when adding an expense to schedule one.
         </p>
+      ) : hasSearch && filteredActive.length === 0 && filteredStopped.length === 0 ? (
+        <div className="flex-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
+          <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+            No recurring bills match &ldquo;{trimmedQuery}&rdquo;.
+          </p>
+          <button type="button" className="btn btn-sm" onClick={handleClearSearch}>
+            Clear search
+          </button>
+        </div>
+      ) : hasSearch && filteredActive.length === 0 ? (
+        <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+          {activeRecurring.length === 0
+            ? 'No active recurring bills right now — see matching stopped bills below.'
+            : `No active recurring bills match “${trimmedQuery}” — see matching stopped bills below.`}
+        </p>
       ) : activeRecurring.length === 0 ? (
         <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
           No active recurring bills right now. Stopped schedules below stay linked to their history
@@ -122,13 +194,13 @@ export function RecurringView({
       ) : (
         <div className="recurring-cadence-groups">
           {activeGroups.map((cadenceGroup) => {
-            const headingId = `${idPrefix}-active-${cadenceGroup.frequency}`;
+            const headingId = `${idPrefix}-active-${cadenceGroup.key}`;
             return (
               <section
-                key={cadenceGroup.frequency}
+                key={cadenceGroup.key}
                 className="recurring-cadence-group"
                 aria-labelledby={headingId}
-                data-cadence={cadenceGroup.frequency}
+                data-cadence={cadenceGroup.key}
               >
                 <div className="recurring-cadence-divider">
                   <h3 id={headingId} className="recurring-cadence-heading">
@@ -229,23 +301,27 @@ export function RecurringView({
         </div>
       )}
 
-      {stoppedRecurring.length > 0 && (
+      {filteredStopped.length > 0 && (
         <div className="recurring-stopped-section stack-sm">
           <h3 className="recurring-stopped-heading">
-            Stopped Recurring Bills ({stoppedRecurring.length})
+            Stopped Recurring Bills (
+            {hasSearch
+              ? `${filteredStopped.length} of ${stoppedRecurring.length}`
+              : filteredStopped.length}
+            )
           </h3>
           <p className="hint" style={{ margin: 0 }}>
             Stopped schedules stay linked to their expense history and can be resumed anytime.
           </p>
           <div className="recurring-cadence-groups">
             {stoppedGroups.map((cadenceGroup) => {
-              const headingId = `${idPrefix}-stopped-${cadenceGroup.frequency}`;
+              const headingId = `${idPrefix}-stopped-${cadenceGroup.key}`;
               return (
                 <section
-                  key={cadenceGroup.frequency}
+                  key={cadenceGroup.key}
                   className="recurring-cadence-group"
                   aria-labelledby={headingId}
-                  data-cadence={cadenceGroup.frequency}
+                  data-cadence={cadenceGroup.key}
                 >
                   <div className="recurring-cadence-divider">
                     <h4 id={headingId} className="recurring-cadence-heading">
@@ -267,14 +343,6 @@ export function RecurringView({
                         rule.description,
                       );
                       const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
-                      const customCadenceLabel =
-                        cadenceGroup.frequency === 'custom'
-                          ? formatFrequencyBadge(
-                              rule.frequency,
-                              rule.interval_count,
-                              rule.interval_unit,
-                            )
-                          : '';
                       return (
                         <div
                           key={rule.id}
@@ -304,8 +372,7 @@ export function RecurringView({
                               )}
                             </div>
                             <div className="card-meta">
-                              {formatMinor(rule.amount_minor, groupCurrency)}
-                              {customCadenceLabel ? ` · ${customCadenceLabel}` : ''} · Paid by{' '}
+                              {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
                               {rule.paid_by_name}
                             </div>
                           </button>

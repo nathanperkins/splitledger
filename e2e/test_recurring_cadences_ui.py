@@ -214,30 +214,70 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             create_dialog.get_by_role("button", name="Create Recurring Bill").click()
             expect(page.locator("dialog[open]")).to_have_count(0)
 
+            # Also create a short "Every 3 days" custom rule to verify it sorts before Weekly.
+            three_day_date = (today_utc + datetime.timedelta(days=3)).isoformat()
+            page.get_by_role("button", name="+ New Recurring Bill").click()
+            create_dialog = page.locator("dialog[open]")
+            expect(create_dialog).to_be_visible()
+            create_freq = create_dialog.get_by_label("Frequency")
+            expect(create_freq).to_be_visible()
+            create_dialog.get_by_label("Payee (optional)").fill("Pool Service")
+            create_dialog.get_by_label("Description (optional)").fill("Chemical check")
+            create_dialog.get_by_label("Expected amount ($)").fill("18.00")
+            create_freq.select_option("custom")
+            create_dialog.get_by_label("Repeat interval count").fill("3")
+            create_dialog.get_by_label("Repeat interval unit").select_option("days")
+            create_dialog.get_by_label("Start / next due date").fill(three_day_date)
+            create_dialog.get_by_role("button", name="Create Recurring Bill").click()
+            expect(page.locator("dialog[open]")).to_have_count(0)
+
             active_groups = recurring_section.locator(":scope > .recurring-cadence-groups")
+            three_days_group = active_groups.locator(':scope > section[data-cadence="custom-3-days"]')
             weekly_group = active_groups.locator(':scope > section[data-cadence="weekly"]')
+            biweekly_group = active_groups.locator(':scope > section[data-cadence="custom-2-weeks"]')
             monthly_group = active_groups.locator(':scope > section[data-cadence="monthly"]')
-            custom_group = active_groups.locator(':scope > section[data-cadence="custom"]')
+            quarterly_group = active_groups.locator(':scope > section[data-cadence="custom-3-months"]')
+            semiannual_group = active_groups.locator(':scope > section[data-cadence="custom-6-months"]')
+            yearly_group = active_groups.locator(':scope > section[data-cadence="yearly"]')
+            expect(three_days_group.get_by_role("heading", name="Every 3 days", exact=True)).to_be_visible()
             expect(weekly_group.get_by_role("heading", name="Weekly", exact=True)).to_be_visible()
+            expect(biweekly_group.get_by_role("heading", name="Every 2 weeks", exact=True)).to_be_visible()
             expect(monthly_group.get_by_role("heading", name="Monthly", exact=True)).to_be_visible()
-            expect(custom_group.get_by_role("heading", name="Custom", exact=True)).to_be_visible()
+            expect(quarterly_group.get_by_role("heading", name="Every 3 months", exact=True)).to_be_visible()
+            expect(semiannual_group.get_by_role("heading", name="Every 6 months", exact=True)).to_be_visible()
+            expect(yearly_group.get_by_role("heading", name="Yearly", exact=True)).to_be_visible()
 
             cadence_order = active_groups.locator(":scope > section[data-cadence]").evaluate_all(
                 "els => els.map(el => el.getAttribute('data-cadence'))"
             )
-            assert cadence_order.index("weekly") < cadence_order.index("monthly") < cadence_order.index("custom"), (
-                f"Expected weekly -> monthly -> custom order, got {cadence_order}"
+            expected_order = [
+                "custom-3-days",
+                "weekly",
+                "custom-2-weeks",
+                "monthly",
+                "custom-3-months",
+                "custom-6-months",
+                "yearly",
+            ]
+            indices = [cadence_order.index(k) for k in expected_order]
+            assert indices == sorted(indices), (
+                f"Expected shortest-to-longest order {expected_order}, got {cadence_order}"
             )
 
             expect(monthly_group.locator(".recurring-row").filter(has_text="Canon Monthly")).to_be_visible()
-            goose_row = custom_group.locator(".recurring-row").filter(has_text="Goose Insurance")
-            water_row = custom_group.locator(".recurring-row").filter(has_text="City Water District")
+            pool_row = three_days_group.locator(".recurring-row").filter(has_text="Pool Service")
+            goose_row = semiannual_group.locator(".recurring-row").filter(has_text="Goose Insurance")
+            water_row = quarterly_group.locator(".recurring-row").filter(has_text="City Water District")
             trash_row = weekly_group.locator(".recurring-row").filter(has_text="Trash & Recycling")
-            lawn_row = custom_group.locator(".recurring-row").filter(has_text="Lawn Crew")
+            lawn_row = biweekly_group.locator(".recurring-row").filter(has_text="Lawn Crew")
+            expect(pool_row).to_be_visible()
+            expect(pool_row).not_to_contain_text("Every 3 days")
             expect(goose_row).to_be_visible()
-            expect(goose_row).to_contain_text("Every 6 months · Day 15")
+            expect(goose_row).to_contain_text("Day 15")
+            expect(goose_row).not_to_contain_text("Every 6 months")
             expect(water_row).to_be_visible()
-            expect(water_row).to_contain_text("Every 3 months · Day ")
+            expect(water_row).to_contain_text("Day ")
+            expect(water_row).not_to_contain_text("Every 3 months")
             expect(trash_row).to_be_visible()
             expect(trash_row).to_contain_text(f"Every {weekly_weekday}")
             expect(trash_row).not_to_contain_text("Day ")
@@ -245,7 +285,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(lawn_row).to_contain_text(f"Every other {today_weekday}")
             expect(lawn_row).not_to_contain_text("Day ")
 
-            # 7. Edit Goose Insurance custom interval (6 -> 12 months) via RecurringEditForm and verify persistence.
+            # 7. Edit Goose Insurance custom interval (6 -> 12 months) via RecurringEditForm and verify it moves after Yearly.
             goose_row.get_by_role("button", name="Edit").click()
             expect(page.locator(".recurring-detail-view")).to_be_visible()
             count_input = page.get_by_label("Repeat interval count")
@@ -259,27 +299,66 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             recurring_section = page.locator("#recurring-bills-section")
             expect(recurring_section).to_be_visible()
             reloaded_active = recurring_section.locator(":scope > .recurring-cadence-groups")
-            reloaded_weekly = reloaded_active.locator(':scope > section[data-cadence="weekly"]')
-            reloaded_monthly = reloaded_active.locator(':scope > section[data-cadence="monthly"]')
-            reloaded_custom = reloaded_active.locator(':scope > section[data-cadence="custom"]')
-            expect(reloaded_weekly.get_by_role("heading", name="Weekly", exact=True)).to_be_visible()
-            expect(reloaded_monthly.get_by_role("heading", name="Monthly", exact=True)).to_be_visible()
-            expect(reloaded_custom.get_by_role("heading", name="Custom", exact=True)).to_be_visible()
+            reloaded_order = reloaded_active.locator(":scope > section[data-cadence]").evaluate_all(
+                "els => els.map(el => el.getAttribute('data-cadence'))"
+            )
+            assert reloaded_order.index("yearly") < reloaded_order.index("custom-12-months"), (
+                f"Expected Every 12 months after Yearly, got {reloaded_order}"
+            )
+            assert reloaded_order.index("custom-3-days") < reloaded_order.index("weekly"), (
+                f"Expected Every 3 days before Weekly, got {reloaded_order}"
+            )
+            reloaded_twelve = reloaded_active.locator(':scope > section[data-cadence="custom-12-months"]')
+            expect(reloaded_twelve.get_by_role("heading", name="Every 12 months", exact=True)).to_be_visible()
+            expect(reloaded_twelve.locator(".recurring-row").filter(has_text="Goose Insurance")).to_contain_text("Day 15")
+            expect(reloaded_twelve.locator(".recurring-row").filter(has_text="Goose Insurance")).not_to_contain_text("Every 12 months")
             expect(
-                reloaded_monthly.locator(".recurring-row").filter(has_text="Canon Monthly")
+                reloaded_active.locator(':scope > section[data-cadence="monthly"] .recurring-row').filter(
+                    has_text="Canon Monthly"
+                )
             ).to_be_visible()
             expect(
-                reloaded_custom.locator(".recurring-row").filter(has_text="Goose Insurance")
-            ).to_contain_text("Every 12 months · Day 15")
+                reloaded_active.locator(':scope > section[data-cadence="custom-3-months"] .recurring-row').filter(
+                    has_text="City Water District"
+                )
+            ).to_contain_text("Day ")
             expect(
-                reloaded_custom.locator(".recurring-row").filter(has_text="City Water District")
-            ).to_contain_text("Every 3 months · Day ")
-            expect(
-                reloaded_weekly.locator(".recurring-row").filter(has_text="Trash & Recycling")
+                reloaded_active.locator(':scope > section[data-cadence="weekly"] .recurring-row').filter(
+                    has_text="Trash & Recycling"
+                )
             ).to_contain_text(f"Every {weekly_weekday}")
             expect(
-                reloaded_custom.locator(".recurring-row").filter(has_text="Lawn Crew")
+                reloaded_active.locator(':scope > section[data-cadence="custom-2-weeks"] .recurring-row').filter(
+                    has_text="Lawn Crew"
+                )
             ).to_contain_text(f"Every other {today_weekday}")
+
+            # 8. Verify Recurring search bar filters by payee, amount, cadence, and recovers from no matches.
+            search_input = recurring_section.get_by_label("Search recurring bills")
+            expect(search_input).to_be_visible()
+            status_region = recurring_section.locator(".filter-bar").get_by_role("status")
+
+            search_input.fill("Goose")
+            expect(status_region).to_contain_text("Showing 1 of")
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Goose Insurance")).to_be_visible()
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Pool Service")).to_have_count(0)
+
+            search_input.fill("2458.68")
+            expect(status_region).to_contain_text("Showing 1 of")
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Goose Insurance")).to_be_visible()
+
+            search_input.fill("every 3 days")
+            expect(status_region).to_contain_text("Showing 1 of")
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Pool Service")).to_be_visible()
+
+            search_input.fill("zzzz-no-match")
+            expect(status_region).to_contain_text("Showing 0 of")
+            expect(recurring_section.get_by_text('No recurring bills match')).to_be_visible()
+            recurring_section.get_by_role("button", name="Clear search").click()
+            expect(search_input).to_have_value("")
+            expect(search_input).to_be_focused()
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Goose Insurance")).to_be_visible()
+            expect(recurring_section.locator(".recurring-row").filter(has_text="Pool Service")).to_be_visible()
 
             assert_no_horizontal_overflow(page, "desktop-recurring-light")
             maybe_shot(page, shot_dir, "desktop-recurring-weekday-light.png", full_page=True)
@@ -293,7 +372,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             context.close()
 
-            # 8. Mobile viewport (390x844) layout check and screenshot.
+            # 9. Mobile viewport (390x844) layout check and screenshot.
             mobile_ctx = browser.new_context(
                 viewport={"width": 390, "height": 844},
                 color_scheme="light",
@@ -305,24 +384,25 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(mobile_page.locator("#panel-recurring")).to_be_visible()
             mobile_rec = mobile_page.locator("#recurring-bills-section")
             expect(mobile_rec).to_be_visible()
+            expect(mobile_rec.get_by_label("Search recurring bills")).to_be_visible()
             mobile_active = mobile_rec.locator(":scope > .recurring-cadence-groups")
             expect(
-                mobile_active.locator(':scope > section[data-cadence="custom"] .recurring-row').filter(
+                mobile_active.locator(':scope > section[data-cadence="custom-12-months"] .recurring-row').filter(
                     has_text="Goose Insurance"
                 )
-            ).to_contain_text("Every 12 months · Day 15")
+            ).to_contain_text("Day 15")
             expect(
-                mobile_active.locator(':scope > section[data-cadence="custom"] .recurring-row').filter(
+                mobile_active.locator(':scope > section[data-cadence="custom-3-months"] .recurring-row').filter(
                     has_text="City Water District"
                 )
-            ).to_contain_text("Every 3 months · Day ")
+            ).to_contain_text("Day ")
             expect(
                 mobile_active.locator(':scope > section[data-cadence="weekly"] .recurring-row').filter(
                     has_text="Trash & Recycling"
                 )
             ).to_contain_text(f"Every {weekly_weekday}")
             expect(
-                mobile_active.locator(':scope > section[data-cadence="custom"] .recurring-row').filter(
+                mobile_active.locator(':scope > section[data-cadence="custom-2-weeks"] .recurring-row').filter(
                     has_text="Lawn Crew"
                 )
             ).to_contain_text(f"Every other {today_weekday}")
