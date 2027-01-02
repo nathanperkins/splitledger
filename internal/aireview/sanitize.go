@@ -295,9 +295,10 @@ func SanitizeResult(req ReviewRequest, raw ReviewResult) ReviewResult {
 	effPayee := curPayee
 	effDesc := curDesc
 	for _, ch := range changes {
-		if ch.Field == FieldPayee {
+		switch ch.Field {
+		case FieldPayee:
 			effPayee = ch.ProposedString
-		} else if ch.Field == FieldDescription {
+		case FieldDescription:
 			effDesc = ch.ProposedString
 		}
 	}
