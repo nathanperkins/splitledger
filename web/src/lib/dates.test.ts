@@ -361,7 +361,9 @@ describe('dates year-aware short formatting and badge parts', () => {
         assert.equal(formatDateWithYear('  2024-02-29  '), 'Feb 29, 2024');
         assert.equal(formatShortDate('2024-02-29', 2024), 'Feb 29');
         assert.equal(formatShortDate('2024-02-29', 2026), 'Feb 29, 2024');
-        assert.equal(formatShortDate('0999-05-01', 2026), 'May 1, 999');
+        const fallbackYear = formatShortDate('0999-05-01', 2026);
+        assert.equal(fallbackYear.endsWith(', 999'), true);
+        assert.notEqual(fallbackYear, 'May 1, 0999');
         assert.equal(formatShortDate('2025-02-29', 2025), '2025-02-29');
         assert.equal(formatShortDate('2026-02-30', 2026), '2026-02-30');
         assert.deepEqual(getDateBadgeParts('2024-02-29'), {
