@@ -1211,7 +1211,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	period, err := parseSpendingPeriod(qs.Get("period"), qs.Get("month"), qs.Get("quarter"), qs.Get("year"), now)
+	period, err := parseSpendingPeriod(qs.Get("period"), qs.Get("month"), qs.Get("quarter"), qs.Get("year"), qs.Get("days"), qs.Get("to"), now)
 	if err != nil {
 		writeExportStatusError(w, err, "invalid spending period")
 		return
@@ -1346,6 +1346,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 				PeriodLabel:  summary.PeriodLabel,
 				FromDate:     summary.FromDate,
 				ToDate:       summary.ToDate,
+				RollingDays:  summary.RollingDays,
 				Scope:        summary.Scope,
 				Category:     summary.ActiveCategory,
 				Categories:   summary.ActiveCategories,

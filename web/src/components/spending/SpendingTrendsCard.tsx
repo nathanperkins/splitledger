@@ -110,7 +110,7 @@ export function SpendingTrendsCard({
       if (!scroller || scroller.scrollWidth <= scroller.clientWidth + 1) {
         return;
       }
-      const buttons = scroller.querySelectorAll<HTMLButtonElement>('.spending-trend-col');
+      const buttons = scroller.querySelectorAll<HTMLElement>('.spending-trend-col');
       const targetBtn = buttons[activeOrLatestTrendIdx];
       if (!targetBtn) {
         return;
@@ -146,6 +146,9 @@ export function SpendingTrendsCard({
   }
 
   const handleTrendBucketClick = (bucket: SpendingTrendBucketDTO) => {
+    if (bucket.granularity === 'range') {
+      return;
+    }
     if (bucket.granularity === 'year') {
       onDrillDownYear(bucket.key);
       return;
@@ -157,6 +160,8 @@ export function SpendingTrendsCard({
     }
   };
 
+  const isRolling = period === 'rolling';
+  const chartUnit = isRolling ? 'Rolling' : period === 'all_time' ? 'Yearly' : 'Monthly';
   const trendDelta = trendSummary
     ? formatTrendBucketDelta(
         trendSummary.deltaVsPriorMinor,
@@ -173,20 +178,23 @@ export function SpendingTrendsCard({
         ? `${firstBucket.full_label} – ${lastBucket.full_label}`
         : firstBucket.full_label
       : '';
-  const trendAvgLabel =
-    period === 'all_time'
+  const trendAvgLabel = isRolling
+    ? 'Interval avg:'
+    : period === 'all_time'
       ? 'Annual avg:'
       : period === 'quarter'
         ? 'Quarter monthly avg:'
         : `${trendBuckets.length}-month avg:`;
-  const trendHint =
-    period === 'all_time'
+  const trendHint = isRolling
+    ? `Net spend per interval${isMyShare ? ' (your share)' : ''} (confirmed refunds subtracted).`
+    : period === 'all_time'
       ? `Net spend per year${isMyShare ? ' (your share)' : ''}. Select any year bar to inspect its monthly breakdown.`
       : period === 'month'
         ? `Net spend per month${isMyShare ? ' (your share)' : ''} (confirmed refunds subtracted). Select any bar to inspect that month.`
         : `Net spend per month${isMyShare ? ' (your share)' : ''}${period === 'year' ? ' (Jan–Dec)' : ''}. Select any bar to drill into that month.`;
-  const trendCaption =
-    period === 'all_time'
+  const trendCaption = isRolling
+    ? `Rolling net spend across ${trendBuckets.length} intervals (${periodLabel}).`
+    : period === 'all_time'
       ? `Yearly net spend across ${trendBuckets.length} ${trendBuckets.length === 1 ? 'year' : 'years'}.`
       : period === 'quarter'
         ? `Monthly net spend for ${periodLabel}.`
@@ -304,7 +312,7 @@ export function SpendingTrendsCard({
               className="spending-trends-scroller"
               role="region"
               tabIndex={0}
-              aria-label={`${period === 'all_time' ? 'Yearly' : 'Monthly'} net spend chart scroll region`}
+              aria-label={`${chartUnit} net spend chart scroll region`}
             >
               <div
                 className={`spending-trends-chart spending-trends-chart-dynamic${
@@ -318,7 +326,7 @@ export function SpendingTrendsCard({
                 }${trendScale.hasNegative ? ' has-negative' : ''}`}
                 style={{ '--trend-count': trendBuckets.length } as CSSProperties}
                 role="group"
-                aria-label={`${period === 'all_time' ? 'Yearly' : 'Monthly'} net spend bar chart (${trendBuckets.length} bars)`}
+                aria-label={`${chartUnit} net spend bar chart (${trendBuckets.length} bars)`}
               >
                 {trendScale.hasAnyValue && trendScale.avgLineBottomPct !== null && trendSummary && (
                   <div className="spending-trend-avg-layer" aria-hidden="true">
@@ -360,21 +368,12 @@ export function SpendingTrendsCard({
                   const initialLabel =
                     bucket.granularity === 'year'
                       ? `'${bucket.key.slice(2)}`
-                      : bucket.label.slice(0, 1);
+                      : bucket.granularity === 'range'
+                        ? bucket.label.slice(0, 3)
+                        : bucket.label.slice(0, 1);
 
-                  return (
-                    <button
-                      key={bucket.key}
-                      type="button"
-                      className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
-                        geom.isNegative ? ' is-negative' : ''
-                      }${geom.isZero ? ' is-zero' : ''}`}
-                      style={{ gridColumn: idx + 1 }}
-                      aria-pressed={period === 'month' ? isSelected : undefined}
-                      aria-label={ariaLabel}
-                      title={ariaLabel}
-                      onClick={() => handleTrendBucketClick(bucket)}
-                    >
+                  const inner = (
+                    <>
                       <span className="spending-trend-value mono tabular" aria-hidden="true">
                         {compactVal}
                       </span>
@@ -436,6 +435,41 @@ export function SpendingTrendsCard({
                           <span className="spending-trend-month-compact">{initialLabel}</span>
                         )}
                       </span>
+                    </>
+                  );
+
+                  if (bucket.granularity === 'range') {
+                    return (
+                      <div
+                        key={bucket.key}
+                        role="img"
+                        tabIndex={0}
+                        className={`spending-trend-col is-static${
+                          geom.isNegative ? ' is-negative' : ''
+                        }${geom.isZero ? ' is-zero' : ''}`}
+                        style={{ gridColumn: idx + 1 }}
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                      >
+                        {inner}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={bucket.key}
+                      type="button"
+                      className={`spending-trend-col${isSelected ? ' is-selected' : ''}${
+                        geom.isNegative ? ' is-negative' : ''
+                      }${geom.isZero ? ' is-zero' : ''}`}
+                      style={{ gridColumn: idx + 1 }}
+                      aria-pressed={period === 'month' ? isSelected : undefined}
+                      aria-label={ariaLabel}
+                      title={ariaLabel}
+                      onClick={() => handleTrendBucketClick(bucket)}
+                    >
+                      {inner}
                     </button>
                   );
                 })}

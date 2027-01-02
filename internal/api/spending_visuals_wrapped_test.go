@@ -271,7 +271,7 @@ func TestSpendingVisuals_ByCategoryNetAndDailyNet(t *testing.T) {
 	// and negative matchedMinor in scaleMemberMapForFilter via AllocateSignedExactWeights.
 	unitGrp := sqlc.Group{ID: "g-unit", Currency: "USD", CategoriesJson: `["Groceries","Dining","Travel"]`}
 	unitNow := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
-	unitDec, _ := parseSpendingPeriod("month", "2026-12", "", "", unitNow)
+	unitDec, _ := parseSpendingPeriod("month", "2026-12", "", "", "", "", unitNow)
 	unitExps := []sqlc.Expense{
 		{ID: "u1", GroupID: "g-unit", ExpenseDate: "2026-12-01", AmountMinor: 1000, Category: "dining", TagsJson: "[]", SplitMode: "equal"},
 		{ID: "u2", GroupID: "g-unit", ExpenseDate: "2026-12-02", AmountMinor: 500, Category: "Dining", TagsJson: "[]", SplitMode: "equal"},

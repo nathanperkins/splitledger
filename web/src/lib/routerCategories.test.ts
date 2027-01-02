@@ -31,6 +31,7 @@ describe('router spending multi-category query params', () => {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
+      period: 'month',
       month: '2026-12',
     });
     assert.equal('categories' in emptyCats, false);
@@ -39,10 +40,11 @@ describe('router spending multi-category query params', () => {
         kind: 'tab',
         groupId: 'grp-1',
         tab: 'spending',
+        period: 'month',
         month: '2026-12',
         categories: [],
       }),
-      '/groups/grp-1/spending?month=2026-12',
+      '/groups/grp-1/spending?period=month&month=2026-12',
     );
   });
 });

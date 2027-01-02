@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import type { SpendingPeriod, SpendingRollingDays, SpendingScope } from '../../lib/spending';
 import { ModalDialog } from '../ui/ModalDialog';
 
 export interface SpendingExportDialogProps {
@@ -12,6 +12,8 @@ export interface SpendingExportDialogProps {
   month: string;
   quarter: string;
   year: string;
+  rollingDays?: SpendingRollingDays;
+  rollingTo?: string;
   fromDate?: string;
   toDate?: string;
   scope: SpendingScope;
@@ -49,6 +51,8 @@ export function SpendingExportDialog({
   month,
   quarter,
   year,
+  rollingDays,
+  rollingTo,
   fromDate,
   toDate,
   scope,
@@ -111,6 +115,8 @@ export function SpendingExportDialog({
         month: period === 'month' ? month : undefined,
         quarter: period === 'quarter' ? quarter : undefined,
         year: period === 'year' ? year : undefined,
+        days: period === 'rolling' ? rollingDays : undefined,
+        to: period === 'rolling' ? rollingTo : undefined,
         scope,
         categories: activeCategories.length > 0 ? activeCategories : undefined,
         tags: activeTags.length > 0 ? activeTags : undefined,

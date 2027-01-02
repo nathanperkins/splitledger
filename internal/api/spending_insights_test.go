@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
+	"github.com/nathanperkins/splitledger/internal/ledger"
 )
 
 func TestSpendingInsights_MoversAndCategoryDeltas(t *testing.T) {
@@ -326,23 +327,23 @@ func TestSpendingInsights_MoversAndCategoryDeltas(t *testing.T) {
 }
 
 func TestSpendingInsights_PaceAndProjection(t *testing.T) {
-	if got := roundHalfAwayFromZeroMulDiv(1001, 31, 10); got != 3103 {
-		t.Fatalf("roundHalfAwayFromZeroMulDiv(1001,31,10) = %d, want 3103", got)
+	if got := ledger.RoundHalfAwayFromZeroMulDiv(1001, 31, 10); got != 3103 {
+		t.Fatalf("ledger.RoundHalfAwayFromZeroMulDiv(1001,31,10) = %d, want 3103", got)
 	}
-	if got := roundHalfAwayFromZeroMulDiv(1, 3, 2); got != 2 {
-		t.Fatalf("roundHalfAwayFromZeroMulDiv(1,3,2) = %d, want 2", got)
+	if got := ledger.RoundHalfAwayFromZeroMulDiv(1, 3, 2); got != 2 {
+		t.Fatalf("ledger.RoundHalfAwayFromZeroMulDiv(1,3,2) = %d, want 2", got)
 	}
-	if got := roundHalfAwayFromZeroMulDiv(-1, 3, 2); got != -2 {
-		t.Fatalf("roundHalfAwayFromZeroMulDiv(-1,3,2) = %d, want -2", got)
+	if got := ledger.RoundHalfAwayFromZeroMulDiv(-1, 3, 2); got != -2 {
+		t.Fatalf("ledger.RoundHalfAwayFromZeroMulDiv(-1,3,2) = %d, want -2", got)
 	}
 
 	grp := sqlc.Group{ID: "g1", Currency: "USD"}
 	now := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
-	decPeriod, err := parseSpendingPeriod("month", "2026-12", "", "", now)
+	decPeriod, err := parseSpendingPeriod("month", "2026-12", "", "", "", "", now)
 	if err != nil {
 		t.Fatalf("parse dec period: %v", err)
 	}
-	novPeriod, err := parseSpendingPeriod("month", "2026-11", "", "", now)
+	novPeriod, err := parseSpendingPeriod("month", "2026-11", "", "", "", "", now)
 	if err != nil {
 		t.Fatalf("parse nov period: %v", err)
 	}
@@ -493,7 +494,7 @@ func TestSpendingInsights_PaceAndProjection(t *testing.T) {
 
 func TestResolvePriorSpendingPeriod(t *testing.T) {
 	// Jan -> Dec previous year
-	jan, err := parseSpendingPeriod("month", "2026-01", "", "", time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC))
+	jan, err := parseSpendingPeriod("month", "2026-01", "", "", "", "", time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("parse jan: %v", err)
 	}
@@ -503,7 +504,7 @@ func TestResolvePriorSpendingPeriod(t *testing.T) {
 	}
 
 	// Q1 -> Q4 previous year
-	q1, err := parseSpendingPeriod("quarter", "", "2026-Q1", "", time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC))
+	q1, err := parseSpendingPeriod("quarter", "", "2026-Q1", "", "", "", time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("parse q1: %v", err)
 	}
@@ -534,7 +535,7 @@ func TestResolvePriorSpendingPeriod(t *testing.T) {
 		{ID: "e2", GroupID: "g1", ExpenseDate: "2026-12-10", AmountMinor: 20000, Category: "Dining", TagsJson: "[]", SplitMode: "equal"},
 	}
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
-	dec, _ := parseSpendingPeriod("month", "2026-12", "", "", now)
+	dec, _ := parseSpendingPeriod("month", "2026-12", "", "", "", "", now)
 	msSum := aggregateSpendingFromRows(grp, exps, map[string][]sqlc.ExpenseItem{}, nil, SpendingAggregationOptions{
 		Period:   dec,
 		MonthSet: map[string]struct{}{"2026-12": {}},
@@ -550,7 +551,7 @@ func TestResolvePriorSpendingPeriod(t *testing.T) {
 	if len(msSum.DailyNet) != 0 {
 		t.Fatalf("expected empty DailyNet with MonthSet override, got %+v", msSum.DailyNet)
 	}
-	yr26, _ := parseSpendingPeriod("year", "", "", "2026", now)
+	yr26, _ := parseSpendingPeriod("year", "", "", "2026", "", "", now)
 	msYearSum := aggregateSpendingFromRows(grp, exps, map[string][]sqlc.ExpenseItem{}, nil, SpendingAggregationOptions{
 		Period:   yr26,
 		MonthSet: map[string]struct{}{"2026-11": {}, "2026-12": {}},

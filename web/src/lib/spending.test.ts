@@ -3,7 +3,11 @@ import { describe, it } from 'node:test';
 
 import {
   SPENDING_ITEMS_PAGE_SIZE,
+  SPENDING_PERIOD_OPTIONS,
   areSpendingCategoryListsEqual,
+  buildRollingPeriodKey,
+  parseValidSpendingRollingDays,
+  resolveRollingWindowDates,
   computeBarWidthPct,
   computeFixedVariableSplit,
   computeSharedPersonalSplit,
@@ -710,5 +714,25 @@ describe('spending helpers', () => {
     const clampedNaN = paginateSpendingItems(partial, Number.NaN);
     assert.equal(clampedNaN.page, 1);
     assert.equal(clampedNaN.startIndex, 1);
+  });
+});
+
+describe('rolling spending period helpers', () => {
+  it('lists rolling first in SPENDING_PERIOD_OPTIONS', () => {
+    assert.equal(SPENDING_PERIOD_OPTIONS[0]?.value, 'rolling');
+  });
+
+  it('validates rolling day lengths and builds deterministic keys and bounds', () => {
+    assert.equal(parseValidSpendingRollingDays('30'), 30);
+    assert.equal(parseValidSpendingRollingDays(90), 90);
+    assert.equal(parseValidSpendingRollingDays('365'), 365);
+    assert.equal(parseValidSpendingRollingDays('14'), undefined);
+    assert.equal(parseValidSpendingRollingDays(''), undefined);
+
+    assert.deepEqual(resolveRollingWindowDates(30, '2027-01-02', '2027-01-02'), {
+      fromDate: '2026-12-04',
+      toDate: '2027-01-02',
+    });
+    assert.equal(buildRollingPeriodKey(90, '2026-12-31'), 'rolling-90d-2026-12-31');
   });
 });

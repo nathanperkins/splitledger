@@ -1,6 +1,6 @@
 import { useEffect, type MutableRefObject } from 'react';
 import type { GroupSummaryDTO } from '../../api/client';
-import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter, todayPlainDate } from '../../lib/dates';
 import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import {
   buildRoutePath,
@@ -10,7 +10,12 @@ import {
   type AppRoute,
   type LedgerViewMode,
 } from '../../lib/router';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import {
+  DEFAULT_SPENDING_ROLLING_DAYS,
+  type SpendingPeriod,
+  type SpendingRollingDays,
+  type SpendingScope,
+} from '../../lib/spending';
 import { computeBackLabel, type ActiveTab } from './shellHelpers';
 import type { SpendingRoutePatch } from './useSpendingNavigation';
 
@@ -170,6 +175,8 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextMonth: string | null = null;
       let nextQuarter: string | null = null;
       let nextYear: string | null = null;
+      let nextRollingDays: SpendingRollingDays | null = null;
+      let nextRollingTo: string | null = null;
       let nextScope: SpendingScope | null = null;
       let nextSpendingCategories: string[] | null = null;
       let nextSpendingTags: string[] | null = null;
@@ -198,10 +205,13 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
-          nextPeriod = parsed.period ?? 'month';
+          nextPeriod = parsed.period ?? 'rolling';
           nextMonth = parsed.month ?? currentYearMonth();
           nextQuarter = parsed.quarter ?? currentYearQuarter();
           nextYear = parsed.year ?? currentYear();
+          nextRollingDays = parsed.rollingDays ?? DEFAULT_SPENDING_ROLLING_DAYS;
+          nextRollingTo =
+            parsed.rollingTo && parsed.rollingTo < todayPlainDate() ? parsed.rollingTo : '';
           nextScope = parsed.scope === 'my_share' ? 'my_share' : 'group';
           nextSpendingCategories = parsed.categories ?? [];
           nextSpendingTags = parsed.tags ?? [];
@@ -212,7 +222,10 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
           nextLedgerDateRange = parsed.ledgerDateRange ?? ALL_LEDGER_DATE_RANGE;
         }
-        canonicalRoute = parsed;
+        canonicalRoute =
+          parsed.tab === 'spending' && parsed.rollingTo && !nextRollingTo
+            ? { ...parsed, rollingTo: undefined }
+            : parsed;
       } else if (parsed.kind === 'expense') {
         nextTab = 'ledger';
         nextExpenseId = parsed.expenseId;
@@ -250,6 +263,8 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextCheckpointId = null;
           nextRecurringRuleId = null;
           nextMonth = null;
+          nextRollingDays = null;
+          nextRollingTo = null;
           nextSpendingCategories = null;
           nextSpendingTags = null;
           nextSpendingUntagged = null;
@@ -309,6 +324,8 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         month: nextMonth,
         quarter: nextQuarter,
         year: nextYear,
+        rollingDays: nextRollingDays,
+        rollingTo: nextRollingTo,
         scope: nextScope,
         categories: nextSpendingCategories,
         tags: nextSpendingTags,

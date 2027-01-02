@@ -64,49 +64,61 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(page).to_have_title("Ledger · Household · SplitLedger")
             assert_no_horizontal_overflow(page, "desktop-nav-ledger")
 
-            # Tab switching updates URL and document.title.
+            # Tab switching updates URL and document.title (defaults to Rolling 30 days).
             page.get_by_role("tab", name="Spending").click()
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending")
             expect(page).to_have_title("Spending · Household · SplitLedger")
 
-            # Step Spending months via Previous month -> uses replaceState with ?month=YYYY-MM.
+            # Switch to Monthly and step months via Previous month -> uses replaceState with ?period=month&month=YYYY-MM.
+            page.get_by_role("button", name="Monthly", exact=True).click()
+            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             initial_month = page.locator(".month-picker-label .mono").inner_text().strip()
             page.get_by_role("button", name="Previous month").click()
             expect(page.locator(".month-picker-label .mono")).not_to_have_text(initial_month)
             prev_month = page.locator(".month-picker-label .mono").inner_text().strip()
             assert re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", prev_month), prev_month
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev_month}"
+            )
 
             page.get_by_role("button", name="Previous month").click()
             expect(page.locator(".month-picker-label .mono")).not_to_have_text(prev_month)
             prev2_month = page.locator(".month-picker-label .mono").inner_text().strip()
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev2_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev2_month}"
+            )
             maybe_shot(page, shot_dir, "desktop-nav-spending-light.png", full_page=False)
 
-            # Hard reload preserves Spending tab and ?month=YYYY-MM with zero 404s.
+            # Hard reload preserves Spending tab and ?period=month&month=YYYY-MM with zero 404s.
             page.reload(wait_until="networkidle")
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             expect(page.locator(".month-picker-label .mono")).to_have_text(prev2_month)
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev2_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev2_month}"
+            )
 
             # Single Back leaves Spending straight back to Ledger (not stepping months!).
             page.go_back(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
             expect(page.get_by_role("tab", name="Ledger")).to_have_attribute("aria-selected", "true")
 
-            # Popping back/forward across /spending (no ?month=) vs /spending?month=<prev_month>.
+            # Popping forward/back across /spending?period=month&month=<prev2_month>.
             page.go_forward(wait_until="networkidle")
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev2_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev2_month}"
+            )
             expect(page.locator(".month-picker-label .mono")).to_have_text(prev2_month)
             page.go_back(wait_until="networkidle")
             expect(page).to_have_url(f"{base_url}/groups/{household_id}/ledger")
 
-            # Navigate to Spending (explicit prev_month via stepping), then Ledger, then back to prev_month via Back.
+            # Navigate to Spending (preserves last Monthly prev2_month), step to prev_month.
             page.get_by_role("tab", name="Spending").click()
             expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             page.get_by_role("button", name="Next month").click()
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev_month}"
+            )
             expect(page.locator(".month-picker-label .mono")).to_have_text(prev_month)
 
             # Open transient Add Expense dialog, then Back (popstate) must close dialog cleanly.
@@ -118,7 +130,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Forward returns to Spending at prev_month.
             page.go_forward(wait_until="networkidle")
-            expect(page).to_have_url(f"{base_url}/groups/{household_id}/spending?month={prev_month}")
+            expect(page).to_have_url(
+                f"{base_url}/groups/{household_id}/spending?period=month&month={prev_month}"
+            )
             expect(page.locator(".month-picker-label .mono")).to_have_text(prev_month)
 
             # Activity and Import tabs update URL and title; reload preserves Activity and Import.
@@ -363,7 +377,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             ), "Expected unsafe pending_route to be cleared"
 
             # Signed-out splitledger.pending_route restores target route on return to '/' and clears storage.
-            pending_target = f"/groups/{tahoe_id}/spending?month={prev2_month}"
+            pending_target = f"/groups/{tahoe_id}/spending?period=month&month={prev2_month}"
             page.evaluate(
                 "(target) => window.sessionStorage.setItem('splitledger.pending_route', target)",
                 pending_target,
@@ -430,7 +444,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             maybe_shot(mobile_page, shot_dir, "mobile-nav-ledger.png", full_page=False)
 
             mobile_page.get_by_role("tab", name="Spending").click()
-            expect(mobile_page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(mobile_page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             expect(mobile_page).to_have_url(f"{base_url}/groups/{household_id}/spending")
             assert_no_horizontal_overflow(mobile_page, "mobile-nav-spending")
 

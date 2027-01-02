@@ -180,10 +180,10 @@ type SpendingItemDTO struct {
 
 // SpendingTrendBucketDTO summarizes a single chronological bar (month or year) inside a spending period view.
 type SpendingTrendBucketDTO struct {
-	Key                   string           `json:"key" doc:"Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets"`
-	Label                 string           `json:"label" doc:"Short display label (e.g. Oct, Nov, Dec, Jan, or 2026)"`
-	FullLabel             string           `json:"full_label" doc:"Accessible full label (e.g. December 2026 or 2026)"`
-	Granularity           string           `json:"granularity" enum:"month,year"`
+	Key                   string           `json:"key" doc:"Bucket key: YYYY-MM for monthly, YYYY for yearly, or YYYY-MM-DD_YYYY-MM-DD for rolling range buckets"`
+	Label                 string           `json:"label" doc:"Short display label (e.g. Oct, Nov, Dec, 2026, or Dec 4)"`
+	FullLabel             string           `json:"full_label" doc:"Accessible full label (e.g. December 2026, 2026, or Dec 4 – Dec 8, 2026)"`
+	Granularity           string           `json:"granularity" enum:"month,year,range"`
 	GrossSpendMinor       int64            `json:"gross_spend_minor"`
 	ConfirmedRefundsMinor int64            `json:"confirmed_refunds_minor"`
 	NetSpendMinor         int64            `json:"net_spend_minor"`
@@ -224,8 +224,8 @@ type SpendingWrappedMonthDTO struct {
 	NetSpendMinor int64  `json:"net_spend_minor"`
 }
 
-// SpendingWrappedDTO summarizes notable highlights for quarter, year, all_time, or selected tag summaries.
-// ByMember is populated on period summaries (quarter, year, all_time) using the shared member-share helpers,
+// SpendingWrappedDTO summarizes notable highlights for quarter, year, all_time, rolling >= 90d, or selected tag summaries.
+// ByMember is populated on period summaries using the shared member-share helpers,
 // and omitted on SpendingTagsResponseDTO because tags responses already return top-level by_member.
 type SpendingWrappedDTO struct {
 	BiggestExpense             *SpendingWrappedExpenseDTO  `json:"biggest_expense,omitempty"`
@@ -241,10 +241,11 @@ type SpendingWrappedDTO struct {
 type SpendingSummaryDTO struct {
 	GroupID               string                     `json:"group_id"`
 	Month                 string                     `json:"month"`
-	Period                string                     `json:"period,omitempty" doc:"Active period granularity: month, quarter, year, or all_time"`
-	PeriodLabel           string                     `json:"period_label,omitempty" doc:"Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time)"`
+	Period                string                     `json:"period,omitempty" doc:"Active period granularity: rolling, month, quarter, year, or all_time"`
+	PeriodLabel           string                     `json:"period_label,omitempty" doc:"Human-readable label for the active period (e.g. Rolling 30 days (Dec 4, 2026 – Jan 2, 2027), December 2026, Q4 2026, 2026, All Time)"`
 	FromDate              string                     `json:"from_date,omitempty" doc:"Inclusive ISO start date (YYYY-MM-DD), if bounded"`
 	ToDate                string                     `json:"to_date,omitempty" doc:"Inclusive ISO end date (YYYY-MM-DD), if bounded"`
+	RollingDays           int                        `json:"rolling_days,omitempty" doc:"Rolling window length in days (30, 90, or 365) when period=rolling"`
 	Scope                 string                     `json:"scope,omitempty" doc:"Active scope: group or my_share"`
 	ActiveCategory        string                     `json:"active_category,omitempty"`
 	ActiveCategories      []string                   `json:"active_categories,omitempty"`
@@ -265,7 +266,7 @@ type SpendingSummaryDTO struct {
 	TopMerchants          []SpendingMerchantDTO      `json:"top_merchants,omitempty" doc:"Top merchants ranked by net spend descending (capped at 8)"`
 	Insights              *SpendingInsightsDTO       `json:"insights,omitempty" doc:"Zero-LLM insights including biggest category movers and current-month pace"`
 	DailyNet              []SpendingDailyPointDTO    `json:"daily_net,omitempty" doc:"Active daily net spend points sorted ascending by date when period=month (omitted outside month and multi-month sets). Dates where expenses and confirmed refunds net to 0 stay present with item_count > 0."`
-	Wrapped               *SpendingWrappedDTO        `json:"wrapped,omitempty" doc:"Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty)"`
+	Wrapped               *SpendingWrappedDTO        `json:"wrapped,omitempty" doc:"Notable highlights for quarter, year, all_time, or rolling >= 90 days (omitted for month, rolling 30d, multi-month sets, or when empty)"`
 	ByCategory            []CategorySpendingDTO      `json:"by_category"`
 	ByTag                 []TagSpendingDTO           `json:"by_tag"`
 	Trends                []SpendingTrendBucketDTO   `json:"trends,omitempty" doc:"Chronological trend buckets matching the active period, scope, and filters"`
@@ -359,10 +360,12 @@ type refundOutput struct {
 
 type spendingInput struct {
 	GroupID      string   `path:"groupId" doc:"Group identifier"`
-	Period       string   `query:"period" maxLength:"16" doc:"Period granularity: month (default), quarter, year, or all_time"`
+	Period       string   `query:"period" maxLength:"16" doc:"Period granularity: rolling, month (default), quarter, year, or all_time"`
 	Month        string   `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM (used when period=month; defaults to current UTC month)"`
 	Quarter      string   `query:"quarter" maxLength:"7" doc:"Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter)"`
 	Year         string   `query:"year" maxLength:"4" doc:"Year formatted as YYYY (used when period=year; defaults to current UTC year)"`
+	Days         string   `query:"days" maxLength:"8" doc:"Rolling window length in days when period=rolling: 30 (default), 90, or 365"`
+	To           string   `query:"to" maxLength:"10" doc:"Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date)"`
 	Scope        string   `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
 	TrendMonths  int      `query:"trend_months" default:"3" doc:"Trailing months to include in trends when period=month (1-12, default 3)"`
 	Category     []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple)"`
@@ -1646,7 +1649,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		return nil, err
 	}
 	now := time.Now().UTC()
-	period, err := parseSpendingPeriod(in.Period, in.Month, in.Quarter, in.Year, now)
+	period, err := parseSpendingPeriod(in.Period, in.Month, in.Quarter, in.Year, in.Days, in.To, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1667,7 +1670,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	if err != nil {
 		return nil, err
 	}
-	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime
+	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime || (period.Period == SpendingPeriodRolling && period.RollingDays >= 90)
 	needSplits := true
 
 	var summary SpendingSummaryDTO

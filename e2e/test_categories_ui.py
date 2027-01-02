@@ -184,7 +184,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # 1f. Spending tab: verify Category Breakdown + Tag Breakdown, light & dark shots, interactive filtering.
             page.get_by_role("tab", name="Spending").click()
             spending_panel = page.locator("#panel-spending")
-            expect(spending_panel.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(spending_panel.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             expect(spending_panel.get_by_role("heading", name="Category Breakdown")).to_be_visible()
             expect(spending_panel.get_by_role("heading", name="Tag Breakdown")).to_be_visible()
 
@@ -202,7 +202,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             tag_trigger.click()
             tag_popover = page.get_by_role("dialog", name="Filter by tag")
-            expect(tag_popover.get_by_role("group", name="Filter spending by tag").get_by_role("button", name="#paint", exact=True)).to_be_visible()
+            expect(tag_popover.get_by_role("checkbox", name="#paint")).to_be_visible()
             page.keyboard.press("Escape")
             expect(tag_popover).to_be_hidden()
 
@@ -236,8 +236,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Combine with Tag filter "#paint" -> still $65.00.
             tag_trigger.click()
-            paint_chip = tag_popover.get_by_role("group", name="Filter spending by tag").get_by_role("button", name="#paint", exact=True)
-            paint_chip.click()
+            paint_checkbox = tag_popover.get_by_role("checkbox", name="#paint")
+            paint_checkbox.click()
+            expect(paint_checkbox).to_be_checked()
             expect(net_stat).to_have_text("$65.00")
             if tag_popover.is_visible():
                 page.keyboard.press("Escape")

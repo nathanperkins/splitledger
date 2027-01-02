@@ -1,9 +1,15 @@
 import type { SpendingItemDTO, SpendingSummaryDTO } from '../api/client.ts';
+import { shiftPlainDate, todayPlainDate } from './dates.ts';
 
-export type SpendingPeriod = 'month' | 'quarter' | 'year' | 'all_time';
+export type SpendingPeriod = 'rolling' | 'month' | 'quarter' | 'year' | 'all_time';
+export type SpendingRollingDays = 30 | 90 | 365;
 export type SpendingScope = 'group' | 'my_share';
 
+export const DEFAULT_SPENDING_ROLLING_DAYS: SpendingRollingDays = 30;
+export const SPENDING_ROLLING_DAY_OPTIONS: readonly SpendingRollingDays[] = [30, 90, 365];
+
 export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: string }[] = [
+  { value: 'rolling', label: 'Rolling' },
   { value: 'month', label: 'Monthly' },
   { value: 'quarter', label: 'Quarterly' },
   { value: 'year', label: 'Yearly' },
@@ -14,6 +20,34 @@ export const SPENDING_SCOPE_OPTIONS: readonly { value: SpendingScope; label: str
   { value: 'group', label: 'Group' },
   { value: 'my_share', label: 'My Share' },
 ];
+
+export function parseValidSpendingRollingDays(
+  raw: string | number | null | undefined,
+): SpendingRollingDays | undefined {
+  if (raw === null || raw === undefined || raw === '') {
+    return undefined;
+  }
+  const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (num === 30 || num === 90 || num === 365) {
+    return num;
+  }
+  return undefined;
+}
+
+export function resolveRollingWindowDates(
+  days: SpendingRollingDays,
+  endDate?: string,
+  fallbackToday: string = todayPlainDate(),
+): { fromDate: string; toDate: string } {
+  const toDate =
+    endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim()) ? endDate.trim() : fallbackToday;
+  const fromDate = shiftPlainDate(toDate, -(days - 1));
+  return { fromDate, toDate };
+}
+
+export function buildRollingPeriodKey(days: SpendingRollingDays, toDate: string): string {
+  return `rolling-${days}d-${toDate}`;
+}
 
 export const SPENDING_ITEMS_PAGE_SIZE = 20;
 

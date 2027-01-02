@@ -291,7 +291,7 @@ func (s *server) handleGetGroupBudgets(ctx context.Context, in *getGroupBudgetsI
 		return nil, err
 	}
 	now := time.Now().UTC()
-	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), in.Month, "", "", now)
+	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), in.Month, "", "", "", "", now)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (s *server) handlePutGroupBudgets(ctx context.Context, in *putGroupBudgetsI
 
 	now := time.Now().UTC()
 	nowStr := now.Format(db.FixedWidthRFC3339Layout)
-	period, _ := parseSpendingPeriod(string(SpendingPeriodMonth), "", "", "", now)
+	period, _ := parseSpendingPeriod(string(SpendingPeriodMonth), "", "", "", "", "", now)
 
 	var dto GroupBudgetsStatusDTO
 	if err := s.runWriteTx(ctx, func(txCtx context.Context, q *sqlc.Queries) error {
@@ -447,7 +447,7 @@ func (s *server) checkAndNotifyBudgetThresholds(ctx context.Context, groupID str
 		}
 	}
 
-	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), curYM, "", "", now)
+	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), curYM, "", "", "", "", now)
 	if err != nil {
 		return
 	}

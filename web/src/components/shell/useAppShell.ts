@@ -202,6 +202,8 @@ export function useAppShell() {
     spendingMonth: spendingNav.spendingMonth,
     spendingQuarter: spendingNav.spendingQuarter,
     spendingYear: spendingNav.spendingYear,
+    spendingRollingDays: spendingNav.spendingRollingDays,
+    spendingRollingEndDate: spendingNav.spendingRollingEndDate,
     spendingScope: spendingNav.spendingScope,
     spendingTrendMonths: spendingNav.spendingTrendMonths,
     spendingInvolvedOnly: spendingNav.spendingInvolvedOnly,

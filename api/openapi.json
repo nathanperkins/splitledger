@@ -8718,6 +8718,10 @@
           "period_label": {
             "type": "string"
           },
+          "rolling_days": {
+            "format": "int64",
+            "type": "integer"
+          },
           "scope": {
             "type": "string"
           },
@@ -9376,12 +9380,17 @@
             "type": "integer"
           },
           "period": {
-            "description": "Active period granularity: month, quarter, year, or all_time",
+            "description": "Active period granularity: rolling, month, quarter, year, or all_time",
             "type": "string"
           },
           "period_label": {
-            "description": "Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time)",
+            "description": "Human-readable label for the active period (e.g. Rolling 30 days (Dec 4, 2026 – Jan 2, 2027), December 2026, Q4 2026, 2026, All Time)",
             "type": "string"
+          },
+          "rolling_days": {
+            "description": "Rolling window length in days (30, 90, or 365) when period=rolling",
+            "format": "int64",
+            "type": "integer"
           },
           "scope": {
             "description": "Active scope: group or my_share",
@@ -9420,7 +9429,7 @@
           },
           "wrapped": {
             "$ref": "#/components/schemas/SpendingWrappedDTO",
-            "description": "Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty)"
+            "description": "Notable highlights for quarter, year, all_time, or rolling \u003e= 90 days (omitted for month, rolling 30d, multi-month sets, or when empty)"
           }
         },
         "required": [
@@ -9617,13 +9626,14 @@
             "type": "integer"
           },
           "full_label": {
-            "description": "Accessible full label (e.g. December 2026 or 2026)",
+            "description": "Accessible full label (e.g. December 2026, 2026, or Dec 4 – Dec 8, 2026)",
             "type": "string"
           },
           "granularity": {
             "enum": [
               "month",
-              "year"
+              "year",
+              "range"
             ],
             "type": "string"
           },
@@ -9636,11 +9646,11 @@
             "type": "boolean"
           },
           "key": {
-            "description": "Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets",
+            "description": "Bucket key: YYYY-MM for monthly, YYYY for yearly, or YYYY-MM-DD_YYYY-MM-DD for rolling range buckets",
             "type": "string"
           },
           "label": {
-            "description": "Short display label (e.g. Oct, Nov, Dec, Jan, or 2026)",
+            "description": "Short display label (e.g. Oct, Nov, Dec, 2026, or Dec 4)",
             "type": "string"
           },
           "net_spend_minor": {
@@ -16032,12 +16042,12 @@
             }
           },
           {
-            "description": "Period granularity: month (default), quarter, year, or all_time",
+            "description": "Period granularity: rolling, month (default), quarter, year, or all_time",
             "explode": false,
             "in": "query",
             "name": "period",
             "schema": {
-              "description": "Period granularity: month (default), quarter, year, or all_time",
+              "description": "Period granularity: rolling, month (default), quarter, year, or all_time",
               "maxLength": 16,
               "type": "string"
             }
@@ -16072,6 +16082,28 @@
             "schema": {
               "description": "Year formatted as YYYY (used when period=year; defaults to current UTC year)",
               "maxLength": 4,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rolling window length in days when period=rolling: 30 (default), 90, or 365",
+            "explode": false,
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "description": "Rolling window length in days when period=rolling: 30 (default), 90, or 365",
+              "maxLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date)",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date)",
+              "maxLength": 10,
               "type": "string"
             }
           },
@@ -16229,10 +16261,17 @@
             }
           },
           {
-            "description": "Period granularity: month (default), quarter, year, or all_time",
+            "description": "Period granularity: rolling, month (default), quarter, year, or all_time",
             "in": "query",
             "name": "period",
             "schema": {
+              "enum": [
+                "rolling",
+                "month",
+                "quarter",
+                "year",
+                "all_time"
+              ],
               "maxLength": 16,
               "type": "string"
             }
@@ -16261,6 +16300,28 @@
             "name": "year",
             "schema": {
               "maxLength": 4,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rolling window length in days when period=rolling: 30 (default), 90, or 365",
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "enum": [
+                30,
+                90,
+                365
+              ],
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date)",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "maxLength": 10,
               "type": "string"
             }
           },

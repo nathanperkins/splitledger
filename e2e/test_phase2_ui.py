@@ -25,7 +25,12 @@ def stat_card(page: Page, label: str):
 
 
 def navigate_spending_to_month(page: Page, target_ym: str) -> None:
-    """Click Previous/Next on the Spending month picker until target YYYY-MM is shown."""
+    """Switch to Monthly if needed, then step the Spending month picker to target YYYY-MM."""
+    monthly_btn = page.get_by_role("button", name="Monthly", exact=True)
+    expect(monthly_btn).to_be_visible()
+    if monthly_btn.get_attribute("aria-pressed") != "true":
+        monthly_btn.click()
+    expect(monthly_btn).to_have_attribute("aria-pressed", "true")
     label = page.locator(".month-picker-label .mono")
     expect(label).to_be_visible()
     for _ in range(120):
@@ -104,8 +109,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Check Spending BEFORE confirming Yoga Mat -> Pending Returns shows $44.00
             page.get_by_role("tab", name="Spending").click()
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             navigate_spending_to_month(page, "2026-12")
+            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             expect(stat_card(page, "Gross Spend")).to_contain_text("$800.60")
             expect(stat_card(page, "Confirmed Refunds")).to_contain_text("-$18.00")
             expect(stat_card(page, "Net Spend")).to_contain_text("$782.60")

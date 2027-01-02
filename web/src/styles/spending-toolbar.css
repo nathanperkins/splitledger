@@ -403,9 +403,20 @@
     max-inline-size: 100%;
   }
 
+  .spending-period-toggle {
+    flex-wrap: wrap;
+    inline-size: 100%;
+  }
+
   .spending-period-toggle .spending-segmented-btn {
+    flex: 1 0 auto;
     padding-inline: 0.45rem;
     font-size: 0.78rem;
+  }
+
+  .spending-rolling-controls {
+    inline-size: 100%;
+    justify-content: space-between;
   }
 
   .spending-category-control,

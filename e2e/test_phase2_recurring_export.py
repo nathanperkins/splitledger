@@ -29,26 +29,16 @@ def advance_one_month_clamped(d: datetime.date) -> datetime.date:
 
 
 def format_date_with_year(d: datetime.date) -> str:
-    months = (
-        "",
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
-    )
+    months = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     return f"{months[d.month]} {d.day}, {d.year}"
 
 
 def navigate_spending_to_month(page: Page, target_ym: str) -> None:
-    """Click Previous/Next on the Spending month picker until target YYYY-MM is shown."""
+    btn = page.get_by_role("button", name="Monthly", exact=True)
+    expect(btn).to_be_visible()
+    if btn.get_attribute("aria-pressed") != "true":
+        btn.click()
+    expect(btn).to_have_attribute("aria-pressed", "true")
     label = page.locator(".month-picker-label .mono")
     expect(label).to_be_visible()
     for _ in range(120):
@@ -128,7 +118,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Mobile Spending view check (Export popover menu; Recurring Bills moved to Recurring tab)
             mpage.get_by_role("tab", name="Spending").click()
-            expect(mpage.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(mpage.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             navigate_spending_to_month(mpage, "2026-12")
             mpage.get_by_role("button", name="Export", exact=True).click()
             m_export_menu = mpage.get_by_role("dialog", name="Export spending report")
@@ -324,9 +314,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # --- 4. Spending tab: scoped Export CSV & Export JSON confirmation dialog + full exports in Settings ---
             page.get_by_role("tab", name="Spending").click()
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             export_ym = today_utc.strftime("%Y-%m")
             navigate_spending_to_month(page, export_ym)
+            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
             expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
             def open_export_option(label: str) -> None:

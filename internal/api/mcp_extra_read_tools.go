@@ -87,12 +87,14 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_spending_summary",
 		Title:       "Get Spending Summary",
-		Description: "Returns unrestricted aggregated spending analytics for a group over a month, quarter, year, or all_time period — including exact net totals, my_share_minor, shared_vs_personal, fixed_vs_variable, category/tag breakdowns with prior-period deltas, category-level insights (movers and current-month pace), and chronological trends. Never includes top_merchants, wrapped highlights, daily_net, or by_category_net in aggregate mode. Set include_by_payee=true to opt in to a merchant rollup strictly filtered to the caller's MCP visibility window.",
+		Description: "Returns unrestricted aggregated spending analytics for a group over a rolling (30/90/365 days), month, quarter, year, or all_time period — including exact net totals, my_share_minor, shared_vs_personal, fixed_vs_variable, category/tag breakdowns with prior-period deltas, category-level insights (movers and current-month pace), and chronological trends. Never includes top_merchants, wrapped highlights, daily_net, or by_category_net in aggregate mode. Set include_by_payee=true to opt in to a merchant rollup strictly filtered to the caller's MCP visibility window.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"group_id":         map[string]any{"type": "string", "description": "Group identifier."},
-				"period":           map[string]any{"type": "string", "enum": []string{"month", "quarter", "year", "all_time"}, "description": "Period granularity (default \"month\")."},
+				"period":           map[string]any{"type": "string", "enum": []string{"rolling", "month", "quarter", "year", "all_time"}, "description": "Period granularity (default \"month\")."},
+				"days":             map[string]any{"type": "integer", "enum": []int{30, 90, 365}, "description": "Optional rolling window length in days when period is \"rolling\" (default 30)."},
+				"to_date":          map[string]any{"type": "string", "description": "Optional inclusive end date YYYY-MM-DD when period is \"rolling\" (defaults to current UTC date)."},
 				"month":            map[string]any{"type": "string", "description": "Optional YYYY-MM month when period is \"month\" (defaults to current UTC month)."},
 				"year":             map[string]any{"type": "integer", "minimum": 1, "maximum": 9999, "description": "Optional calendar year for period \"quarter\" or \"year\" (defaults to current UTC year)."},
 				"quarter":          map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "description": "Optional quarter 1-4 when period is \"quarter\" (defaults to current UTC quarter)."},
@@ -884,6 +886,8 @@ const maxMCPByPayee = 25
 type mcpGetSpendingSummaryInput struct {
 	GroupID        string   `json:"group_id"`
 	Period         string   `json:"period,omitempty"`
+	Days           *int     `json:"days,omitempty"`
+	ToDate         string   `json:"to_date,omitempty"`
 	Month          string   `json:"month,omitempty"`
 	Year           *int     `json:"year,omitempty"`
 	Quarter        *int     `json:"quarter,omitempty"`
@@ -1423,6 +1427,9 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 		if len(sum.ActiveTags) > 0 {
 			payload["active_tags"] = sum.ActiveTags
 		}
+		if sum.RollingDays > 0 {
+			payload["rolling_days"] = sum.RollingDays
+		}
 		if ins := formatMCPInsights(sum.Insights, curr); ins != nil {
 			payload["insights"] = ins
 		}
@@ -1485,7 +1492,7 @@ func (s *server) mcpGetGroupBudgets(ctx context.Context, _ *mcp.CallToolRequest,
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
 	now := time.Now().UTC()
-	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), strings.TrimSpace(in.Month), "", "", now)
+	period, err := parseSpendingPeriod(string(SpendingPeriodMonth), strings.TrimSpace(in.Month), "", "", "", "", now)
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}

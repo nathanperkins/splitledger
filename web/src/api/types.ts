@@ -459,10 +459,12 @@ export type ScanRefundReceiptResponse = Omit<
 };
 
 export interface SpendingExportFilters {
-  period: 'month' | 'quarter' | 'year' | 'all_time';
+  period: 'rolling' | 'month' | 'quarter' | 'year' | 'all_time';
   month?: string;
   quarter?: string;
   year?: string;
+  days?: 30 | 90 | 365;
+  to?: string;
   scope: 'group' | 'my_share';
   category?: string;
   categories?: string[];

@@ -207,6 +207,46 @@ export function formatQuarterMonthsRange(yq: string): string {
   return QUARTER_MONTH_RANGES[Number(match[2])] ?? '';
 }
 
+export function shiftPlainDate(isoDate: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    return isoDate.trim();
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  probe.setUTCFullYear(y);
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) {
+    return isoDate.trim();
+  }
+  probe.setUTCDate(probe.getUTCDate() + Math.trunc(deltaDays));
+  const clampedYear = Math.max(1, Math.min(9999, probe.getUTCFullYear()));
+  const outYear = String(clampedYear).padStart(4, '0');
+  const outMonth = String(probe.getUTCMonth() + 1).padStart(2, '0');
+  const outDay = String(probe.getUTCDate()).padStart(2, '0');
+  return `${outYear}-${outMonth}-${outDay}`;
+}
+
+export function formatRollingDateRange(fromDate: string, toDate: string): string {
+  const f = fromDate.trim();
+  const t = toDate.trim();
+  if (!f || !t) {
+    return f || t;
+  }
+  if (f === t) {
+    return formatDateWithYear(f);
+  }
+  const fYear = Number(f.slice(0, 4));
+  const tYear = Number(t.slice(0, 4));
+  if (Number.isFinite(fYear) && Number.isFinite(tYear) && fYear === tYear) {
+    const startPart = formatShortDate(f, fYear);
+    const endPart = formatDateWithYear(t);
+    return `${startPart} – ${endPart}`;
+  }
+  return `${formatDateWithYear(f)} – ${formatDateWithYear(t)}`;
+}
+
 export function formatShortDate(isoDate: string, referenceYear?: number): string {
   const trimmed = isoDate.trim();
   if (!trimmed) {

@@ -259,10 +259,12 @@ func registerRawRouteOpenAPI(humaAPI huma.API) {
 		Parameters: []*huma.Param{
 			pathStringParam("groupId", "Group identifier"),
 			{Name: "format", In: "query", Description: "Export format (defaults to csv)", Schema: &huma.Schema{Type: huma.TypeString, Enum: []any{"csv", "json"}, Default: "csv"}},
-			{Name: "period", In: "query", Description: "Period granularity: month (default), quarter, year, or all_time", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(16)}},
+			{Name: "period", In: "query", Description: "Period granularity: rolling, month (default), quarter, year, or all_time", Schema: &huma.Schema{Type: huma.TypeString, Enum: []any{"rolling", "month", "quarter", "year", "all_time"}, MaxLength: ptrInt(16)}},
 			{Name: "month", In: "query", Description: "Month formatted as YYYY-MM (used when period=month)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(7)}},
 			{Name: "quarter", In: "query", Description: "Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(7)}},
 			{Name: "year", In: "query", Description: "Year formatted as YYYY (used when period=year)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(4)}},
+			{Name: "days", In: "query", Description: "Rolling window length in days when period=rolling: 30 (default), 90, or 365", Schema: &huma.Schema{Type: huma.TypeInteger, Enum: []any{30, 90, 365}}},
+			{Name: "to", In: "query", Description: "Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(10)}},
 			{Name: "scope", In: "query", Description: "Spending scope: group (default) or my_share", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(16)}},
 			{Name: "category", In: "query", Description: "Optional exact category filter (case-insensitive)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(40)}},
 			{Name: "tag", In: "query", Description: "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)", Schema: &huma.Schema{Type: huma.TypeArray, MaxItems: ptrInt(50), Items: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(64)}}},

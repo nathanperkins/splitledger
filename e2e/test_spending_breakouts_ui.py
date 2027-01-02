@@ -33,16 +33,22 @@ def run() -> None:
                 alex_btn.click()
                 page.wait_for_load_state("networkidle")
 
-            # Open Spending tab.
+            # Open Spending tab (defaults to Rolling 30 days).
             page.get_by_role("tab", name="Spending").click()
             page.wait_for_load_state("networkidle")
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
 
             period_group = page.get_by_role("group", name="Spending period")
             scope_group = page.get_by_role("group", name="Spending scope")
-            expect(period_group.get_by_role("button", name="Monthly")).to_have_attribute("aria-pressed", "true")
+            expect(period_group.get_by_role("button", name="Rolling")).to_have_attribute("aria-pressed", "true")
             expect(scope_group.get_by_role("button", name="Group")).to_have_attribute("aria-pressed", "true")
             expect(page.get_by_role("group", name="Filter group spending by involvement")).to_be_visible()
+
+            # Switch to Monthly for the Monthly -> Quarterly -> Yearly -> All-Time breakout flow.
+            period_group.get_by_role("button", name="Monthly").click()
+            page.wait_for_load_state("networkidle")
+            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(period_group.get_by_role("button", name="Monthly")).to_have_attribute("aria-pressed", "true")
             maybe_shot(page, shot_dir, "spending_monthly_group.png")
 
             # Switch to My Share -> Participation filter hides and URL reflects scope=my_share.
@@ -97,12 +103,12 @@ def run() -> None:
             # Navigate to default /spending then non-default query params and verify real Back resets cleanly.
             base_spending_url = re.sub(r"\?.*$", "", page.url)
             page.goto(base_spending_url, wait_until="networkidle")
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             page.goto(f"{base_spending_url}?period=quarter&quarter=2025-Q2&scope=my_share", wait_until="networkidle")
             expect(page.get_by_role("heading", name="Quarterly Net Spending")).to_be_visible()
             expect(scope_group.get_by_role("button", name="My Share")).to_have_attribute("aria-pressed", "true")
             page.go_back(wait_until="networkidle")
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             expect(scope_group.get_by_role("button", name="Group")).to_have_attribute("aria-pressed", "true")
 
             # Mobile viewport (390x844): verify no document-level horizontal overflow on 12-bar Yearly view.

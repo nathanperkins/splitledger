@@ -20,12 +20,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 		expYM, hasExpYM := ledger.ExtractYearMonth(exp.ExpenseDate)
 		inPaceWindow := agg.isCurrentMonth && hasExpYM && agg.paceWindowStart != "" && expYM >= agg.paceWindowStart && expYM <= agg.paceWindowEnd
 		needsPriorActivityScan := agg.isCurrentMonth && hasExpYM && expYM < agg.opts.Period.Key
-		var trendBucket *SpendingTrendBucketDTO
-		if agg.opts.IncludeTrends {
-			if bk, ok := trendBucketKeyForDate(agg.opts.Period.Period, exp.ExpenseDate); ok {
-				trendBucket = agg.trendByKey[bk]
-			}
-		}
+		trendBucket := agg.trendBucketForDate(exp.ExpenseDate)
 		if !inPeriod && trendBucket == nil && !inPriorPeriod && !inPaceWindow && !needsPriorActivityScan {
 			continue
 		}
@@ -197,12 +192,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 		rYM, hasRYM := ledger.ExtractYearMonth(r.RefundDate)
 		inPaceWindow := agg.isCurrentMonth && hasRYM && agg.paceWindowStart != "" && rYM >= agg.paceWindowStart && rYM <= agg.paceWindowEnd
 		needsPriorActivityScan := agg.isCurrentMonth && hasRYM && rYM < agg.opts.Period.Key
-		var trendBucket *SpendingTrendBucketDTO
-		if agg.opts.IncludeTrends {
-			if bk, ok := trendBucketKeyForDate(agg.opts.Period.Period, r.RefundDate); ok {
-				trendBucket = agg.trendByKey[bk]
-			}
-		}
+		trendBucket := agg.trendBucketForDate(r.RefundDate)
 		if !inPeriod && trendBucket == nil && !inPriorPeriod && !inPaceWindow && !needsPriorActivityScan {
 			continue
 		}

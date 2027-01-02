@@ -7,9 +7,16 @@ import {
   type TagSpendingDTO,
 } from '../../api/client';
 import { buildCategoryColorMap } from '../../lib/categoryColors';
-import { shiftYear, shiftYearMonth, shiftYearQuarter } from '../../lib/dates';
+import {
+  shiftPlainDate,
+  shiftYear,
+  shiftYearMonth,
+  shiftYearQuarter,
+  todayPlainDate,
+} from '../../lib/dates';
 import {
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
@@ -39,6 +46,9 @@ export interface UseSpendingViewStateArgs {
   onChangeQuarter: (nextQuarter: string) => void;
   year: string;
   onChangeYear: (nextYear: string) => void;
+  rollingDays: SpendingRollingDays;
+  rollingEndDate: string;
+  onChangeRollingEndDate: (nextTo: string) => void;
   scope: SpendingScope;
   involvedOnly: boolean;
   sharedOnly: boolean;
@@ -64,6 +74,9 @@ export function useSpendingViewState({
   onChangeQuarter,
   year,
   onChangeYear,
+  rollingDays,
+  rollingEndDate,
+  onChangeRollingEndDate,
   scope,
   involvedOnly,
   sharedOnly,
@@ -103,7 +116,18 @@ export function useSpendingViewState({
     retryTick: number;
   } | null>(null);
 
-  const activePeriodKey = getActivePeriodKey(period, month, quarter, year);
+  const localToday = todayPlainDate();
+  const effectiveRollingTo = rollingEndDate || localToday;
+  const isRollingAtToday = !rollingEndDate || rollingEndDate >= localToday;
+  const canStepNextPeriod = period !== 'rolling' || !isRollingAtToday;
+  const activePeriodKey = getActivePeriodKey(
+    period,
+    month,
+    quarter,
+    year,
+    rollingDays,
+    rollingEndDate,
+  );
   const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
   const activeCategoriesKey = activeCategories
     .map((c) => c.toLowerCase())
@@ -132,7 +156,7 @@ export function useSpendingViewState({
   }, [groupId]);
 
   useEffect(() => {
-    if (!groupId || period !== 'month') {
+    if (!groupId || (period !== 'month' && !budgetsDialogOpen)) {
       return;
     }
     const controller = new AbortController();
@@ -147,7 +171,7 @@ export function useSpendingViewState({
         // Leave existing budget state unchanged on transient/offline failure.
       });
     return () => controller.abort();
-  }, [groupId, period, month, refreshTick, budgetsRefreshTick]);
+  }, [groupId, period, month, budgetsDialogOpen, refreshTick, budgetsRefreshTick]);
 
   useEffect(() => {
     setCompositionMode('bar');
@@ -163,8 +187,22 @@ export function useSpendingViewState({
     setMerchantFetchRetryTick(0);
   }, [groupId, period, activePeriodKey, scope, effectiveInvolvedOnly, sharedOnly]);
 
-  const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
-  const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
+  const periodLabel = getPeriodHeadingLabel(
+    period,
+    month,
+    quarter,
+    year,
+    rollingDays,
+    rollingEndDate,
+  );
+  const periodSubLabel = getPeriodSubLabel(
+    period,
+    month,
+    quarter,
+    summary,
+    rollingDays,
+    rollingEndDate,
+  );
   const isMyShare = scope === 'my_share';
 
   const sortedCategories = sortSpendingCategories(summary?.by_category);
@@ -294,6 +332,8 @@ export function useSpendingViewState({
           period,
           quarter,
           year,
+          days: period === 'rolling' ? rollingDays : undefined,
+          to: period === 'rolling' ? effectiveRollingTo : undefined,
           scope,
           trendMonths: 3,
           categories: activeCategories,
@@ -334,6 +374,8 @@ export function useSpendingViewState({
     period,
     quarter,
     year,
+    rollingDays,
+    effectiveRollingTo,
     scope,
     activeCategories,
     activeTags,
@@ -469,7 +511,9 @@ export function useSpendingViewState({
   };
 
   const handlePrevPeriod = () => {
-    if (period === 'month') {
+    if (period === 'rolling') {
+      onChangeRollingEndDate(shiftPlainDate(effectiveRollingTo, -rollingDays));
+    } else if (period === 'month') {
       onChangeMonth(shiftYearMonth(month, -1));
     } else if (period === 'quarter') {
       onChangeQuarter(shiftYearQuarter(quarter, -1));
@@ -479,7 +523,13 @@ export function useSpendingViewState({
   };
 
   const handleNextPeriod = () => {
-    if (period === 'month') {
+    if (period === 'rolling') {
+      if (isRollingAtToday) {
+        return;
+      }
+      const nextTo = shiftPlainDate(effectiveRollingTo, rollingDays);
+      onChangeRollingEndDate(nextTo >= localToday ? '' : nextTo);
+    } else if (period === 'month') {
       onChangeMonth(shiftYearMonth(month, 1));
     } else if (period === 'quarter') {
       onChangeQuarter(shiftYearQuarter(quarter, 1));
@@ -539,7 +589,9 @@ export function useSpendingViewState({
       ? 'all time'
       : period === 'month'
         ? `${periodLabel} (${month})`
-        : periodLabel;
+        : period === 'rolling'
+          ? `${periodLabel} (${periodSubLabel})`
+          : periodLabel;
 
   return {
     exportDialogFormat,
@@ -560,6 +612,8 @@ export function useSpendingViewState({
     merchantItemsError,
     matchingSectionRef,
     activePeriodKey,
+    effectiveRollingTo,
+    canStepNextPeriod,
     effectiveInvolvedOnly,
     periodLabel,
     periodSubLabel,

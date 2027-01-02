@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type MutableRefObject } from 'react';
-import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter, todayPlainDate } from '../../lib/dates';
+import { parseValidISODate } from '../../lib/ledgerDateRange';
 import {
   parseValidYear,
   parseValidYearMonth,
@@ -7,9 +8,12 @@ import {
   type AppRoute,
 } from '../../lib/router';
 import {
+  DEFAULT_SPENDING_ROLLING_DAYS,
   normalizeSpendingCategories,
   normalizeSpendingTags,
+  parseValidSpendingRollingDays,
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
 } from '../../lib/spending';
 import type { ActiveTab, NavigateFn } from './shellHelpers';
@@ -19,6 +23,8 @@ export interface SpendingRoutePatch {
   month?: string | null;
   quarter?: string | null;
   year?: string | null;
+  rollingDays?: SpendingRollingDays | null;
+  rollingTo?: string | null;
   scope?: SpendingScope | null;
   categories?: string[] | null;
   tags?: string[] | null;
@@ -43,7 +49,7 @@ export function useSpendingNavigation({
   const [spendingPeriod, setSpendingPeriod] = useState<SpendingPeriod>(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.period
       ? initialRoute.period
-      : 'month',
+      : 'rolling',
   );
   const [spendingMonth, setSpendingMonth] = useState(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.month
@@ -60,6 +66,17 @@ export function useSpendingNavigation({
       ? initialRoute.year
       : currentYear(),
   );
+  const [spendingRollingDays, setSpendingRollingDays] = useState<SpendingRollingDays>(() =>
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.rollingDays
+      ? initialRoute.rollingDays
+      : DEFAULT_SPENDING_ROLLING_DAYS,
+  );
+  const [spendingRollingEndDate, setSpendingRollingEndDate] = useState<string>(() => {
+    if (initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.rollingTo) {
+      return initialRoute.rollingTo >= todayPlainDate() ? '' : initialRoute.rollingTo;
+    }
+    return '';
+  });
   const [spendingScope, setSpendingScope] = useState<SpendingScope>(() =>
     initialRoute.kind === 'tab' &&
     initialRoute.tab === 'spending' &&
@@ -106,6 +123,10 @@ export function useSpendingNavigation({
   spendingQuarterRef.current = spendingQuarter;
   const spendingYearRef = useRef<string>(spendingYear);
   spendingYearRef.current = spendingYear;
+  const spendingRollingDaysRef = useRef<SpendingRollingDays>(spendingRollingDays);
+  spendingRollingDaysRef.current = spendingRollingDays;
+  const spendingRollingEndDateRef = useRef<string>(spendingRollingEndDate);
+  spendingRollingEndDateRef.current = spendingRollingEndDate;
   const spendingScopeRef = useRef<SpendingScope>(spendingScope);
   spendingScopeRef.current = spendingScope;
   const spendingInvolvedOnlyRef = useRef(spendingInvolvedOnly);
@@ -127,6 +148,8 @@ export function useSpendingNavigation({
         month?: string;
         quarter?: string;
         year?: string;
+        rollingDays?: SpendingRollingDays;
+        rollingTo?: string;
         scope?: SpendingScope;
         categories?: string[];
         tags?: string[];
@@ -139,6 +162,11 @@ export function useSpendingNavigation({
       const month = overrides?.month ?? spendingMonthRef.current;
       const quarter = overrides?.quarter ?? spendingQuarterRef.current;
       const year = overrides?.year ?? spendingYearRef.current;
+      const rollingDays = overrides?.rollingDays ?? spendingRollingDaysRef.current;
+      const rollingTo =
+        overrides !== undefined && 'rollingTo' in overrides
+          ? (overrides.rollingTo ?? '')
+          : spendingRollingEndDateRef.current;
       const scope = overrides?.scope ?? spendingScopeRef.current;
       const sharedOnly = overrides?.sharedOnly ?? spendingSharedOnlyRef.current;
       const categories = normalizeSpendingCategories(
@@ -154,14 +182,19 @@ export function useSpendingNavigation({
       const hasNonDefaultMonth = period === 'month' && month !== currentYearMonth();
       const hasNonDefaultQuarter = period === 'quarter' && quarter !== currentYearQuarter();
       const hasNonDefaultYear = period === 'year' && year !== currentYear();
+      const hasNonDefaultRollingDays =
+        period === 'rolling' && rollingDays !== DEFAULT_SPENDING_ROLLING_DAYS;
+      const hasRollingTo = period === 'rolling' && Boolean(rollingTo);
       return {
         kind: 'tab',
         groupId,
         tab: 'spending',
-        ...(period !== 'month' ? { period } : {}),
+        ...(period !== 'rolling' ? { period } : {}),
         ...(hasNonDefaultMonth ? { month } : {}),
         ...(hasNonDefaultQuarter ? { quarter } : {}),
         ...(hasNonDefaultYear ? { year } : {}),
+        ...(hasNonDefaultRollingDays ? { rollingDays } : {}),
+        ...(hasRollingTo ? { rollingTo } : {}),
         ...(scope === 'my_share' ? { scope } : {}),
         ...(categories.length > 0 ? { categories } : {}),
         ...(tags.length > 0 ? { tags } : {}),
@@ -174,10 +207,14 @@ export function useSpendingNavigation({
   );
 
   const resetSpendingFilters = useCallback(() => {
-    setSpendingPeriod('month');
+    setSpendingPeriod('rolling');
     setSpendingMonth(currentYearMonth());
     setSpendingQuarter(currentYearQuarter());
     setSpendingYear(currentYear());
+    spendingRollingDaysRef.current = DEFAULT_SPENDING_ROLLING_DAYS;
+    setSpendingRollingDays(DEFAULT_SPENDING_ROLLING_DAYS);
+    spendingRollingEndDateRef.current = '';
+    setSpendingRollingEndDate('');
     setSpendingScope('group');
     setSpendingInvolvedOnly(false);
     setSpendingSharedOnly(false);
@@ -190,16 +227,32 @@ export function useSpendingNavigation({
 
   const applySpendingRoutePatch = useCallback((patch: SpendingRoutePatch) => {
     if (patch.period !== undefined && patch.period !== null) {
+      spendingPeriodRef.current = patch.period;
       setSpendingPeriod(patch.period);
     }
     if (patch.month) {
+      spendingMonthRef.current = patch.month;
       setSpendingMonth(patch.month);
     }
     if (patch.quarter) {
+      spendingQuarterRef.current = patch.quarter;
       setSpendingQuarter(patch.quarter);
     }
     if (patch.year) {
+      spendingYearRef.current = patch.year;
       setSpendingYear(patch.year);
+    }
+    if (patch.rollingDays !== undefined && patch.rollingDays !== null) {
+      const validDays =
+        parseValidSpendingRollingDays(patch.rollingDays) ?? DEFAULT_SPENDING_ROLLING_DAYS;
+      spendingRollingDaysRef.current = validDays;
+      setSpendingRollingDays(validDays);
+    }
+    if (patch.rollingTo !== undefined && patch.rollingTo !== null) {
+      const validTo = parseValidISODate(patch.rollingTo) ?? '';
+      const clampedTo = validTo && validTo < todayPlainDate() ? validTo : '';
+      spendingRollingEndDateRef.current = clampedTo;
+      setSpendingRollingEndDate(clampedTo);
     }
     if (patch.scope !== undefined && patch.scope !== null) {
       setSpendingScope(patch.scope);
@@ -226,9 +279,39 @@ export function useSpendingNavigation({
 
   const handleChangeSpendingPeriod = useCallback(
     (nextPeriod: SpendingPeriod) => {
+      spendingPeriodRef.current = nextPeriod;
       setSpendingPeriod(nextPeriod);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
         navigate(buildSpendingRoute(activeGroupIdRef.current, { period: nextPeriod }), {
+          replace: true,
+        });
+      }
+    },
+    [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
+  );
+
+  const handleChangeSpendingRollingDays = useCallback(
+    (nextDays: SpendingRollingDays) => {
+      const valid = parseValidSpendingRollingDays(nextDays) ?? DEFAULT_SPENDING_ROLLING_DAYS;
+      spendingRollingDaysRef.current = valid;
+      setSpendingRollingDays(valid);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { rollingDays: valid }), {
+          replace: true,
+        });
+      }
+    },
+    [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
+  );
+
+  const handleChangeSpendingRollingEndDate = useCallback(
+    (nextTo: string) => {
+      const valid = parseValidISODate(nextTo) ?? '';
+      const clamped = valid && valid < todayPlainDate() ? valid : '';
+      spendingRollingEndDateRef.current = clamped;
+      setSpendingRollingEndDate(clamped);
+      if (activeGroupIdRef.current && tabRef.current === 'spending') {
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { rollingTo: clamped }), {
           replace: true,
         });
       }
@@ -429,6 +512,8 @@ export function useSpendingNavigation({
     spendingMonth,
     spendingQuarter,
     spendingYear,
+    spendingRollingDays,
+    spendingRollingEndDate,
     spendingScope,
     spendingInvolvedOnly,
     spendingSharedOnly,
@@ -441,6 +526,8 @@ export function useSpendingNavigation({
     resetSpendingFilters,
     applySpendingRoutePatch,
     handleChangeSpendingPeriod,
+    handleChangeSpendingRollingDays,
+    handleChangeSpendingRollingEndDate,
     handleChangeSpendingMonth,
     handleChangeSpendingQuarter,
     handleChangeSpendingYear,

@@ -224,7 +224,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # Verify Spending tab does not contain recurring bills section.
             page.get_by_role("tab", name="Spending").click()
-            expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
+            expect(page.get_by_role("heading", name="Rolling Net Spending")).to_be_visible()
             expect(page.locator("#recurring-bills-section")).to_have_count(0)
 
             ctx.close()

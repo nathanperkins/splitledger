@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +58,7 @@ func validateSpendingTagFilters(tags []string, legacySingle string) ([]string, e
 type SpendingPeriod string
 
 const (
+	SpendingPeriodRolling SpendingPeriod = "rolling"
 	SpendingPeriodMonth   SpendingPeriod = "month"
 	SpendingPeriodQuarter SpendingPeriod = "quarter"
 	SpendingPeriodYear    SpendingPeriod = "year"
@@ -75,18 +75,26 @@ const (
 
 // ResolvedSpendingPeriod holds a validated, normalized spending period window and its display metadata.
 type ResolvedSpendingPeriod struct {
-	Period   SpendingPeriod
-	Key      string // "2026-12" | "2026-Q4" | "2026" | "all_time"
-	Label    string // "December 2026" | "Q4 2026" | "2026" | "All Time"
-	FromDate string // Inclusive YYYY-MM-DD (empty when unbounded before data scan)
-	ToDate   string // Inclusive YYYY-MM-DD (empty when unbounded before data scan)
-	Year     int
-	Month    int // 1..12 when Period == month
-	Quarter  int // 1..4 when Period == quarter
+	Period      SpendingPeriod
+	Key         string // "rolling-30d-2027-01-02" | "2026-12" | "2026-Q4" | "2026" | "all_time"
+	Label       string // "Rolling 30 days (Dec 4, 2026 – Jan 2, 2027)" | "December 2026" | "Q4 2026" | "2026" | "All Time"
+	FromDate    string // Inclusive YYYY-MM-DD (empty when unbounded before data scan)
+	ToDate      string // Inclusive YYYY-MM-DD (empty when unbounded before data scan)
+	Year        int
+	Month       int // 1..12 when Period == month
+	Quarter     int // 1..4 when Period == quarter
+	RollingDays int // 30 | 90 | 365 when Period == rolling
 }
 
 // MatchesDate reports whether an ISO date (YYYY-MM-DD or YYYY-MM) falls within this period.
 func (p ResolvedSpendingPeriod) MatchesDate(isoDate string) bool {
+	if p.Period == SpendingPeriodRolling {
+		if len(isoDate) < 10 || isoDate[4] != '-' || isoDate[7] != '-' || p.FromDate == "" || p.ToDate == "" {
+			return false
+		}
+		d := isoDate[:10]
+		return d >= p.FromDate && d <= p.ToDate
+	}
 	ym, ok := ledger.ExtractYearMonth(isoDate)
 	if !ok {
 		return false
@@ -128,43 +136,6 @@ type SpendingAggregationOptions struct {
 	MemberNames        map[string]string
 }
 
-func validateQuarter(raw string) (int, int, string, error) {
-	trimmed := strings.ToUpper(strings.TrimSpace(raw))
-	if len(trimmed) != 7 || trimmed[4] != '-' || trimmed[5] != 'Q' {
-		return 0, 0, "", fmt.Errorf("invalid quarter %q: expected YYYY-Q1 through YYYY-Q4", raw)
-	}
-	yearStr := trimmed[:4]
-	if yearStr == "0000" {
-		return 0, 0, "", fmt.Errorf("invalid quarter %q: year must be 0001-9999", raw)
-	}
-	year, err := strconv.Atoi(yearStr)
-	if err != nil || year < 1 || year > 9999 {
-		return 0, 0, "", fmt.Errorf("invalid quarter %q: expected YYYY-Q1 through YYYY-Q4", raw)
-	}
-	q := int(trimmed[6] - '0')
-	if q < 1 || q > 4 {
-		return 0, 0, "", fmt.Errorf("invalid quarter %q: expected YYYY-Q1 through YYYY-Q4", raw)
-	}
-	return year, q, fmt.Sprintf("%04d-Q%d", year, q), nil
-}
-
-func validateYear(raw string) (int, string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) != 4 || trimmed == "0000" {
-		return 0, "", fmt.Errorf("invalid year %q: expected YYYY", raw)
-	}
-	for i := 0; i < 4; i++ {
-		if trimmed[i] < '0' || trimmed[i] > '9' {
-			return 0, "", fmt.Errorf("invalid year %q: expected YYYY", raw)
-		}
-	}
-	year, err := strconv.Atoi(trimmed)
-	if err != nil || year < 1 || year > 9999 {
-		return 0, "", fmt.Errorf("invalid year %q: expected YYYY", raw)
-	}
-	return year, fmt.Sprintf("%04d", year), nil
-}
-
 func parseSpendingScope(raw string) (SpendingScope, error) {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	switch trimmed {
@@ -184,23 +155,9 @@ func validateTrendMonths(raw int) (int, error) {
 	return raw, nil
 }
 
-func monthDateBounds(year, month int) (string, string) {
-	start := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
-	end := start.AddDate(0, 1, -1)
-	return start.Format("2006-01-02"), end.Format("2006-01-02")
-}
-
-func quarterDateBounds(year, quarter int) (string, string) {
-	startMonth := (quarter-1)*3 + 1
-	start := time.Date(year, time.Month(startMonth), 1, 0, 0, 0, 0, time.UTC)
-	end := start.AddDate(0, 3, -1)
-	return start.Format("2006-01-02"), end.Format("2006-01-02")
-}
-
-// parseSpendingPeriod validates and resolves period/month/quarter/year query parameters.
-// Invalid period, quarter, or year returns 400 Bad Request; invalid month returns 422
-// to preserve backward compatibility with the existing month validation contract.
-func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now time.Time) (ResolvedSpendingPeriod, error) {
+// parseSpendingPeriod validates and resolves period/month/quarter/year/rolling query parameters.
+// Omitted period defaults to month for API/MCP/BDD backward compatibility; invalid month returns 422.
+func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear, rawDays, rawTo string, now time.Time) (ResolvedSpendingPeriod, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -212,6 +169,28 @@ func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now ti
 	}
 
 	switch SpendingPeriod(periodNorm) {
+	case SpendingPeriodRolling:
+		days := ledger.DefaultRollingDays
+		if trimmedDays := strings.TrimSpace(rawDays); trimmedDays != "" {
+			parsed, err := strconv.Atoi(trimmedDays)
+			if err != nil || !ledger.IsValidRollingDays(parsed) {
+				return ResolvedSpendingPeriod{}, huma.Error400BadRequest(fmt.Sprintf("invalid days %q: expected 30, 90, or 365", rawDays))
+			}
+			days = parsed
+		}
+		fromDate, toDate, err := ledger.ResolveRollingDateBounds(days, rawTo, now)
+		if err != nil {
+			return ResolvedSpendingPeriod{}, huma.Error400BadRequest(err.Error())
+		}
+		return ResolvedSpendingPeriod{
+			Period:      SpendingPeriodRolling,
+			Key:         fmt.Sprintf("rolling-%dd-%s", days, toDate),
+			Label:       fmt.Sprintf("Rolling %d days (%s)", days, ledger.FormatRollingDateRange(fromDate, toDate)),
+			FromDate:    fromDate,
+			ToDate:      toDate,
+			RollingDays: days,
+		}, nil
+
 	case SpendingPeriodMonth:
 		var ym string
 		if strings.TrimSpace(rawMonth) == "" {
@@ -224,7 +203,7 @@ func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now ti
 			}
 		}
 		t, _ := time.Parse("2006-01", ym)
-		fromDate, toDate := monthDateBounds(t.Year(), int(t.Month()))
+		fromDate, toDate := ledger.MonthDateBounds(t.Year(), int(t.Month()))
 		return ResolvedSpendingPeriod{
 			Period:   SpendingPeriodMonth,
 			Key:      ym,
@@ -244,12 +223,12 @@ func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now ti
 			key = fmt.Sprintf("%04d-Q%d", year, quarter)
 		} else {
 			var err error
-			year, quarter, key, err = validateQuarter(rawQuarter)
+			year, quarter, key, err = ledger.ValidateQuarter(rawQuarter)
 			if err != nil {
 				return ResolvedSpendingPeriod{}, huma.Error400BadRequest(err.Error())
 			}
 		}
-		fromDate, toDate := quarterDateBounds(year, quarter)
+		fromDate, toDate := ledger.QuarterDateBounds(year, quarter)
 		return ResolvedSpendingPeriod{
 			Period:   SpendingPeriodQuarter,
 			Key:      key,
@@ -268,7 +247,7 @@ func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now ti
 			key = fmt.Sprintf("%04d", year)
 		} else {
 			var err error
-			year, key, err = validateYear(rawYear)
+			year, key, err = ledger.ValidateYear(rawYear)
 			if err != nil {
 				return ResolvedSpendingPeriod{}, huma.Error400BadRequest(err.Error())
 			}
@@ -290,41 +269,8 @@ func parseSpendingPeriod(rawPeriod, rawMonth, rawQuarter, rawYear string, now ti
 		}, nil
 
 	default:
-		return ResolvedSpendingPeriod{}, huma.Error400BadRequest(fmt.Sprintf("invalid period %q: expected month, quarter, year, or all_time", rawPeriod))
+		return ResolvedSpendingPeriod{}, huma.Error400BadRequest(fmt.Sprintf("invalid period %q: expected rolling, month, quarter, year, or all_time", rawPeriod))
 	}
-}
-
-// scaleCategorySlices allocates targetMinor across an existing category->minor map
-// using exact integer largest-remainder rounding so slices strictly sum to targetMinor.
-func scaleCategorySlices(targetMinor int64, slices map[string]int64, fallbackCategory string) map[string]int64 {
-	if len(slices) == 0 {
-		return map[string]int64{fallbackCategory: targetMinor}
-	}
-	if len(slices) == 1 {
-		for cat := range slices {
-			return map[string]int64{cat: targetMinor}
-		}
-	}
-	var weightSum big.Int
-	allNonNeg := true
-	for _, w := range slices {
-		if w < 0 {
-			allNonNeg = false
-			break
-		}
-		weightSum.Add(&weightSum, big.NewInt(w))
-	}
-	if !allNonNeg || weightSum.Sign() <= 0 || targetMinor < 0 {
-		return map[string]int64{fallbackCategory: targetMinor}
-	}
-	if weightSum.IsInt64() && weightSum.Int64() == targetMinor {
-		return slices
-	}
-	scaled, err := ledger.AllocateExactWeights(targetMinor, slices)
-	if err != nil {
-		return map[string]int64{fallbackCategory: targetMinor}
-	}
-	return scaled
 }
 
 type spendingRowContribution struct {
@@ -353,7 +299,7 @@ func resolveExpenseContribution(
 		return spendingRowContribution{
 			amountMinor:      owed,
 			totalAmountMinor: exp.AmountMinor,
-			alloc:            scaleCategorySlices(owed, fullAlloc, expCat),
+			alloc:            ledger.ScaleCategorySlices(owed, fullAlloc, expCat),
 			category:         expCat,
 			tags:             parseTagsJSON(exp.TagsJson),
 		}, true
@@ -420,7 +366,7 @@ func resolveRefundContribution(
 		return spendingRowContribution{
 			amountMinor:      credited,
 			totalAmountMinor: r.AmountMinor,
-			alloc:            scaleCategorySlices(credited, rAlloc, parentCat),
+			alloc:            ledger.ScaleCategorySlices(credited, rAlloc, parentCat),
 			category:         parentCat,
 			tags:             tags,
 		}, true
@@ -441,6 +387,7 @@ type SpendingExportFiltersDTO struct {
 	PeriodLabel  string   `json:"period_label"`
 	FromDate     string   `json:"from_date,omitempty"`
 	ToDate       string   `json:"to_date,omitempty"`
+	RollingDays  int      `json:"rolling_days,omitempty"`
 	Scope        string   `json:"scope"`
 	Category     string   `json:"category,omitempty"`
 	Categories   []string `json:"categories,omitempty"`

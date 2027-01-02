@@ -5,7 +5,8 @@ import {
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
 } from '../../api/client';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import { todayPlainDate } from '../../lib/dates';
+import type { SpendingPeriod, SpendingRollingDays, SpendingScope } from '../../lib/spending';
 import type { ActiveTab } from './shellHelpers';
 
 interface UseGroupSecondaryDataParams {
@@ -21,6 +22,8 @@ interface UseGroupSecondaryDataParams {
   spendingMonth: string;
   spendingQuarter: string;
   spendingYear: string;
+  spendingRollingDays: SpendingRollingDays;
+  spendingRollingEndDate: string;
   spendingScope: SpendingScope;
   spendingTrendMonths: 3 | 6 | 12;
   spendingInvolvedOnly: boolean;
@@ -58,6 +61,8 @@ export function useGroupSecondaryData({
   spendingMonth,
   spendingQuarter,
   spendingYear,
+  spendingRollingDays,
+  spendingRollingEndDate,
   spendingScope,
   spendingTrendMonths,
   spendingInvolvedOnly,
@@ -143,12 +148,16 @@ export function useGroupSecondaryData({
     }
     const sortedCategories = spendingCategoriesKey ? spendingCategoriesKey.split('\x00') : [];
     const sortedTags = spendingTagsKey ? spendingTagsKey.split('\x00') : [];
+    const effectiveRollingTo =
+      spendingPeriod === 'rolling' ? spendingRollingEndDate || todayPlainDate() : '';
     const spendingQueryKey = JSON.stringify([
       activeGroupId,
       spendingPeriod,
       spendingMonth,
       spendingQuarter,
       spendingYear,
+      spendingRollingDays,
+      effectiveRollingTo,
       spendingScope,
       spendingTrendMonths,
       spendingInvolvedOnly,
@@ -172,6 +181,8 @@ export function useGroupSecondaryData({
           period: spendingPeriod,
           quarter: spendingQuarter,
           year: spendingYear,
+          days: spendingPeriod === 'rolling' ? spendingRollingDays : undefined,
+          to: spendingPeriod === 'rolling' ? effectiveRollingTo : undefined,
           scope: spendingScope,
           trendMonths: spendingTrendMonths,
           categories: spendingCategoriesRef.current,
@@ -206,6 +217,8 @@ export function useGroupSecondaryData({
     spendingMonth,
     spendingQuarter,
     spendingYear,
+    spendingRollingDays,
+    spendingRollingEndDate,
     spendingScope,
     spendingTrendMonths,
     spendingInvolvedOnly,
