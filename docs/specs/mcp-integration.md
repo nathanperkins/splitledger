@@ -125,6 +125,9 @@ Both endpoints return `Cache-Control: public, max-age=300` and HTTP `200 OK` wit
     - `https://oauth-redirect-sandbox.googleusercontent.com/a/<non-empty>`
     - `https://oauth-redirect-test.googleusercontent.com/r/<non-empty>`
     - `https://oauth-redirect-test.googleusercontent.com/a/<non-empty>`
+  - Production & all environments (exact URI match, HTTPS scheme, no explicit port):
+    - `https://antigravity.google/oauth-callback` (Antigravity App, CLI, and IDE)
+    - `https://antigravity.google.com/oauth/callback` (Antigravity Remote Agents)
   - Non-production only (`ENV != "production"`):
     - `http://localhost:<port>/<path>` or `http://127.0.0.1:<port>/<path>` (exact host check — rejecting lookalikes like `localhost.evil.com`).
   - Reject any URI containing userinfo, fragments (`#`), query strings (`?`), backslashes (`\`), raw or percent-encoded traversal (`..`, `%2e`, `%2f`), or wildcards with `400 Bad Request` (`invalid_redirect_uri`).
