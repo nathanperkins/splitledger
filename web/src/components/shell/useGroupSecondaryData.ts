@@ -5,7 +5,7 @@ import {
   type RecurringRuleDTO,
   type SpendingSummaryDTO,
 } from '../../api/client';
-import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
+import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
 import type { ActiveTab } from './shellHelpers';
 
 interface UseGroupSecondaryDataParams {
@@ -17,7 +17,6 @@ interface UseGroupSecondaryDataParams {
   tab: ActiveTab;
   selectedExpenseId: string | null;
   selectedRecurringRuleId: string | null;
-  spendingView: SpendingViewMode;
   spendingPeriod: SpendingPeriod;
   spendingMonth: string;
   spendingQuarter: string;
@@ -55,7 +54,6 @@ export function useGroupSecondaryData({
   tab,
   selectedExpenseId,
   selectedRecurringRuleId,
-  spendingView,
   spendingPeriod,
   spendingMonth,
   spendingQuarter,
@@ -125,14 +123,9 @@ export function useGroupSecondaryData({
     return () => controller.abort();
   }, [activeGroupAuthorized, activeGroupId, activeGroupIdRef, offlineSnapshotSavedAt, refreshTick]);
 
-  // Load spending summary and adaptive trend buckets when Spending Periods mode is active.
+  // Load spending summary and adaptive trend buckets when Spending tab is active.
   useEffect(() => {
-    if (
-      !activeGroupAuthorized ||
-      !activeGroupId ||
-      tab !== 'spending' ||
-      spendingView !== 'periods'
-    ) {
+    if (!activeGroupAuthorized || !activeGroupId || tab !== 'spending') {
       return;
     }
     const spendingQueryKey = JSON.stringify([
@@ -192,7 +185,6 @@ export function useGroupSecondaryData({
     activeGroupAuthorized,
     activeGroupId,
     tab,
-    spendingView,
     spendingPeriod,
     spendingMonth,
     spendingQuarter,

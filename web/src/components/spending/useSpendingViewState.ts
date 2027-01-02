@@ -11,7 +11,6 @@ import { shiftYear, shiftYearMonth, shiftYearQuarter } from '../../lib/dates';
 import {
   type SpendingPeriod,
   type SpendingScope,
-  type SpendingViewMode,
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
 } from '../../lib/spending';
@@ -29,7 +28,6 @@ import {
 
 export interface UseSpendingViewStateArgs {
   groupId: string | null;
-  viewMode: SpendingViewMode;
   period: SpendingPeriod;
   month: string;
   onChangeMonth: (nextMonth: string) => void;
@@ -55,7 +53,6 @@ export interface UseSpendingViewStateArgs {
 
 export function useSpendingViewState({
   groupId,
-  viewMode,
   period,
   month,
   onChangeMonth,
@@ -123,7 +120,7 @@ export function useSpendingViewState({
   }, [groupId]);
 
   useEffect(() => {
-    if (!groupId || viewMode === 'tags' || period !== 'month') {
+    if (!groupId || period !== 'month') {
       return;
     }
     const controller = new AbortController();
@@ -138,11 +135,11 @@ export function useSpendingViewState({
         // Leave existing budget state unchanged on transient/offline failure.
       });
     return () => controller.abort();
-  }, [groupId, viewMode, period, month, refreshTick, budgetsRefreshTick]);
+  }, [groupId, period, month, refreshTick, budgetsRefreshTick]);
 
   useEffect(() => {
     setCompositionMode('bar');
-  }, [groupId, viewMode]);
+  }, [groupId]);
 
   useEffect(() => {
     setSelectedDay('');
@@ -152,7 +149,7 @@ export function useSpendingViewState({
     setMerchantItemsError('');
     setMerchantItemsLoading(false);
     setMerchantFetchRetryTick(0);
-  }, [groupId, viewMode, period, activePeriodKey, scope, effectiveInvolvedOnly, sharedOnly]);
+  }, [groupId, period, activePeriodKey, scope, effectiveInvolvedOnly, sharedOnly]);
 
   const periodLabel = getPeriodHeadingLabel(period, month, quarter, year);
   const periodSubLabel = getPeriodSubLabel(period, month, quarter, summary);
@@ -170,7 +167,6 @@ export function useSpendingViewState({
   );
   const matchingExpandResetKey = JSON.stringify([
     groupId ?? '',
-    viewMode,
     period,
     activePeriodKey,
     scope,
@@ -236,11 +232,7 @@ export function useSpendingViewState({
   );
   const summaryHasItems = summaryMatchesFilters && Array.isArray(summary?.items);
   const needItemsFetch =
-    viewMode === 'periods' &&
-    Boolean(groupId) &&
-    isMatchingExpanded &&
-    summaryMatchesFilters &&
-    !summaryHasItems;
+    Boolean(groupId) && isMatchingExpanded && summaryMatchesFilters && !summaryHasItems;
 
   useEffect(() => {
     if (!needItemsFetch || !groupId) {

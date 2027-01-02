@@ -238,9 +238,22 @@ def run() -> None:
             expect(export_csv_dialog).to_be_hidden()
             expect(export_trigger).to_be_focused()
 
-            # 4. Tags view shows unified header scope + Shared only controls with no duplicate card.
-            header.get_by_role("group", name="Spending view mode").get_by_role("button", name="Tags", exact=True).click()
-            expect(page.get_by_role("heading", name="Tag Spending Summaries")).to_be_visible()
+            # 4. No Periods | Tags view mode toggle exists; legacy ?view=tags&tag=weekly redirects to All-Time with tag filter active.
+            expect(header.get_by_role("group", name="Spending view mode")).to_have_count(0)
+            maybe_shot(page, shot_dir, "spending-no-tags-header.png", full_page=False)
+            page.goto(f"{base_url}/groups/{gid}/spending?view=tags&tag=weekly", wait_until="networkidle")
+            expect(page).to_have_url(re.compile(r"period=all_time"))
+            expect(page).to_have_url(re.compile(r"tag=weekly"))
+            expect(page).not_to_have_url(re.compile(r"view=tags"))
+            expect(page.get_by_role("heading", name="All-Time Net Spending")).to_be_visible()
+            expect(
+                header.get_by_role("group", name="Spending period").get_by_role("button", name="All-Time")
+            ).to_have_attribute("aria-pressed", "true")
+            expect(
+                header.get_by_role("group", name="Active spending filters").get_by_role(
+                    "button", name="Remove Tag #weekly filter"
+                )
+            ).to_be_visible()
             expect(page.locator(".spending-filters-card")).to_have_count(0)
             expect(header.get_by_role("group", name="Spending scope")).to_be_visible()
             expect(header.get_by_role("button", name="Shared only")).to_be_visible()

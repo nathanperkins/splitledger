@@ -3,7 +3,7 @@ import type { SpendingSummaryDTO, SpendingTrendBucketDTO } from '../../api/clien
 import { resolveCategoryIcon } from '../../lib/categories';
 import { buildStackedTrendData, categoryColorVar } from '../../lib/categoryColors';
 import { formatMinor } from '../../lib/money';
-import type { SpendingPeriod, SpendingViewMode } from '../../lib/spending';
+import type { SpendingPeriod } from '../../lib/spending';
 import {
   TREND_WINDOW_OPTIONS,
   type TrendWindowMonths,
@@ -18,7 +18,6 @@ interface SpendingTrendsCardProps {
   groupId: string | null;
   groupCurrency: string;
   groupCategoryIcons?: Record<string, string>;
-  viewMode: SpendingViewMode;
   period: SpendingPeriod;
   activePeriodKey: string;
   periodLabel: string;
@@ -40,7 +39,6 @@ export function SpendingTrendsCard({
   groupId,
   groupCurrency,
   groupCategoryIcons,
-  viewMode,
   period,
   activePeriodKey,
   periodLabel,
@@ -83,12 +81,7 @@ export function SpendingTrendsCard({
   const trendAutoScrollKey = `${period}:${activePeriodKey}:${trendMonths}:${trendBuckets.length}:${activeOrLatestTrendIdx}`;
 
   useEffect(() => {
-    if (
-      viewMode !== 'periods' ||
-      !summaryMatchesFilters ||
-      !trendsMatchWindow ||
-      activeOrLatestTrendIdx < 0
-    ) {
+    if (!summaryMatchesFilters || !trendsMatchWindow || activeOrLatestTrendIdx < 0) {
       return;
     }
     const frame = window.requestAnimationFrame(() => {
@@ -110,7 +103,6 @@ export function SpendingTrendsCard({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
-    viewMode,
     groupId,
     summaryMatchesFilters,
     trendsMatchWindow,

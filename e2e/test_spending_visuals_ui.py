@@ -247,16 +247,18 @@ def run() -> None:
             assert hotel_id in page.url, f"Expected expense id {hotel_id} in URL {page.url}"
             expect(page.get_by_text("Resort credit").first).to_be_visible()
 
-            # --- 3. Tags View: Tag Wrapped card + Category emoji icons + no duplicated Per-Member Share ---
+            # --- 3. Legacy ?view=tags redirects to All-Time with Tag filter + Wrapped card + Category emoji icons ---
             page.goto(
                 f"{base_url}/groups/{gid}/spending?view=tags&tag=annual-trip",
                 wait_until="networkidle",
             )
+            expect(page).to_have_url(re.compile(r"period=all_time"))
+            expect(page).to_have_url(re.compile(r"tag=annual-trip"))
+            expect(page).not_to_have_url(re.compile(r"view=tags"))
             tag_wrapped = page.locator("article.spending-wrapped-card")
             expect(tag_wrapped).to_be_visible()
             expect(tag_wrapped).to_contain_text("Grand Hotel")
             expect(tag_wrapped).to_contain_text("$80.00")
-            expect(tag_wrapped).not_to_contain_text("Per-Member Share")
             expect(page.get_by_text("Per-Member Share")).to_have_count(1)
             tag_cat_card = page.locator("article", has=page.get_by_role("heading", name="Category Breakdown"))
             expect(tag_cat_card).to_contain_text("✈️")

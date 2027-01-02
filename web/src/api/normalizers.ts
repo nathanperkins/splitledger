@@ -30,7 +30,6 @@ import type {
   RawRefundDTO,
   RawSettlementCheckpointDetailResponse,
   RawSpendingSummaryDTO,
-  RawSpendingTagsResponseDTO,
   RawSpendingTrendsDTO,
   RawSpendingWrappedDTO,
   ReactionGroupDTO,
@@ -39,7 +38,6 @@ import type {
   RefundDTO,
   SettlementCheckpointDetailResponse,
   SpendingSummaryDTO,
-  SpendingTagsResponseDTO,
   SpendingTrendsDTO,
   SpendingWrappedDTO,
 } from './types.ts';
@@ -132,20 +130,6 @@ export const normSpending = (raw: RawSpendingSummaryDTO): SpendingSummaryDTO => 
 export const normSpendingTrends = (raw: RawSpendingTrendsDTO): SpendingTrendsDTO => ({
   ...raw,
   points: raw.points ?? [],
-});
-
-export const normSpendingTags = (raw: RawSpendingTagsResponseDTO): SpendingTagsResponseDTO => ({
-  ...raw,
-  tags: raw.tags ?? [],
-  wrapped: normWrapped(raw.wrapped),
-  by_category: raw.by_category ?? [],
-  by_member: raw.by_member ?? [],
-  items: raw.items
-    ? raw.items.map((item) => ({
-        ...item,
-        tags: item.tags ?? [],
-      }))
-    : undefined,
 });
 
 export const normSettlementDetail = (

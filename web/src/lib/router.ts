@@ -9,7 +9,6 @@ import {
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
-  type SpendingViewMode,
 } from './spending.ts';
 
 export type AppTab = 'ledger' | 'spending' | 'activity' | 'import' | 'recurring' | 'settings';
@@ -23,7 +22,6 @@ export type AppRoute =
       kind: 'tab';
       groupId: string;
       tab: AppTab;
-      spendingView?: SpendingViewMode;
       period?: SpendingPeriod;
       month?: string;
       quarter?: string;
@@ -116,15 +114,6 @@ export function parseValidSpendingScope(raw: string | null | undefined): Spendin
     return norm;
   }
   return undefined;
-}
-
-export function parseValidSpendingView(
-  raw: string | null | undefined,
-): SpendingViewMode | undefined {
-  if (!raw) {
-    return undefined;
-  }
-  return raw.trim().toLowerCase() === 'tags' ? 'tags' : undefined;
 }
 
 export function parseBoolQueryParam(raw: string | null | undefined): boolean {
@@ -248,18 +237,18 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         return { kind: 'tab', groupId, tab: sub };
       }
       if (sub === 'spending') {
-        const spendingView = parseValidSpendingView(params.get('view'));
+        const isLegacyTagsView = params.get('view')?.trim().toLowerCase() === 'tags';
         const parsedScope = parseValidSpendingScope(params.get('scope'));
         const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
         const tag = normalizeSpendingTag(params.get('tag')) || undefined;
         const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
         const sharedOnly = parseBoolQueryParam(params.get('shared_only'));
-        if (spendingView === 'tags') {
+        if (isLegacyTagsView) {
           return {
             kind: 'tab',
             groupId,
             tab: 'spending',
-            spendingView: 'tags',
+            period: 'all_time',
             ...(scope ? { scope } : {}),
             ...(tag ? { tag } : {}),
             ...(untagged ? { untagged: true } : {}),
@@ -363,22 +352,6 @@ export function buildRoutePath(route: AppRoute): string {
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();
-        if (route.spendingView === 'tags') {
-          qs.set('view', 'tags');
-          if (route.scope === 'my_share') {
-            qs.set('scope', 'my_share');
-          }
-          const tag = normalizeSpendingTag(route.tag);
-          if (tag) {
-            qs.set('tag', tag);
-          } else if (route.untagged) {
-            qs.set('untagged', 'true');
-          }
-          if (route.sharedOnly) {
-            qs.set('shared_only', 'true');
-          }
-          return `/groups/${gid}/spending?${qs.toString()}`;
-        }
         const effectivePeriod: SpendingPeriod = route.period ?? 'month';
         if (effectivePeriod !== 'month') {
           qs.set('period', effectivePeriod);

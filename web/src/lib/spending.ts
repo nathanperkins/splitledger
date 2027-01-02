@@ -2,7 +2,6 @@ import type { SpendingItemDTO, SpendingSummaryDTO } from '../api/client.ts';
 
 export type SpendingPeriod = 'month' | 'quarter' | 'year' | 'all_time';
 export type SpendingScope = 'group' | 'my_share';
-export type SpendingViewMode = 'periods' | 'tags';
 
 export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: string }[] = [
   { value: 'month', label: 'Monthly' },
@@ -14,11 +13,6 @@ export const SPENDING_PERIOD_OPTIONS: readonly { value: SpendingPeriod; label: s
 export const SPENDING_SCOPE_OPTIONS: readonly { value: SpendingScope; label: string }[] = [
   { value: 'group', label: 'Group' },
   { value: 'my_share', label: 'My Share' },
-];
-
-export const SPENDING_VIEW_MODE_OPTIONS: readonly { value: SpendingViewMode; label: string }[] = [
-  { value: 'periods', label: 'Periods' },
-  { value: 'tags', label: 'Tags' },
 ];
 
 export const SPENDING_ITEMS_PAGE_SIZE = 20;

@@ -198,7 +198,6 @@ export function useAppShell() {
     tab,
     selectedExpenseId,
     selectedRecurringRuleId,
-    spendingView: spendingNav.spendingView,
     spendingPeriod: spendingNav.spendingPeriod,
     spendingMonth: spendingNav.spendingMonth,
     spendingQuarter: spendingNav.spendingQuarter,
@@ -554,7 +553,6 @@ export function useAppShell() {
       if (!gid) return;
       if (range.kind === 'month') {
         const patch = {
-          spendingView: 'periods' as const,
           period: 'month' as const,
           month: range.month,
         };
@@ -563,7 +561,6 @@ export function useAppShell() {
         navigate(buildSpendingRoute(gid, patch));
       } else if (range.kind === 'year') {
         const patch = {
-          spendingView: 'periods' as const,
           period: 'year' as const,
           year: range.year,
         };

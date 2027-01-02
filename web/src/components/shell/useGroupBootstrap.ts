@@ -35,7 +35,7 @@ import {
   type AppRoute,
   type LedgerViewMode,
 } from '../../lib/router';
-import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
+import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
 import { computeBackLabel, type ActiveTab, type AuthState, type NavigateFn } from './shellHelpers';
 import type { SpendingRoutePatch } from './useSpendingNavigation';
 
@@ -363,7 +363,6 @@ export function useGroupBootstrap({
         let targetExpenseId: string | null = null;
         let targetCheckpointId: string | null = null;
         let targetRecurringRuleId: string | null = null;
-        let targetSpendingView: SpendingViewMode | undefined;
         let targetPeriod: SpendingPeriod | undefined;
         let targetMonth: string | undefined;
         let targetQuarter: string | undefined;
@@ -413,12 +412,6 @@ export function useGroupBootstrap({
             canonicalRoute = currentRoute;
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
-            targetSpendingView =
-              currentRoute.tab === 'spending'
-                ? currentRoute.spendingView === 'tags'
-                  ? 'tags'
-                  : 'periods'
-                : undefined;
             targetPeriod =
               currentRoute.tab === 'spending' ? (currentRoute.period ?? 'month') : undefined;
             targetMonth =
@@ -447,9 +440,7 @@ export function useGroupBootstrap({
                 : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
-                ? targetSpendingView === 'periods' &&
-                  targetScope !== 'my_share' &&
-                  Boolean(currentRoute.involvedOnly)
+                ? targetScope !== 'my_share' && Boolean(currentRoute.involvedOnly)
                 : undefined;
             targetSharedOnly =
               currentRoute.tab === 'spending' ? Boolean(currentRoute.sharedOnly) : undefined;
@@ -499,7 +490,6 @@ export function useGroupBootstrap({
           setRecurringBackLabel('Back to Recurring');
         }
         applySpendingRoutePatch({
-          spendingView: targetSpendingView,
           period: targetPeriod,
           month: targetMonth,
           quarter: targetQuarter,

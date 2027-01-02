@@ -479,8 +479,6 @@ export function AppMainContent({
                   groupCurrency={activeGroupCurrency}
                   groupCategoryIcons={syncedGroup?.category_icons}
                   currentUserId={user.id}
-                  viewMode={spendingNav.spendingView}
-                  onChangeViewMode={spendingNav.handleChangeSpendingView}
                   period={spendingNav.spendingPeriod}
                   onChangePeriod={spendingNav.handleChangeSpendingPeriod}
                   month={spendingNav.spendingMonth}
@@ -503,7 +501,6 @@ export function AppMainContent({
                   onSelectCategory={spendingNav.handleSelectSpendingCategory}
                   onSelectTag={spendingNav.handleSelectSpendingTag}
                   onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
-                  onAutoSelectTag={spendingNav.handleAutoSelectSpendingTag}
                   onClearFilters={spendingNav.handleClearSpendingFilters}
                   onOpenExpense={(id) => nav.handleOpenExpense(id, 'spending')}
                   onOpenSettings={nav.handleOpenSettingsBackups}
