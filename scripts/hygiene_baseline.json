@@ -3,12 +3,12 @@
   "metrics": {
     "e2e_wait_for_timeout_calls": 0,
     "internal_api_prod_files": {
-      "limit": 89,
-      "reason": "Added cohesive internal/api/notifications.go for GET /api/notifications/unread and POST /api/notifications/read endpoints"
+      "limit": 90,
+      "reason": "Added cohesive internal/api/mcp_preview_update_refunds.go for preview_mutations.update_refunds and extracted mcpUpdateRefundItemProperties (#570)"
     },
     "internal_api_prod_lines": {
-      "limit": 51686,
-      "reason": "Multi-select category filtering across spending/exports/MCP (#562) plus POST /api/groups/{groupId}/expenses/ai-review handler, DTOs, metadata bounds validation, and recurring cap in existing internal/api/duplicates.go (#564) while keeping domain logic in internal/aireview/ and internal_api_prod_files at 89"
+      "limit": 52105,
+      "reason": "Added pending_refund_match reason labels/age_days and preview_mutations.update_refunds dry-run handler (#570), rebased onto origin/main (base 51686)"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

@@ -26,6 +26,7 @@ type mcpPreviewMutationsInput struct {
 	AddExpenses    []mcpAddExpenseItemInput    `json:"add_expenses,omitempty"`
 	UpdateExpenses []mcpUpdateExpenseItemInput `json:"update_expenses,omitempty"`
 	AddRefunds     []mcpAddRefundItemInput     `json:"add_refunds,omitempty"`
+	UpdateRefunds  []mcpUpdateRefundItemInput  `json:"update_refunds,omitempty"`
 }
 
 type mcpPreviewSummary struct {
@@ -58,12 +59,12 @@ func (s *server) mcpPreviewMutations(ctx context.Context, _ *mcp.CallToolRequest
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
-	totalOps := len(in.AddExpenses) + len(in.UpdateExpenses) + len(in.AddRefunds)
+	totalOps := len(in.AddExpenses) + len(in.UpdateExpenses) + len(in.AddRefunds) + len(in.UpdateRefunds)
 	if totalOps == 0 {
-		return mcpErrorResult("validation_error", "at least one item in add_expenses, update_expenses, or add_refunds is required", nil)
+		return mcpErrorResult("validation_error", "at least one item in add_expenses, update_expenses, add_refunds, or update_refunds is required", nil)
 	}
 	if totalOps > maxMCPBatchSize {
-		return mcpErrorResult("validation_error", fmt.Sprintf("total operations across add_expenses, update_expenses, and add_refunds cannot exceed %d", maxMCPBatchSize), nil)
+		return mcpErrorResult("validation_error", fmt.Sprintf("total operations across add_expenses, update_expenses, add_refunds, and update_refunds cannot exceed %d", maxMCPBatchSize), nil)
 	}
 
 	seenUpdateIDs := make(map[string]struct{}, len(in.UpdateExpenses))
@@ -79,6 +80,9 @@ func (s *server) mcpPreviewMutations(ctx context.Context, _ *mcp.CallToolRequest
 			return mcpErrorResult("validation_error", fmt.Sprintf("duplicate expense_id %q in update_expenses", id), nil)
 		}
 		seenUpdateIDs[id] = struct{}{}
+	}
+	if err := validatePreviewUpdateRefundIDs(in.UpdateRefunds); err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
 
 	gctx, err := s.loadMCPGroupContext(ctx, groupID)
@@ -129,6 +133,9 @@ func (s *server) mcpPreviewMutations(ctx context.Context, _ *mcp.CallToolRequest
 	})
 	runSection("add_refunds", len(in.AddRefunds), func(i int) map[string]any {
 		return s.previewMCPAddRefundItem(ctx, gctx.group.ID, i, in.AddRefunds[i], now)
+	})
+	runSection("update_refunds", len(in.UpdateRefunds), func(i int) map[string]any {
+		return s.previewMCPUpdateRefundItem(ctx, gctx, i, in.UpdateRefunds[i], now)
 	})
 
 	resp["summary"] = summary

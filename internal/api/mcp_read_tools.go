@@ -101,7 +101,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "check_duplicate_expenses",
 		Title:       "Check Duplicate Expenses",
-		Description: "Checks 1 to 25 candidate debits or refunds against existing SplitLedger expenses, refunds, FX originals, order/external IDs, and active recurring bill rules in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
+		Description: "Checks 1 to 25 candidate debits or refunds against existing SplitLedger expenses, refunds (including pending refunds within -3 to +60 days and date-independent order_id matches on existing refunds), FX originals, order/external IDs, and active recurring bill rules in one snapshot (ideal for receipts or statement reconciliation). Matches outside the caller's MCP visibility window are redacted to { outside_mcp_window: true }.",
 		Meta:        mcpUIToolMeta(mcpUIDuplicateCheckURI),
 		InputSchema: map[string]any{
 			"type": "object",
@@ -160,7 +160,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "preview_mutations",
 		Title:       "Preview Mutations",
-		Description: "Read-only dry-run validator for 1 to 25 combined add_expenses, update_expenses, and/or add_refunds operations. Computes exact splits, category allocation, read-only FX conversion (without writing fx_rates cache rows), duplicate warnings (force is ignored so duplicates are always reported; out-of-window matches are redacted), update diffs, post-settlement adjustment flags, and refund credits/remaining caps (each add_refunds item validates independently against the current committed refundable balance) without mutating the ledger. Out-of-window update/refund targets return outside_mcp_window with zero field leakage.",
+		Description: "Read-only dry-run validator for 1 to 25 combined add_expenses, update_expenses, add_refunds, and/or update_refunds operations. Computes exact splits, category allocation, read-only FX conversion (without writing fx_rates cache rows), duplicate warnings (force is ignored so duplicates are always reported; out-of-window matches are redacted), update diffs, post-settlement adjustment flags, and refund credits/remaining caps (each add_refunds/update_refunds item validates independently against the current committed refundable balance) without mutating the ledger. Out-of-window update/refund targets return outside_mcp_window with zero field leakage.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -197,6 +197,17 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 						"additionalProperties": false,
 					},
 					"description": "Candidate refunds to validate and preview (combined total across all arrays: 1 to 25).",
+				},
+				"update_refunds": map[string]any{
+					"type":     "array",
+					"maxItems": maxMCPBatchSize,
+					"items": map[string]any{
+						"type":                 "object",
+						"properties":           mcpUpdateRefundItemProperties(),
+						"required":             []string{"refund_id"},
+						"additionalProperties": false,
+					},
+					"description": "Candidate refund updates to validate and preview (unique refund_id values; combined total across all arrays: 1 to 25).",
 				},
 			},
 			"required":             []string{"group_id"},

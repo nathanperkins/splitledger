@@ -662,6 +662,7 @@ body { padding: 8px; }
     if (reason === 'order_id_match') return { cls: 'exact', label: 'Order ID' };
     if (reason === 'fx_original_match') return { cls: 'fx', label: 'FX Original' };
     if (reason === 'near_amount_same_merchant') return { cls: 'near', label: 'Near Amount' };
+    if (reason === 'pending_refund_match') return { cls: 'near', label: 'Pending Refund' };
     if (reason === 'exact_fingerprint') return { cls: 'exact', label: 'Exact' };
     return null;
   }
@@ -775,6 +776,7 @@ body { padding: 8px; }
     var rMeta = [];
     if (rf.refund_date) rMeta.push(rf.refund_date);
     if (rf.status) rMeta.push(rf.status);
+    if (typeof rf.age_days === 'number') rMeta.push(rf.age_days + 'd pending');
     if (rf.received_by_name) rMeta.push('Received by ' + rf.received_by_name);
     if (rMeta.length > 0) rBox.appendChild(el('div', 'entry-meta', rMeta.join(' \u00b7 ')));
     if (rf.description && rf.description !== rf.parent_payee) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -49,6 +50,7 @@ type mcpReconcileContext struct {
 	groupID           string
 	groupCurr         string
 	publicURL         string
+	now               time.Time
 	members           groupMembersData
 	win               *mcpVisibilityWindow
 	activeExpByID     map[string]sqlc.Expense
@@ -68,6 +70,7 @@ func (s *server) loadMCPReconcileContextTx(
 	groupCurr string,
 	members groupMembersData,
 	win *mcpVisibilityWindow,
+	now time.Time,
 ) (*mcpReconcileContext, error) {
 	activeExps, err := q.ListGroupActiveExpenses(ctx, group.ID)
 	if err != nil {
@@ -194,6 +197,7 @@ func (s *server) loadMCPReconcileContextTx(
 		groupID:           group.ID,
 		groupCurr:         groupCurr,
 		publicURL:         s.publicURL,
+		now:               now,
 		members:           members,
 		win:               win,
 		activeExpByID:     activeExpByID,
@@ -344,7 +348,7 @@ func (rctx *mcpReconcileContext) evaluateRefund(
 			continue
 		}
 		parent := rctx.activeExpByID[rm.ExpenseID]
-		existingMatches = append(existingMatches, map[string]any{
+		entry := map[string]any{
 			"refund_id":           rm.RefundID,
 			"expense_id":          rm.ExpenseID,
 			"parent_payee":        parent.Payee,
@@ -362,7 +366,13 @@ func (rctx *mcpReconcileContext) evaluateRefund(
 			"day_diff":            rm.DayDiff,
 			"overlap_score":       rm.OverlapScore,
 			"url":                 mcpExpenseURL(rctx.publicURL, rctx.groupID, rm.ExpenseID),
-		})
+		}
+		if rm.Status == string(ledger.RefundPending) {
+			if ageDays := computePendingRefundAgeDays(rm.RefundDate, rctx.now); ageDays != nil {
+				entry["age_days"] = *ageDays
+			}
+		}
+		existingMatches = append(existingMatches, entry)
 	}
 
 	rawParents := ledger.SuggestRefundParents(cand, rctx.reconcileExisting, ledger.DefaultMaxRefundParentCandidates)
