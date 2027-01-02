@@ -418,3 +418,111 @@ func TestMCPCheckDuplicateExpensesRefundCountHidesOutOfWindowRefund(t *testing.T
 		t.Fatalf("expected refund_count=0 (hidden settled refund excluded), got %d (%+v)", gotCount, m)
 	}
 }
+
+func TestMCPCheckDuplicateExpensesPendingRefundMatchAndPrivacy(t *testing.T) {
+	h := newMCPTestHarness(t, []string{"alex@example.com", "sam@example.com"}, nil, 30)
+	groupID := mustCreateGroup(t, h, h.alex.ID, "Household", "USD", []string{h.sam.ID})
+
+	now := time.Now().UTC()
+	today := now.Format("2006-01-02")
+	fourteenDaysAgo := now.AddDate(0, 0, -14).Format("2006-01-02")
+	oldDate := now.AddDate(0, 0, -60).Format("2006-01-02")
+	settleDate := now.AddDate(0, 0, -10).Format("2006-01-02")
+
+	// Hidden settled parent (>30d ago) with a pending refund — settle BEFORE creating visParentID
+	// so the settlement line lands cleanly at zero balance and hides hiddenParentID.
+	hiddenParentID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Secret Boutique",
+		"description":     "Hidden Gift",
+		"expense_date":    oldDate,
+		"amount_minor":    9000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	hiddenRfRec := h.apiPost(t, h.alex.ID, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", groupID, hiddenParentID), map[string]any{
+		"mode":         "proportional",
+		"amount_minor": 3000,
+		"status":       "pending",
+		"refund_date":  fourteenDaysAgo,
+		"description":  "Secret Pending Refund",
+	})
+	if hiddenRfRec.Code != http.StatusOK && hiddenRfRec.Code != http.StatusCreated {
+		t.Fatalf("create hidden pending refund: HTTP %d body=%s", hiddenRfRec.Code, hiddenRfRec.Body.String())
+	}
+	mustSettle(t, h, h.alex.ID, groupID, h.sam.ID, h.alex.ID, 4500, settleDate)
+
+	// Visible pending refund created 14 days ago.
+	visParentID := mustCreateExpense(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Nordstrom",
+		"expense_date":    fourteenDaysAgo,
+		"amount_minor":    15000,
+		"paid_by_user_id": h.alex.ID,
+		"split_mode":      "equal",
+	})
+	visRfRec := h.apiPost(t, h.alex.ID, fmt.Sprintf("/api/groups/%s/expenses/%s/refunds", groupID, visParentID), map[string]any{
+		"mode":         "proportional",
+		"amount_minor": 4500,
+		"status":       "pending",
+		"refund_date":  fourteenDaysAgo,
+		"description":  "Nordstrom coat return",
+	})
+	if visRfRec.Code != http.StatusOK && visRfRec.Code != http.StatusCreated {
+		t.Fatalf("create visible pending refund: HTTP %d body=%s", visRfRec.Code, visRfRec.Body.String())
+	}
+	visRfID := mustExtractJSONField(t, visRfRec.Body.Bytes(), "id")
+
+	res, body := h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
+		"group_id": groupID,
+		"candidates": []map[string]any{
+			{ // 0: posted 14 days after visible pending refund
+				"kind":        "refund",
+				"date":        today,
+				"amount":      "45.00",
+				"payee":       "Nordstrom",
+				"description": "Coat return credit",
+			},
+			{ // 1: matches pending refund whose parent is settled & out-of-window
+				"kind":        "refund",
+				"date":        today,
+				"amount":      "30.00",
+				"payee":       "Boutique",
+				"description": "Boutique refund",
+			},
+		},
+	})
+	if res.IsError {
+		t.Fatalf("check_duplicate_expenses failed: %+v", body)
+	}
+
+	results := body["results"].([]any)
+	r0Matches := results[0].(map[string]any)["existing_refund_matches"].([]any)
+	if len(r0Matches) != 1 {
+		t.Fatalf("r0 expected 1 existing_refund_match, got %+v", r0Matches)
+	}
+	m0 := r0Matches[0].(map[string]any)
+	if m0["refund_id"] != visRfID || m0["status"] != "pending" || m0["reason"] != "pending_refund_match" {
+		t.Fatalf("r0 match mismatch: %+v", m0)
+	}
+	if m0["reason_label"] != "Pending refund, posted 14 days later" {
+		t.Fatalf("r0 reason_label = %v, want %q", m0["reason_label"], "Pending refund, posted 14 days later")
+	}
+	ageRaw, hasAge := m0["age_days"]
+	if !hasAge || int(ageRaw.(float64)) < 13 || int(ageRaw.(float64)) > 15 {
+		t.Fatalf("r0 expected age_days ~14, got %v (present=%v)", ageRaw, hasAge)
+	}
+
+	raw := res.Content[0].Text
+	for _, secret := range []string{hiddenParentID, "Secret Boutique", "Hidden Gift", "Secret Pending Refund"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("privacy leak: response contained %q\nraw=%s", secret, raw)
+		}
+	}
+	r1Matches := results[1].(map[string]any)["existing_refund_matches"].([]any)
+	if len(r1Matches) != 1 {
+		t.Fatalf("r1 expected 1 redacted match, got %+v", r1Matches)
+	}
+	m1 := r1Matches[0].(map[string]any)
+	if len(m1) != 1 || m1["outside_mcp_window"] != true {
+		t.Fatalf("r1 expected strictly {outside_mcp_window:true}, got %+v", m1)
+	}
+}

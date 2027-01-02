@@ -202,6 +202,19 @@ func formatDuplicateReasonLabel(reason string, dayDiff int) string {
 	switch reason {
 	case ledger.DuplicateReasonOrderID:
 		return "Order ID match"
+	case ledger.DuplicateReasonPendingRefund:
+		switch {
+		case dayDiff == 0:
+			return "Pending refund, same date"
+		case dayDiff == 1:
+			return "Pending refund, posted 1 day later"
+		case dayDiff > 1:
+			return fmt.Sprintf("Pending refund, posted %d days later", dayDiff)
+		case dayDiff == -1:
+			return "Pending refund, posted 1 day earlier"
+		default:
+			return fmt.Sprintf("Pending refund, posted %d days earlier", -dayDiff)
+		}
 	case ledger.DuplicateReasonExactFingerprint:
 		return "Exact match"
 	case ledger.DuplicateReasonFXOriginalMatch:

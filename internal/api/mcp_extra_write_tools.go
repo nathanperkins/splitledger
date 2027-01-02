@@ -36,28 +36,8 @@ func (s *server) registerMCPExtraWriteTools(srv *mcp.Server) {
 					"minItems": 1,
 					"maxItems": maxMCPBatchSize,
 					"items": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"refund_id":   map[string]any{"type": "string", "description": "Refund identifier."},
-							"status":      map[string]any{"type": "string", "enum": []string{"pending", "confirmed"}, "description": "Optional updated refund status."},
-							"description": map[string]any{"type": "string", "description": "Optional updated refund description (max 200 characters)."},
-							"date":        map[string]any{"type": "string", "description": "Optional updated ISO refund date (YYYY-MM-DD)."},
-							"note":        map[string]any{"type": "string", "description": "Optional updated refund note (max 500 characters)."},
-							"amount":      map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal refund amount (e.g. \"15.00\" for USD, \"1500\" for JPY; supported for unsnapshotted proportional or custom refunds). Never pre-multiply into cents."},
-							"custom_credits": map[string]any{
-								"type": "array",
-								"items": map[string]any{
-									"type": "object",
-									"properties": map[string]any{
-										"member": map[string]any{"type": "string", "description": "Group member user_id, email, or unique display name."},
-										"amount": map[string]any{"type": []string{"string", "number"}, "description": "Decimal credit amount for this member."},
-									},
-									"required":             []string{"member", "amount"},
-									"additionalProperties": false,
-								},
-								"description": "Explicit per-member credit amounts when updating amount on a custom-mode refund.",
-							},
-						},
+						"type":                 "object",
+						"properties":           mcpUpdateRefundItemProperties(),
 						"required":             []string{"refund_id"},
 						"additionalProperties": false,
 					},

@@ -395,6 +395,153 @@ func TestSuggestRefundParentsAndExistingRefunds(t *testing.T) {
 	}
 }
 
+func TestFindMatchingExistingRefundsPendingWindowAndOrderID(t *testing.T) {
+	cand := ReconcileRefundCandidate{
+		Payee:       "REI Return",
+		Description: "REI camping tent",
+		RefundDate:  "2026-12-15",
+		AmountMinor: 12000,
+		OrderID:     "ORD-REI-99",
+	}
+
+	refunds := []ExistingRefundForMatch{
+		{
+			RefundID:    "rf-pend-14",
+			ExpenseID:   "e1",
+			Description: "REI camping tent return",
+			RefundDate:  "2026-12-01", // dayDiff = +14
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+			ParentPayee: "REI",
+		},
+		{
+			RefundID:    "rf-pend-60",
+			ExpenseID:   "e2",
+			Description: "REI camping tent",
+			RefundDate:  "2026-10-16", // dayDiff = +60 (inclusive boundary)
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-pend-61",
+			ExpenseID:   "e3",
+			Description: "REI camping tent",
+			RefundDate:  "2026-10-15", // dayDiff = +61 (excluded)
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-pend-m3",
+			ExpenseID:   "e4",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-18", // dayDiff = -3 (inclusive boundary)
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-pend-m4",
+			ExpenseID:   "e5",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-19", // dayDiff = -4 (excluded)
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-conf-10",
+			ExpenseID:   "e6",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-05", // confirmed, dayDiff = +10 (excluded)
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "confirmed",
+		},
+		{
+			RefundID:       "rf-order-conf-45",
+			ExpenseID:      "e7",
+			Description:    "Unrelated label",
+			RefundDate:     "2026-10-31", // dayDiff = +45, confirmed, matched via order_id
+			AmountMinor:    12000,
+			Currency:       "USD",
+			Status:         "confirmed",
+			ParentMetadata: map[string]string{"order_id": "ord-rei-99"},
+		},
+		{
+			RefundID:       "rf-order-pend-45",
+			ExpenseID:      "e8",
+			Description:    "Unrelated pending label",
+			RefundDate:     "2026-10-31", // dayDiff = +45, pending, matched via order_id
+			AmountMinor:    12000,
+			Currency:       "USD",
+			Status:         "pending",
+			ParentMetadata: map[string]string{"order_id": "ORD-REI-99"},
+		},
+		{
+			RefundID:    "rf-pend-wrong-curr",
+			ExpenseID:   "e9",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-14",
+			AmountMinor: 12000,
+			Currency:    "JPY",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-pend-wrong-amt",
+			ExpenseID:   "e10",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-14",
+			AmountMinor: 11999,
+			Currency:    "USD",
+			Status:      "pending",
+		},
+		{
+			RefundID:    "rf-pend-deleted",
+			ExpenseID:   "e11",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-14",
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "pending",
+			Deleted:     true,
+		},
+		{
+			RefundID:    "rf-conf-3-tie",
+			ExpenseID:   "e12",
+			Description: "REI camping tent",
+			RefundDate:  "2026-12-12", // dayDiff = +3 (ties rf-pend-m3 on absInt(dayDiff))
+			AmountMinor: 12000,
+			Currency:    "USD",
+			Status:      "confirmed",
+		},
+	}
+
+	got := FindMatchingExistingRefunds(cand, "USD", refunds, 20)
+	want := []struct {
+		id     string
+		reason string
+		diff   int
+	}{
+		{"rf-order-pend-45", DuplicateReasonOrderID, 45},
+		{"rf-order-conf-45", DuplicateReasonOrderID, 45},
+		{"rf-pend-m3", DuplicateReasonPendingRefund, -3},
+		{"rf-conf-3-tie", DuplicateReasonSimilarExpense, 3},
+		{"rf-pend-14", DuplicateReasonPendingRefund, 14},
+		{"rf-pend-60", DuplicateReasonPendingRefund, 60},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d matches (%+v), want %d", len(got), got, len(want))
+	}
+	for i, w := range want {
+		if got[i].RefundID != w.id || got[i].Reason != w.reason || got[i].DayDiff != w.diff {
+			t.Errorf("match[%d] = {id:%s reason:%s diff:%d}, want %+v", i, got[i].RefundID, got[i].Reason, got[i].DayDiff, w)
+		}
+	}
+}
+
 func TestMatchRecurringRuleHints(t *testing.T) {
 	rules := []RecurringRuleForMatch{
 		{

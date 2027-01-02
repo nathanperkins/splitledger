@@ -250,7 +250,7 @@ func (s *server) mcpCheckDuplicateExpenses(ctx context.Context, _ *mcp.CallToolR
 		if err != nil {
 			return err
 		}
-		rctx, err := s.loadMCPReconcileContextTx(ctx, q, group, groupCurr, members, win)
+		rctx, err := s.loadMCPReconcileContextTx(ctx, q, group, groupCurr, members, win, now)
 		if err != nil {
 			return err
 		}
