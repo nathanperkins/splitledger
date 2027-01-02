@@ -342,4 +342,75 @@ describe('dates year-aware short formatting and badge parts', () => {
       assert.equal(formatRollingDateRange('2027-01-02', '2027-01-02'), 'Jan 2, 2027');
     });
   });
+
+  describe('plain date fast paths', () => {
+    it('formats leap days, valid dates, and invalid dates consistently with and without Temporal', async () => {
+      const { formatDateWithYear, formatYearMonth } = await import('./dates.ts');
+      const runChecks = () => {
+        assert.equal(formatYearMonth('2024-02'), 'February 2024');
+        assert.equal(formatYearMonth('2026-12'), 'December 2026');
+        assert.equal(formatYearMonth('2026-13'), '2026-13');
+        assert.equal(formatDateWithYear('2024-02-29'), 'Feb 29, 2024');
+        assert.equal(formatDateWithYear('2000-02-29'), 'Feb 29, 2000');
+        assert.equal(formatDateWithYear('1900-02-29'), '1900-02-29');
+        assert.equal(formatDateWithYear('2025-02-29'), '2025-02-29');
+        assert.equal(formatDateWithYear('2026-02-30'), '2026-02-30');
+        assert.equal(formatDateWithYear('2026-04-31'), '2026-04-31');
+        assert.equal(formatDateWithYear('2026-00-10'), '2026-00-10');
+        assert.equal(formatDateWithYear('2026-05-00'), '2026-05-00');
+        assert.equal(formatDateWithYear('  2024-02-29  '), 'Feb 29, 2024');
+        assert.equal(formatShortDate('2024-02-29', 2024), 'Feb 29');
+        assert.equal(formatShortDate('2024-02-29', 2026), 'Feb 29, 2024');
+        assert.equal(formatShortDate('0999-05-01', 2026), 'May 1, 999');
+        assert.equal(formatShortDate('2025-02-29', 2025), '2025-02-29');
+        assert.equal(formatShortDate('2026-02-30', 2026), '2026-02-30');
+        assert.deepEqual(getDateBadgeParts('2024-02-29'), {
+          month: 'FEB',
+          day: '29',
+          year: '2024',
+          isoDate: '2024-02-29',
+        });
+        assert.deepEqual(getDateBadgeParts('2000-02-29'), {
+          month: 'FEB',
+          day: '29',
+          year: '2000',
+          isoDate: '2000-02-29',
+        });
+        assert.deepEqual(getDateBadgeParts('1900-02-29'), {
+          month: '',
+          day: '1900-02-29',
+          year: '',
+          isoDate: '',
+        });
+        assert.deepEqual(getDateBadgeParts('2025-02-29'), {
+          month: '',
+          day: '2025-02-29',
+          year: '',
+          isoDate: '',
+        });
+        assert.deepEqual(getDateBadgeParts('2026-02-30'), {
+          month: '',
+          day: '2026-02-30',
+          year: '',
+          isoDate: '',
+        });
+        assert.deepEqual(getDateBadgeParts('  2026-04-15  '), {
+          month: 'APR',
+          day: '15',
+          year: '2026',
+          isoDate: '2026-04-15',
+        });
+      };
+
+      runChecks();
+      const globalWithTemporal = globalThis as { Temporal?: unknown };
+      const savedTemporal = globalWithTemporal.Temporal;
+      globalWithTemporal.Temporal = undefined;
+      try {
+        runChecks();
+      } finally {
+        globalWithTemporal.Temporal = savedTemporal;
+      }
+    });
+  });
 });

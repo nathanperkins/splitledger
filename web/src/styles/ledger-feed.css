@@ -257,6 +257,7 @@
 
 .ledger-card {
   container: ledger-card / inline-size;
+  contain: layout style;
   min-inline-size: 0;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -268,8 +269,10 @@
     background-color 120ms ease;
 }
 
-.ledger-card:hover {
-  border-color: var(--color-accent);
+@media (hover: hover) {
+  .ledger-card:hover {
+    border-color: var(--color-accent);
+  }
 }
 
 .ledger-card-adj {

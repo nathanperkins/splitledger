@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import { getEffectiveLedgerTags } from '../../lib/ledgerTagFilter';
 import { formatSignedMinor } from '../../lib/money';
@@ -7,7 +7,6 @@ import { toggleSpendingCategory, toggleSpendingTag } from '../../lib/spending';
 import { CategoryFilterPopover } from '../ui/CategoryFilterPopover';
 import { TagFilterPopover } from '../ui/TagFilterPopover';
 import { LedgerActiveDateRangeBar, LedgerDateRangeControl } from './LedgerDateRangeControl';
-import { MAX_BULK_SELECT } from './ledgerFeedHelpers';
 
 interface LedgerFilterBarProps {
   groupId?: string;
@@ -45,15 +44,7 @@ interface LedgerFilterBarProps {
   bulkEditEnabled: boolean;
   visibleSelectableCount: number;
   selectionMode: boolean;
-  selectedCount: number;
-  selectedSettledCount: number;
-  capWarning: string;
-  bulkFeedback: string;
-  onDismissBulkFeedback: () => void;
   onToggleSelectionMode: () => void;
-  onSelectAllVisible: () => void;
-  onClearSelection: () => void;
-  onOpenBulkEdit: () => void;
   offline: boolean;
 }
 
@@ -65,7 +56,7 @@ interface ActiveLedgerChip {
   onRemove: () => void;
 }
 
-export function LedgerFilterBar({
+export const LedgerFilterBar = memo(function LedgerFilterBar({
   groupId,
   groupCategoryIcons,
   searchQuery,
@@ -96,15 +87,7 @@ export function LedgerFilterBar({
   bulkEditEnabled,
   visibleSelectableCount,
   selectionMode,
-  selectedCount,
-  selectedSettledCount,
-  capWarning,
-  bulkFeedback,
-  onDismissBulkFeedback,
   onToggleSelectionMode,
-  onSelectAllVisible,
-  onClearSelection,
-  onOpenBulkEdit,
   offline,
 }: LedgerFilterBarProps) {
   const showRightSlot = showOpenSumBadge || (bulkEditEnabled && visibleSelectableCount > 0);
@@ -230,224 +213,158 @@ export function LedgerFilterBar({
   };
 
   return (
-    <>
-      <div className="filter-bar">
-        <div ref={filterRowRef} className="filter-top-row">
-          <label htmlFor="ledger-search" className="visually-hidden">
-            Search payees, descriptions, amounts, comments, or adjustments
-          </label>
-          <input
-            id="ledger-search"
-            type="search"
-            className="input search-input"
-            placeholder="Search payees, descriptions, amounts, or comments…"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
-          <CategoryFilterPopover
-            groupId={groupId ?? null}
-            displayedCategories={availableCategories}
-            activeCategories={activeCategories}
-            excludedCategories={excludedCategories}
-            groupCategoryIcons={groupCategoryIcons}
-            onChangeCategories={onChangeCategories}
-            onUpdateCategoryFilters={onUpdateCategoryFilters}
-            controlClassName="ledger-category-control"
-            triggerClassName="ledger-category-trigger"
-            triggerId="ledger-category-filter"
-            groupAriaLabel="Select ledger categories"
-          />
-          <TagFilterPopover
-            groupId={groupId ?? null}
-            displayedTags={effectiveTags}
-            activeTags={activeTags}
-            activeUntagged={activeUntagged}
-            excludedTags={excludedTags}
-            excludedUntagged={excludedUntagged}
-            showUntaggedOption={showUntaggedOption}
-            onChangeTags={onChangeTags}
-            onSelectUntagged={onChangeUntagged}
-            onUpdateTagFilters={onUpdateTagFilters}
-            onClearTagFilter={handleClearTagFilter}
-            controlClassName=""
-            triggerClassName="ledger-tag-trigger"
-            groupAriaLabel="Select ledger tags"
-            clearFocusFallbackId="ledger-search"
-          />
-          {onChangeDateRange && (
-            <LedgerDateRangeControl
-              range={dateRange}
-              onChange={onChangeDateRange}
-              offline={offline}
-            />
-          )}
-          {onChangeLedgerView && (
-            <div className="ledger-view-toggle" role="group" aria-label="Ledger order">
-              <button
-                type="button"
-                className="ledger-view-toggle-btn"
-                aria-pressed={!isChronological}
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={() => onChangeLedgerView('grouped')}
-              >
-                By cycle
-              </button>
-              <button
-                type="button"
-                className="ledger-view-toggle-btn"
-                aria-pressed={isChronological}
-                disabled={offline}
-                title={offline ? 'Requires an internet connection' : undefined}
-                onClick={() => onChangeLedgerView('chronological')}
-              >
-                Chronological
-              </button>
-            </div>
-          )}
-        </div>
-        {activeChips.length > 0 && (
-          <div className="spending-active-filters" role="group" aria-label="Active ledger filters">
-            {activeChips.map((chip, idx) => (
-              <button
-                key={chip.key}
-                ref={(el) => {
-                  pillRefs.current[idx] = el;
-                }}
-                type="button"
-                className={`spending-active-pill${chip.exclude ? ' spending-active-pill-exclude' : ''}`}
-                aria-label={chip.removeLabel}
-                onClick={() => {
-                  pendingFocusIndexRef.current = idx;
-                  chip.onRemove();
-                }}
-              >
-                <span className="spending-active-pill-text">{chip.label}</span>
-                <span className="spending-active-pill-x" aria-hidden="true">
-                  ×
-                </span>
-              </button>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm spending-clear-filters-btn"
-              onClick={() => {
-                pendingFocusRowRef.current = true;
-                handleClearCategoryAndTagFilters();
-              }}
-            >
-              Clear filters
-            </button>
-          </div>
-        )}
-        {onChangeDateRange && dateRange.kind !== 'all' && (
-          <LedgerActiveDateRangeBar
+    <div className="filter-bar">
+      <div ref={filterRowRef} className="filter-top-row">
+        <label htmlFor="ledger-search" className="visually-hidden">
+          Search payees, descriptions, amounts, comments, or adjustments
+        </label>
+        <input
+          id="ledger-search"
+          type="search"
+          className="input search-input"
+          placeholder="Search payees, descriptions, amounts, or comments…"
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+        />
+        <CategoryFilterPopover
+          groupId={groupId ?? null}
+          displayedCategories={availableCategories}
+          activeCategories={activeCategories}
+          excludedCategories={excludedCategories}
+          groupCategoryIcons={groupCategoryIcons}
+          onChangeCategories={onChangeCategories}
+          onUpdateCategoryFilters={onUpdateCategoryFilters}
+          controlClassName="ledger-category-control"
+          triggerClassName="ledger-category-trigger"
+          triggerId="ledger-category-filter"
+          groupAriaLabel="Select ledger categories"
+        />
+        <TagFilterPopover
+          groupId={groupId ?? null}
+          displayedTags={effectiveTags}
+          activeTags={activeTags}
+          activeUntagged={activeUntagged}
+          excludedTags={excludedTags}
+          excludedUntagged={excludedUntagged}
+          showUntaggedOption={showUntaggedOption}
+          onChangeTags={onChangeTags}
+          onSelectUntagged={onChangeUntagged}
+          onUpdateTagFilters={onUpdateTagFilters}
+          onClearTagFilter={handleClearTagFilter}
+          controlClassName=""
+          triggerClassName="ledger-tag-trigger"
+          groupAriaLabel="Select ledger tags"
+          clearFocusFallbackId="ledger-search"
+        />
+        {onChangeDateRange && (
+          <LedgerDateRangeControl
             range={dateRange}
             onChange={onChangeDateRange}
-            onOpenInSpending={onOpenDateRangeInSpending}
             offline={offline}
           />
         )}
-        {showRightSlot && (
-          <div className="tag-row">
-            <div className="tag-row-right">
-              {showOpenSumBadge && (
-                <span className="open-sum-badge tabular">
-                  Open sum:{' '}
-                  <span
-                    className={
-                      openCycleNetMinor > 0
-                        ? 'tone-pos'
-                        : openCycleNetMinor < 0
-                          ? 'tone-neg'
-                          : undefined
-                    }
-                  >
-                    {formatSignedMinor(openCycleNetMinor, groupCurrency)}
-                  </span>{' '}
-                  {sumMatches ? '✓ matches balance' : '≠ check balance'}
-                </span>
-              )}
-              {bulkEditEnabled && visibleSelectableCount > 0 && (
-                <button
-                  type="button"
-                  className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
-                  aria-pressed={selectionMode}
-                  disabled={offline && !selectionMode}
-                  title={offline && !selectionMode ? 'Requires an internet connection' : undefined}
-                  onClick={onToggleSelectionMode}
-                >
-                  {selectionMode ? 'Done' : 'Select'}
-                </button>
-              )}
-            </div>
+        {onChangeLedgerView && (
+          <div className="ledger-view-toggle" role="group" aria-label="Ledger order">
+            <button
+              type="button"
+              className="ledger-view-toggle-btn"
+              aria-pressed={!isChronological}
+              disabled={offline}
+              title={offline ? 'Requires an internet connection' : undefined}
+              onClick={() => onChangeLedgerView('grouped')}
+            >
+              By cycle
+            </button>
+            <button
+              type="button"
+              className="ledger-view-toggle-btn"
+              aria-pressed={isChronological}
+              disabled={offline}
+              title={offline ? 'Requires an internet connection' : undefined}
+              onClick={() => onChangeLedgerView('chronological')}
+            >
+              Chronological
+            </button>
           </div>
         )}
       </div>
-
-      {bulkFeedback && !selectionMode && (
-        <div className="bulk-feedback-banner" role="status">
-          <span>{bulkFeedback}</span>
+      {activeChips.length > 0 && (
+        <div className="spending-active-filters" role="group" aria-label="Active ledger filters">
+          {activeChips.map((chip, idx) => (
+            <button
+              key={chip.key}
+              ref={(el) => {
+                pillRefs.current[idx] = el;
+              }}
+              type="button"
+              className={`spending-active-pill${chip.exclude ? ' spending-active-pill-exclude' : ''}`}
+              aria-label={chip.removeLabel}
+              onClick={() => {
+                pendingFocusIndexRef.current = idx;
+                chip.onRemove();
+              }}
+            >
+              <span className="spending-active-pill-text">{chip.label}</span>
+              <span className="spending-active-pill-x" aria-hidden="true">
+                ×
+              </span>
+            </button>
+          ))}
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            aria-label="Dismiss bulk edit status"
-            onClick={onDismissBulkFeedback}
+            className="btn btn-sm spending-clear-filters-btn"
+            onClick={() => {
+              pendingFocusRowRef.current = true;
+              handleClearCategoryAndTagFilters();
+            }}
           >
-            Dismiss
+            Clear filters
           </button>
         </div>
       )}
-
-      {selectionMode && bulkEditEnabled && (
-        <div className="bulk-action-bar" role="region" aria-label="Bulk edit selection">
-          <div className="bulk-action-bar-info">
-            <span className="bulk-action-count tabular">
-              <strong>{selectedCount}</strong> selected
-              {selectedSettledCount > 0 && (
-                <span className="muted"> (incl. {selectedSettledCount} settled)</span>
-              )}
-            </span>
-            {capWarning && (
-              <span className="bulk-cap-warning" role="alert">
-                {capWarning}
+      {onChangeDateRange && dateRange.kind !== 'all' && (
+        <LedgerActiveDateRangeBar
+          range={dateRange}
+          onChange={onChangeDateRange}
+          onOpenInSpending={onOpenDateRangeInSpending}
+          offline={offline}
+        />
+      )}
+      {showRightSlot && (
+        <div className="tag-row">
+          <div className="tag-row-right">
+            {showOpenSumBadge && (
+              <span className="open-sum-badge tabular">
+                Open sum:{' '}
+                <span
+                  className={
+                    openCycleNetMinor > 0
+                      ? 'tone-pos'
+                      : openCycleNetMinor < 0
+                        ? 'tone-neg'
+                        : undefined
+                  }
+                >
+                  {formatSignedMinor(openCycleNetMinor, groupCurrency)}
+                </span>{' '}
+                {sumMatches ? '✓ matches balance' : '≠ check balance'}
               </span>
             )}
-          </div>
-          <div className="bulk-action-bar-buttons">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={visibleSelectableCount === 0}
-              onClick={onSelectAllVisible}
-            >
-              {visibleSelectableCount > MAX_BULK_SELECT
-                ? `Select first ${MAX_BULK_SELECT}`
-                : `Select all (${visibleSelectableCount})`}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={selectedCount === 0}
-              onClick={onClearSelection}
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={offline || selectedCount === 0}
-              title={offline ? 'Requires an internet connection' : undefined}
-              onClick={onOpenBulkEdit}
-            >
-              Bulk edit
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onToggleSelectionMode}>
-              Cancel
-            </button>
+            {bulkEditEnabled && visibleSelectableCount > 0 && (
+              <button
+                type="button"
+                className={`btn btn-sm bulk-select-toggle${selectionMode ? ' is-active' : ''}`}
+                aria-pressed={selectionMode}
+                disabled={offline && !selectionMode}
+                title={offline && !selectionMode ? 'Requires an internet connection' : undefined}
+                onClick={onToggleSelectionMode}
+              >
+                {selectionMode ? 'Done' : 'Select'}
+              </button>
+            )}
           </div>
         </div>
       )}
-    </>
+    </div>
   );
-}
+});

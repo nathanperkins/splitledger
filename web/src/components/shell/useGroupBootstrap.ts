@@ -9,6 +9,7 @@ import {
   type UserDTO,
 } from '../../api/client';
 import { currentYear, currentYearMonth, currentYearQuarter, todayPlainDate } from '../../lib/dates';
+import { clearAllBulkSelectionDrafts } from '../../lib/bulkSelectionDraft';
 import { clearAllExpenseDrafts } from '../../lib/expenseDraft';
 import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import {
@@ -208,6 +209,7 @@ export function useGroupBootstrap({
           setOfflineRetrying(false);
           clearOfflineSnapshot();
           clearAllExpenseDrafts();
+          clearAllBulkSelectionDrafts();
           clearOtherUsersOfflineExpenseCaches(null);
           setAuth({
             kind: 'signed_out',
@@ -286,6 +288,7 @@ export function useGroupBootstrap({
       resetLiveRefreshForAuthChange();
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
+      clearAllBulkSelectionDrafts();
       if (currentUserIdRef.current) {
         clearUserOfflineExpenseCache(currentUserIdRef.current);
       } else {
@@ -600,6 +603,7 @@ export function useGroupBootstrap({
       setSharedReceiptFiles(undefined);
       clearOfflineSnapshot();
       clearAllExpenseDrafts();
+      clearAllBulkSelectionDrafts();
       clearOtherUsersLocalDrafts(switched.id);
       clearOtherUsersOfflineExpenseCaches(switched.id);
       setOfflineSnapshotSavedAt(null);
@@ -661,6 +665,7 @@ export function useGroupBootstrap({
     clearShareIntake();
     clearOfflineSnapshot();
     clearAllExpenseDrafts();
+    clearAllBulkSelectionDrafts();
     setOfflineSnapshotSavedAt(null);
     setInviteToken(null);
     clearPendingRoute();

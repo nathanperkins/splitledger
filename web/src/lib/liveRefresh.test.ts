@@ -225,24 +225,30 @@ describe('createRevalidationThrottle', () => {
 });
 
 describe('live refresh deferral helpers', () => {
-  it('defers updates while any dialog or inline editor is active', () => {
+  it('defers updates while any dialog, inline editor, or bulk selection is active', () => {
     assert.equal(shouldDeferLiveRefresh(false, false), false);
+    assert.equal(shouldDeferLiveRefresh(false, false, false), false);
     assert.equal(shouldDeferLiveRefresh(true, false), true);
     assert.equal(shouldDeferLiveRefresh(false, true), true);
-    assert.equal(shouldDeferLiveRefresh(true, true), true);
+    assert.equal(shouldDeferLiveRefresh(false, false, true), true);
+    assert.equal(shouldDeferLiveRefresh(true, true, true), true);
   });
 
-  it('flushes deferred updates once dialogs and inline editors close', () => {
+  it('flushes deferred updates once dialogs, inline editors, and bulk selection close', () => {
     assert.equal(shouldFlushPendingRefresh(false, false, false), false);
     assert.equal(shouldFlushPendingRefresh(true, true, false), false);
     assert.equal(shouldFlushPendingRefresh(true, false, true), false);
+    assert.equal(shouldFlushPendingRefresh(true, false, false, true), false);
+    assert.equal(shouldFlushPendingRefresh(true, false, false, false), true);
     assert.equal(shouldFlushPendingRefresh(true, false, false), true);
   });
 
-  it('triggers speculative focus revalidation only when no dialog or inline edit is open', () => {
+  it('triggers speculative focus revalidation only when no dialog, inline edit, or bulk selection is open', () => {
     assert.equal(shouldTriggerFocusRevalidation(false, false), true);
+    assert.equal(shouldTriggerFocusRevalidation(false, false, false), true);
     assert.equal(shouldTriggerFocusRevalidation(true, false), false);
     assert.equal(shouldTriggerFocusRevalidation(false, true), false);
-    assert.equal(shouldTriggerFocusRevalidation(true, true), false);
+    assert.equal(shouldTriggerFocusRevalidation(false, false, true), false);
+    assert.equal(shouldTriggerFocusRevalidation(true, true, true), false);
   });
 });

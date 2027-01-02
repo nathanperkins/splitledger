@@ -96,7 +96,7 @@ export function GroupedLedgerView({
         resolveAvatarUser={cardCtx.resolveAvatarUser}
         isChronological={cardCtx.isChronological}
         selectionMode={cardCtx.selectionMode}
-        selectedIds={cardCtx.selectedIds}
+        isSelected={cardCtx.selectionMode && cardCtx.selectedIds.has(entry.item.id)}
         offline={cardCtx.offline}
         onToggleSelectExpense={cardCtx.onToggleSelectExpense}
         onOpenExpense={cardCtx.onOpenExpense}
@@ -306,7 +306,10 @@ export function GroupedLedgerView({
                                   resolveAvatarUser={cardCtx.resolveAvatarUser}
                                   isChronological={cardCtx.isChronological}
                                   selectionMode={cardCtx.selectionMode}
-                                  selectedIds={cardCtx.selectedIds}
+                                  isSelected={
+                                    cardCtx.selectionMode &&
+                                    cardCtx.selectedIds.has(entry.item.expense_id)
+                                  }
                                   onToggleSelectExpense={cardCtx.onToggleSelectExpense}
                                   onOpenExpense={cardCtx.onOpenExpense}
                                 />
@@ -369,7 +372,10 @@ export function GroupedLedgerView({
                               resolveAvatarUser={cardCtx.resolveAvatarUser}
                               isChronological={cardCtx.isChronological}
                               selectionMode={cardCtx.selectionMode}
-                              selectedIds={cardCtx.selectedIds}
+                              isSelected={
+                                cardCtx.selectionMode &&
+                                cardCtx.selectedIds.has(entry.item.expense_id)
+                              }
                               onToggleSelectExpense={cardCtx.onToggleSelectExpense}
                               onOpenExpense={cardCtx.onOpenExpense}
                             />

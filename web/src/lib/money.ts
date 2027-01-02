@@ -60,6 +60,8 @@ export function currencySymbol(currency?: string): string {
   }
 }
 
+const US_INTEGER_FORMAT = new Intl.NumberFormat('en-US');
+
 export function formatMinor(minor: number, currency = 'USD'): string {
   const trunc = Math.trunc(minor);
   const neg = trunc < 0;
@@ -67,12 +69,12 @@ export function formatMinor(minor: number, currency = 'USD'): string {
   const exp = currencyExponent(currency);
   const symbol = currencySymbol(currency);
   if (exp === 0) {
-    return `${neg ? '-' : ''}${symbol}${abs.toLocaleString('en-US')}`;
+    return `${neg ? '-' : ''}${symbol}${US_INTEGER_FORMAT.format(abs)}`;
   }
   const scale = 10 ** exp;
   const whole = Math.floor(abs / scale);
   const rem = abs % scale;
-  return `${neg ? '-' : ''}${symbol}${whole.toLocaleString('en-US')}.${String(rem).padStart(exp, '0')}`;
+  return `${neg ? '-' : ''}${symbol}${US_INTEGER_FORMAT.format(whole)}.${String(rem).padStart(exp, '0')}`;
 }
 
 export function formatSignedMinor(minor: number, currency = 'USD'): string {

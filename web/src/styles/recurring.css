@@ -13,70 +13,110 @@
   border: 1px dashed var(--color-border);
 }
 
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .date-badge {
-  opacity: 0.86;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
-  font-weight: 550;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
-  .card-title-row
-  > span:first-child {
-  opacity: 0.72;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
-  .card-title-row
-  .card-meta {
-  color: var(--color-text);
-  opacity: 0.92;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
-  .card-left
-  > .card-meta,
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-ledger-verb,
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
-  .card-ledger-status {
-  opacity: 0.9;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge-accent {
-  font-weight: 500;
-  opacity: 0.88;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
-  .badge:where(:not(.badge-accent)) {
-  background-color: transparent;
-  border-color: var(--color-border);
-  color: var(--color-muted);
-  font-weight: 500;
-  opacity: 0.88;
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .user-avatar {
-  opacity: 0.68;
-  filter: grayscale(0.5);
-}
-
-.ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
-  font-weight: 600;
-  opacity: 0.9;
-}
-
-.ledger-card.ledger-card-recurring:hover,
 .ledger-card.ledger-card-recurring:has(:focus-visible) {
   background-color: var(--color-surface);
   border-color: var(--color-accent);
   border-style: solid;
 }
 
-.ledger-card.ledger-card-recurring:is(:hover, :has(:focus-visible)) .card-amount {
+.ledger-card.ledger-card-recurring:has(:focus-visible) .card-amount {
   color: var(--color-text);
   font-weight: 750;
+}
+
+@media (hover: hover) {
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .date-badge {
+    opacity: 0.86;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-title-row {
+    font-weight: 550;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+    .card-title-row
+    > span:first-child {
+    opacity: 0.72;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+    .card-title-row
+    .card-meta {
+    color: var(--color-text);
+    opacity: 0.92;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+    :is(.card-left > .card-meta, .card-ledger-verb, .card-ledger-status) {
+    opacity: 0.9;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .badge-accent {
+    font-weight: 500;
+    opacity: 0.88;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible)))
+    .badge:where(:not(.badge-accent)) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    font-weight: 500;
+    opacity: 0.88;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .user-avatar {
+    opacity: 0.68;
+    filter: grayscale(0.5);
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:hover):not(:has(:focus-visible))) .card-amount {
+    font-weight: 600;
+    opacity: 0.9;
+  }
+  .ledger-card.ledger-card-recurring:hover {
+    background-color: var(--color-surface);
+    border-color: var(--color-accent);
+    border-style: solid;
+  }
+  .ledger-card.ledger-card-recurring:hover .card-amount {
+    color: var(--color-text);
+    font-weight: 750;
+  }
+}
+
+@media (hover: none) {
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .date-badge {
+    opacity: 0.86;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .card-title-row {
+    font-weight: 550;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible)))
+    .card-title-row
+    > span:first-child {
+    opacity: 0.72;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .card-title-row .card-meta {
+    color: var(--color-text);
+    opacity: 0.92;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible)))
+    :is(.card-left > .card-meta, .card-ledger-verb, .card-ledger-status) {
+    opacity: 0.9;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .badge-accent {
+    font-weight: 500;
+    opacity: 0.88;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible)))
+    .badge:where(:not(.badge-accent)) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    font-weight: 500;
+    opacity: 0.88;
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .user-avatar {
+    opacity: 0.68;
+    filter: grayscale(0.5);
+  }
+  .ledger-card.ledger-card-recurring:where(:not(:has(:focus-visible))) .card-amount {
+    font-weight: 600;
+    opacity: 0.9;
+  }
 }
 
 .recurring-due-panel {

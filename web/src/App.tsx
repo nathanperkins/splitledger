@@ -71,6 +71,7 @@ export function App() {
     bumpRefresh,
     bumpMutationRefresh,
     setInlineEditActive,
+    setBulkSelectionActive,
     pendingLiveUpdate,
     setPendingLiveUpdate,
     topOpenDialog,
@@ -385,6 +386,7 @@ export function App() {
         onBumpMutationRefresh={bumpMutationRefresh}
         onBumpImportDrafts={bumpImportDrafts}
         onInlineEditChange={setInlineEditActive}
+        onBulkSelectionModeChange={setBulkSelectionActive}
       />
 
       <AppDialogs

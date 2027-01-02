@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   formatEventDateTime,
   formatEventDateWithYear,
@@ -8,7 +9,13 @@ import {
   todayPlainDate,
 } from '../../lib/dates';
 
-export function DateBadge({ date, rangeStart }: { date: string; rangeStart?: string }) {
+export const DateBadge = memo(function DateBadge({
+  date,
+  rangeStart,
+}: {
+  date: string;
+  rangeStart?: string;
+}) {
   const trimmedDate = date.trim();
   const { month, day, year, isoDate } = getDateBadgeParts(trimmedDate);
   const currentYearStr = todayPlainDate().slice(0, 4);
@@ -43,9 +50,9 @@ export function DateBadge({ date, rangeStart }: { date: string; rangeStart?: str
       )}
     </time>
   );
-}
+});
 
-export function MonthDivider({ yearMonth }: { yearMonth: string }) {
+export const MonthDivider = memo(function MonthDivider({ yearMonth }: { yearMonth: string }) {
   if (!yearMonth) {
     return null;
   }
@@ -55,4 +62,4 @@ export function MonthDivider({ yearMonth }: { yearMonth: string }) {
       {label}
     </div>
   );
-}
+});

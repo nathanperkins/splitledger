@@ -137,6 +137,7 @@ export function useAppShell() {
     authLost,
     setAuthLost,
     setInlineEditActive,
+    setBulkSelectionActive,
     pendingLiveUpdate,
     setPendingLiveUpdate,
     topOpenDialog,
@@ -330,6 +331,7 @@ export function useAppShell() {
       resetLedgerDataState();
       setPendingLiveUpdate(false);
       setInlineEditActive(false);
+      setBulkSelectionActive(false);
     },
     [
       clearLocalDraftReviews,
@@ -339,6 +341,7 @@ export function useAppShell() {
       resetLedgerDataState,
       resetSecondaryDataState,
       resetSpendingFilters,
+      setBulkSelectionActive,
       setInlineEditActive,
       setPendingLiveUpdate,
       setSharedReceiptFiles,
@@ -686,6 +689,7 @@ export function useAppShell() {
     bumpRefresh,
     bumpMutationRefresh,
     setInlineEditActive,
+    setBulkSelectionActive,
     pendingLiveUpdate,
     setPendingLiveUpdate,
     topOpenDialog,

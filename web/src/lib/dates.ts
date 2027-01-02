@@ -125,10 +125,85 @@ export function shiftYearMonth(ym: string, deltaMonths: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 }
 
+const SHORT_MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const LONG_MONTH_LABELS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+const PLAIN_YEAR_MONTH_RE = /^(\d{4})-(\d{2})$/;
+const PLAIN_DATE_PARTS_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function daysInCalendarMonth(year: number, month: number): number {
+  switch (month) {
+    case 2:
+      return isLeapYear(year) ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
+function parseValidPlainDate(
+  trimmed: string,
+): { year: number; month: number; day: number; yearStr: string; isoDate: string } | null {
+  const match = PLAIN_DATE_PARTS_RE.exec(trimmed);
+  if (!match?.[1] || !match[2] || !match[3]) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInCalendarMonth(year, month)) {
+    return null;
+  }
+  return { year, month, day, yearStr: match[1], isoDate: trimmed };
+}
+
 export function formatYearMonth(ym: string): string {
   const trimmed = ym.trim();
   if (!trimmed) {
     return '';
+  }
+  const ymMatch = PLAIN_YEAR_MONTH_RE.exec(trimmed);
+  if (ymMatch?.[1] && ymMatch[2]) {
+    const year = Number(ymMatch[1]);
+    const month = Number(ymMatch[2]);
+    if (year >= 1000 && month >= 1 && month <= 12) {
+      return `${LONG_MONTH_LABELS[month - 1]} ${year}`;
+    }
   }
   const temporal = getTemporal();
   if (temporal) {
@@ -253,6 +328,11 @@ export function formatShortDate(isoDate: string, referenceYear?: number): string
     return '';
   }
   const refYear = referenceYear ?? Number(todayPlainDate().slice(0, 4));
+  const plainParts = parseValidPlainDate(trimmed);
+  if (plainParts && plainParts.year >= 1000) {
+    const label = `${SHORT_MONTH_LABELS[plainParts.month - 1]} ${plainParts.day}`;
+    return plainParts.year !== refYear ? `${label}, ${plainParts.year}` : label;
+  }
   const temporal = getTemporal();
   if (temporal) {
     try {
@@ -289,6 +369,10 @@ export function formatDateWithYear(isoDate: string): string {
   const trimmed = isoDate.trim();
   if (!trimmed) {
     return '';
+  }
+  const plainParts = parseValidPlainDate(trimmed);
+  if (plainParts && plainParts.year >= 1000) {
+    return `${SHORT_MONTH_LABELS[plainParts.month - 1]} ${plainParts.day}, ${plainParts.year}`;
   }
   const temporal = getTemporal();
   if (temporal) {
@@ -606,7 +690,17 @@ export function getDateBadgeParts(rfc3339OrDate: string): {
   year: string;
   isoDate: string;
 } {
-  const plain = resolvePlainDate(rfc3339OrDate);
+  const trimmed = rfc3339OrDate.trim();
+  const plainParts = parseValidPlainDate(trimmed);
+  if (plainParts && plainParts.year >= 1000) {
+    return {
+      month: SHORT_MONTHS[plainParts.month - 1] ?? '',
+      day: String(plainParts.day),
+      year: plainParts.yearStr,
+      isoDate: plainParts.isoDate,
+    };
+  }
+  const plain = resolvePlainDate(trimmed);
   if (plain) {
     const monthIdx = plain.month - 1;
     return {
@@ -616,7 +710,6 @@ export function getDateBadgeParts(rfc3339OrDate: string): {
       isoDate: plain.toString().slice(0, 10),
     };
   }
-  const trimmed = rfc3339OrDate.trim();
   let candidateISO = '';
   const epochMs = parseInstantEpochMs(trimmed);
   if (epochMs !== null) {

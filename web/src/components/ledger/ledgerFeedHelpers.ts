@@ -13,8 +13,6 @@ import type {
 import { getEventYearMonth } from '../../lib/dates';
 import { formatMinor } from '../../lib/money';
 
-export const MAX_BULK_SELECT = 200;
-
 export type OpenTimelineEntry =
   | { kind: 'expense'; date: string; createdAt: string; item: OpenExpenseSummaryDTO }
   | { kind: 'refund'; date: string; createdAt: string; item: RefundDTO };

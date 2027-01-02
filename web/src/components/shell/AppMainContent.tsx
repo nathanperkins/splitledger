@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type {
   ExpenseDetailDTO,
   GroupDetailDTO,
@@ -115,6 +115,7 @@ interface AppMainContentProps {
   onBumpMutationRefresh: () => void;
   onBumpImportDrafts: () => void;
   onInlineEditChange: (active: boolean) => void;
+  onBulkSelectionModeChange: (active: boolean) => void;
 }
 
 export function AppMainContent({
@@ -167,11 +168,15 @@ export function AppMainContent({
   onBumpMutationRefresh,
   onBumpImportDrafts,
   onInlineEditChange,
+  onBulkSelectionModeChange,
 }: AppMainContentProps) {
   const { groupSuggestions, spending, spendingLoading, spendingError, recurringLoading } =
     secondaryData;
-  const { knownTags, knownCategories } = ledgerData;
+  const { knownTags, knownCategories, setShowSettled } = ledgerData;
   const hasSyncedGroup = Boolean(syncedGroup);
+  const handleEnsureSettledVisible = useCallback(() => {
+    setShowSettled(true);
+  }, [setShowSettled]);
 
   const textSuggestions = useMemo(
     () => resolveTextSuggestions(syncedGroup?.id, groupSuggestions, syncedLedger),
@@ -467,6 +472,8 @@ export function AppMainContent({
                   onOpenRecurring={(rid, opts) =>
                     nav.handleOpenRecurring(rid, { ...opts, origin: 'ledger' })
                   }
+                  onSelectionModeChange={onBulkSelectionModeChange}
+                  onEnsureSettledVisible={handleEnsureSettledVisible}
                   offline={isOffline}
                 />
               ) : (

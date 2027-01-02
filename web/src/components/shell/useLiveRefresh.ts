@@ -51,6 +51,9 @@ export function useLiveRefresh({
   const [inlineEditActive, setInlineEditActive] = useState(false);
   const inlineEditActiveRef = useRef(inlineEditActive);
   inlineEditActiveRef.current = inlineEditActive;
+  const [bulkSelectionActive, setBulkSelectionActive] = useState(false);
+  const bulkSelectionActiveRef = useRef(bulkSelectionActive);
+  bulkSelectionActiveRef.current = bulkSelectionActive;
   const [pendingLiveUpdate, setPendingLiveUpdate] = useState(false);
   const lastSeenGroupRevRef = useRef<SSETrackedState>({
     groupId: '',
@@ -77,7 +80,13 @@ export function useLiveRefresh({
   const requestLiveRefresh = useCallback(
     (opts?: { fromEchoSource?: boolean }) => {
       const dialogOpen = readTopOpenDialog() !== null;
-      if (shouldDeferLiveRefresh(dialogOpen, inlineEditActiveRef.current)) {
+      if (
+        shouldDeferLiveRefresh(
+          dialogOpen,
+          inlineEditActiveRef.current,
+          bulkSelectionActiveRef.current,
+        )
+      ) {
         if (opts?.fromEchoSource && Date.now() < pendingLocalMutationUntilRef.current) {
           return;
         }
@@ -109,6 +118,7 @@ export function useLiveRefresh({
     lastSeenGroupRevRef.current = { groupId: '', rev: null, epoch: null };
     setPendingLiveUpdate(false);
     setInlineEditActive(false);
+    setBulkSelectionActive(false);
   }, [closeActiveEventSource]);
 
   // Track open native <dialog> elements via ModalDialog notifications.
@@ -125,12 +135,25 @@ export function useLiveRefresh({
     };
   }, [readTopOpenDialog]);
 
-  // Auto-apply deferred live updates once all dialogs and inline editors close.
+  // Auto-apply deferred live updates once all dialogs, inline editors, and bulk selection close.
   useEffect(() => {
-    if (shouldFlushPendingRefresh(pendingLiveUpdate, hasOpenDialog, inlineEditActive)) {
+    if (
+      shouldFlushPendingRefresh(
+        pendingLiveUpdate,
+        hasOpenDialog,
+        inlineEditActive,
+        bulkSelectionActive,
+      )
+    ) {
       applyLiveRefreshNow();
     }
-  }, [pendingLiveUpdate, hasOpenDialog, inlineEditActive, applyLiveRefreshNow]);
+  }, [
+    pendingLiveUpdate,
+    hasOpenDialog,
+    inlineEditActive,
+    bulkSelectionActive,
+    applyLiveRefreshNow,
+  ]);
 
   // Pause SSE while hidden and revalidate on visibilitychange/focus (throttled).
   useEffect(() => {
@@ -151,7 +174,11 @@ export function useLiveRefresh({
         return;
       }
       if (
-        !shouldTriggerFocusRevalidation(readTopOpenDialog() !== null, inlineEditActiveRef.current)
+        !shouldTriggerFocusRevalidation(
+          readTopOpenDialog() !== null,
+          inlineEditActiveRef.current,
+          bulkSelectionActiveRef.current,
+        )
       ) {
         return;
       }
@@ -406,6 +433,7 @@ export function useLiveRefresh({
     setAuthLost,
     inlineEditActive,
     setInlineEditActive,
+    setBulkSelectionActive,
     pendingLiveUpdate,
     setPendingLiveUpdate,
     topOpenDialog,

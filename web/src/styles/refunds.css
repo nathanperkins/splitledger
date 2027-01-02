@@ -15,111 +15,21 @@
   opacity: 1;
 }
 
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .date-badge {
-  opacity: 0.86;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-title-row {
-  font-weight: 550;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-title-row
-  > span:first-child {
-  opacity: 0.72;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-title-row
-  .card-meta {
-  color: var(--color-text);
-  opacity: 0.92;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-left
-  > .card-meta,
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-ledger-verb,
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-payment-arrow,
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .refund-card-footer
-  .card-meta {
-  opacity: 0.9;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .badge {
-  background-color: transparent;
-  border-color: var(--color-border);
-  color: var(--color-muted);
-  font-weight: 500;
-  opacity: 0.88;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .user-avatar {
-  opacity: 0.68;
-  filter: grayscale(0.5);
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-amount {
-  color: var(--color-muted);
-  font-weight: 600;
-  opacity: 0.9;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .reaction-pill:where(:not([aria-pressed='true'])) {
-  background-color: transparent;
-  border-color: var(--color-border);
-  color: var(--color-muted);
-  opacity: 0.88;
-}
-
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):hover,
-.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):has(:focus-visible) {
-  background-color: var(--color-surface);
-  border-color: var(--color-accent);
-  border-style: solid;
-}
-
 .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal).ledger-card-selected {
   background-color: var(--color-accent-soft);
   border-color: var(--color-accent);
   border-style: solid;
 }
 
+.ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):has(:focus-visible):not(
+    .ledger-card-selected
+  ) {
+  background-color: var(--color-surface);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
 .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):is(
-    :hover,
     :has(:focus-visible),
     .ledger-card-selected
   )
@@ -135,85 +45,7 @@
   border-style: dashed;
 }
 
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .date-badge {
-  opacity: 0.86;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-title-row {
-  font-weight: 550;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-title-row
-  > span:first-child {
-  opacity: 0.72;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-left
-  > .card-meta,
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-ledger-verb,
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .refund-card-footer
-  .card-meta {
-  opacity: 0.9;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .badge:where(:not(.badge-warn)) {
-  background-color: transparent;
-  border-color: var(--color-border);
-  color: var(--color-muted);
-  font-weight: 500;
-  opacity: 0.88;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .badge-warn {
-  background-color: var(--color-warn-bg);
-  border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
-  color: var(--color-warn-fg);
-  font-weight: 550;
-  opacity: 0.92;
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .user-avatar {
-  opacity: 0.68;
-  filter: grayscale(0.5);
-}
-
-.ledger-card.ledger-card-refund-pending:where(
-    :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
-  )
-  .card-amount {
-  font-weight: 600;
-  opacity: 0.9;
-}
-
-.ledger-card.ledger-card-refund-pending:hover,
-.ledger-card.ledger-card-refund-pending:has(:focus-visible) {
+.ledger-card.ledger-card-refund-pending:has(:focus-visible):not(.ledger-card-selected) {
   background-color: var(--color-surface);
   border-color: var(--color-accent);
   border-style: solid;
@@ -225,10 +57,274 @@
   border-style: solid;
 }
 
-.ledger-card.ledger-card-refund-pending:is(:hover, :has(:focus-visible), .ledger-card-selected)
+.ledger-card.ledger-card-refund-pending:is(:has(:focus-visible), .ledger-card-selected)
   .card-amount {
   color: var(--color-text);
   font-weight: 750;
+}
+
+@media (hover: hover) {
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .date-badge,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .date-badge {
+    opacity: 0.86;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row {
+    font-weight: 550;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row
+    > span:first-child,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row
+    > span:first-child {
+    opacity: 0.72;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row
+    .card-meta {
+    color: var(--color-text);
+    opacity: 0.92;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    :is(
+      .card-left > .card-meta,
+      .card-ledger-verb,
+      .card-payment-arrow,
+      .refund-card-footer .card-meta
+    ),
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    :is(.card-left > .card-meta, .card-ledger-verb, .refund-card-footer .card-meta) {
+    opacity: 0.9;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge:where(:not(.badge-warn)) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    font-weight: 500;
+    opacity: 0.88;
+  }
+
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge-warn {
+    background-color: var(--color-warn-bg);
+    border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+    color: var(--color-warn-fg);
+    font-weight: 550;
+    opacity: 0.92;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .user-avatar,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .user-avatar {
+    opacity: 0.68;
+    filter: grayscale(0.5);
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-amount {
+    color: var(--color-muted);
+    font-weight: 600;
+    opacity: 0.9;
+  }
+
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-amount {
+    font-weight: 600;
+    opacity: 0.9;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:hover):not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .reaction-pill:where(:not([aria-pressed='true'])) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    opacity: 0.88;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):hover:not(
+      .ledger-card-selected
+    ),
+  .ledger-card.ledger-card-refund-pending:hover:not(.ledger-card-selected) {
+    background-color: var(--color-surface);
+    border-color: var(--color-accent);
+    border-style: solid;
+  }
+
+  .ledger-card:is(
+      .ledger-card-non-participant,
+      .ledger-card-personal,
+      .ledger-card-refund-pending
+    ):hover
+    .card-amount {
+    color: var(--color-text);
+    font-weight: 750;
+  }
+}
+
+@media (hover: none) {
+  .ledger-card:is(
+      .ledger-card-non-participant,
+      .ledger-card-personal,
+      .ledger-card-refund-pending
+    ):where(:not(:has(:focus-visible)):not(.ledger-card-selected))
+    .date-badge {
+    opacity: 0.86;
+  }
+
+  .ledger-card:is(
+      .ledger-card-non-participant,
+      .ledger-card-personal,
+      .ledger-card-refund-pending
+    ):where(:not(:has(:focus-visible)):not(.ledger-card-selected))
+    .card-title-row {
+    font-weight: 550;
+  }
+
+  .ledger-card:is(
+      .ledger-card-non-participant,
+      .ledger-card-personal,
+      .ledger-card-refund-pending
+    ):where(:not(:has(:focus-visible)):not(.ledger-card-selected))
+    .card-title-row
+    > span:first-child {
+    opacity: 0.72;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-title-row
+    .card-meta {
+    color: var(--color-text);
+    opacity: 0.92;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    :is(
+      .card-left > .card-meta,
+      .card-ledger-verb,
+      .card-payment-arrow,
+      .refund-card-footer .card-meta
+    ),
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    :is(.card-left > .card-meta, .card-ledger-verb, .refund-card-footer .card-meta) {
+    opacity: 0.9;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge,
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge:where(:not(.badge-warn)) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    font-weight: 500;
+    opacity: 0.88;
+  }
+
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .badge-warn {
+    background-color: var(--color-warn-bg);
+    border-color: color-mix(in srgb, var(--color-warn-border) 55%, var(--color-border));
+    color: var(--color-warn-fg);
+    font-weight: 550;
+    opacity: 0.92;
+  }
+
+  .ledger-card:is(
+      .ledger-card-non-participant,
+      .ledger-card-personal,
+      .ledger-card-refund-pending
+    ):where(:not(:has(:focus-visible)):not(.ledger-card-selected))
+    .user-avatar {
+    opacity: 0.68;
+    filter: grayscale(0.5);
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-amount {
+    color: var(--color-muted);
+    font-weight: 600;
+    opacity: 0.9;
+  }
+
+  .ledger-card.ledger-card-refund-pending:where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .card-amount {
+    font-weight: 600;
+    opacity: 0.9;
+  }
+
+  .ledger-card:is(.ledger-card-non-participant, .ledger-card-personal):where(
+      :not(:has(:focus-visible)):not(.ledger-card-selected)
+    )
+    .reaction-pill:where(:not([aria-pressed='true'])) {
+    background-color: transparent;
+    border-color: var(--color-border);
+    color: var(--color-muted);
+    opacity: 0.88;
+  }
 }
 
 .card-non-participant-label {

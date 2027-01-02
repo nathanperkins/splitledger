@@ -1,3 +1,4 @@
+import { memo, type MouseEvent } from 'react';
 import type {
   OpenExpenseSummaryDTO,
   RefundDTO,
@@ -36,7 +37,7 @@ export interface LedgerEntryCardContext extends LedgerCardSummaryContext {
   onConfirmRefund: (refundId: string) => void;
 }
 
-export function OpenExpenseCard({
+export const OpenExpenseCard = memo(function OpenExpenseCard({
   exp,
   groupCurrency,
   groupCategoryIcons,
@@ -45,17 +46,20 @@ export function OpenExpenseCard({
   resolveAvatarUser,
   isChronological,
   selectionMode,
-  selectedIds,
+  isSelected,
   offline,
   onToggleSelectExpense,
   onOpenExpense,
   onToggleReaction,
-}: Omit<LedgerEntryCardContext, 'zeroStr' | 'confirmingRefundIds' | 'onConfirmRefund'> & {
+}: Omit<
+  LedgerEntryCardContext,
+  'selectedIds' | 'zeroStr' | 'confirmingRefundIds' | 'onConfirmRefund'
+> & {
   exp: OpenExpenseSummaryDTO;
+  isSelected: boolean;
 }) {
   const notInvolved = exp.caller_involved === false;
   const isPersonalDeemphasized = isPersonalOpenExpense(exp);
-  const isSelected = selectionMode && selectedIds.has(exp.id);
   const fxBadge = formatForeignBadge(
     exp.original_amount_minor,
     exp.original_currency,
@@ -63,6 +67,14 @@ export function OpenExpenseCard({
     exp.currency || groupCurrency,
   );
   const checkboxId = `select-open-exp-${exp.id}`;
+  const labelPrefixId = `${checkboxId}-prefix`;
+  const summaryId = `${checkboxId}-summary`;
+  const handleSelectRowClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.target instanceof Element && e.target.closest('input[type="checkbox"]')) {
+      return;
+    }
+    onToggleSelectExpense(exp.id);
+  };
   const cardMain = (
     <div className="card-main card-main-expense">
       <DateBadge date={exp.expense_date} />
@@ -146,22 +158,28 @@ export function OpenExpenseCard({
   );
   return (
     <article
+      data-expense-id={exp.id}
       className={`ledger-card${notInvolved ? ' ledger-card-non-participant' : ''}${isPersonalDeemphasized ? ' ledger-card-personal' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
     >
       {selectionMode ? (
-        <label htmlFor={checkboxId} className="ledger-card-select-row">
+        <div className="ledger-card-select-row" onClick={handleSelectRowClick}>
           <span className="ledger-card-checkbox-wrap">
             <input
               id={checkboxId}
               type="checkbox"
               className="ledger-card-checkbox"
               checked={isSelected}
+              aria-labelledby={`${labelPrefixId} ${summaryId}`}
               onChange={() => onToggleSelectExpense(exp.id)}
             />
-            <span className="visually-hidden">Select </span>
+            <span id={labelPrefixId} className="visually-hidden">
+              Select{' '}
+            </span>
           </span>
-          <div className="card-click card-click-static">{cardMain}</div>
-        </label>
+          <div id={summaryId} className="card-click card-click-static">
+            {cardMain}
+          </div>
+        </div>
       ) : (
         <button type="button" className="card-click" onClick={() => onOpenExpense(exp.id)}>
           {cardMain}
@@ -180,9 +198,9 @@ export function OpenExpenseCard({
       )}
     </article>
   );
-}
+});
 
-export function OpenRefundCard({
+export const OpenRefundCard = memo(function OpenRefundCard({
   refund: ref,
   groupCurrency,
   currentUserId,
@@ -276,9 +294,9 @@ export function OpenRefundCard({
       )}
     </article>
   );
-}
+});
 
-export function SettledItemCard({
+export const SettledItemCard = memo(function SettledItemCard({
   item,
   groupCurrency,
   groupCategoryIcons,
@@ -287,7 +305,7 @@ export function SettledItemCard({
   resolveAvatarUser,
   isChronological,
   selectionMode,
-  selectedIds,
+  isSelected,
   onToggleSelectExpense,
   onOpenExpense,
 }: LedgerCardSummaryContext & {
@@ -295,7 +313,7 @@ export function SettledItemCard({
   groupCategoryIcons?: Record<string, string>;
   isChronological: boolean;
   selectionMode: boolean;
-  selectedIds: ReadonlySet<string>;
+  isSelected: boolean;
   onToggleSelectExpense: (expenseId: string) => void;
   onOpenExpense: (expenseId: string) => void;
 }) {
@@ -303,8 +321,15 @@ export function SettledItemCard({
   const notInvolved = item.caller_involved === false;
   const isPersonal = isPersonalSettledItem(item);
   const isPersonalDeemphasized = isDeemphasizedSettledPersonalItem(item);
-  const isSelected = selectionMode && selectedIds.has(item.expense_id);
   const checkboxId = `select-settled-exp-${item.snapshot_id}`;
+  const labelPrefixId = `${checkboxId}-prefix`;
+  const summaryId = `${checkboxId}-summary`;
+  const handleSelectRowClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.target instanceof Element && e.target.closest('input[type="checkbox"]')) {
+      return;
+    }
+    onToggleSelectExpense(item.expense_id);
+  };
   const cardMain = (
     <div className="card-main card-main-expense">
       <DateBadge date={item.expense_date} />
@@ -378,22 +403,28 @@ export function SettledItemCard({
   );
   return (
     <article
+      data-expense-id={item.expense_id}
       className={`ledger-card ledger-card-settled${notInvolved ? ' ledger-card-non-participant' : ''}${isPersonalDeemphasized ? ' ledger-card-personal' : ''}${selectionMode ? ' ledger-card-selectable' : ''}${isSelected ? ' ledger-card-selected' : ''}`}
     >
       {selectionMode ? (
-        <label htmlFor={checkboxId} className="ledger-card-select-row">
+        <div className="ledger-card-select-row" onClick={handleSelectRowClick}>
           <span className="ledger-card-checkbox-wrap">
             <input
               id={checkboxId}
               type="checkbox"
               className="ledger-card-checkbox"
               checked={isSelected}
+              aria-labelledby={`${labelPrefixId} ${summaryId}`}
               onChange={() => onToggleSelectExpense(item.expense_id)}
             />
-            <span className="visually-hidden">Select settled </span>
+            <span id={labelPrefixId} className="visually-hidden">
+              Select settled{' '}
+            </span>
           </span>
-          <div className="card-click card-click-static">{cardMain}</div>
-        </label>
+          <div id={summaryId} className="card-click card-click-static">
+            {cardMain}
+          </div>
+        </div>
       ) : (
         <button type="button" className="card-click" onClick={() => onOpenExpense(item.expense_id)}>
           {cardMain}
@@ -401,9 +432,9 @@ export function SettledItemCard({
       )}
     </article>
   );
-}
+});
 
-export function SettledRefundCard({
+export const SettledRefundCard = memo(function SettledRefundCard({
   refund: sr,
   groupCurrency,
   currentUserId,
@@ -456,4 +487,4 @@ export function SettledRefundCard({
       </button>
     </article>
   );
-}
+});
