@@ -3364,6 +3364,7 @@ export interface components {
              * @example https://example.com/schemas/LedgerResponse.json
              */
             readonly $schema?: string;
+            available_tags: string[] | null;
             balances: components["schemas"]["MemberBalanceDTO"][] | null;
             checkpoints: components["schemas"]["UserCheckpointDTO"][] | null;
             chronological_has_more?: boolean;
@@ -3373,6 +3374,8 @@ export interface components {
             currency: string;
             due_recurring: components["schemas"]["RecurringRuleDTO"][] | null;
             group_id: string;
+            /** @description True when any unfiltered ledger item in the group has no tags */
+            has_untagged?: boolean;
             latest_checkpoint?: components["schemas"]["UserCheckpointDTO"];
             open_adjustments: components["schemas"]["AdjustmentDTO"][] | null;
             /** Format: int64 */

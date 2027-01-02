@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   TAG_SEARCH_THRESHOLD,
+  computeEffectiveShowSettled,
   filterLedgerTags,
   getEffectiveLedgerTags,
+  hasLedgerAutoRevealFilter,
+  nextShowSettledToggleState,
+  resolveLedgerTagCatalog,
   shouldShowLedgerTagSearch,
 } from './ledgerTagFilter.ts';
 
@@ -72,5 +76,152 @@ describe('shouldShowLedgerTagSearch', () => {
     assert.equal(shouldShowLedgerTagSearch(9), false);
     assert.equal(shouldShowLedgerTagSearch(10), true);
     assert.equal(shouldShowLedgerTagSearch(25), true);
+  });
+});
+
+describe('ledger settled auto-reveal helpers', () => {
+  const emptyFilters = {
+    activeTags: [] as string[],
+    activeUntagged: false,
+    activeCategories: [] as string[],
+    searchQuery: '',
+    dateFrom: '',
+    dateTo: '',
+  };
+
+  it('detects positive include, search, and date filters only', () => {
+    assert.equal(hasLedgerAutoRevealFilter(emptyFilters), false);
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, searchQuery: '   ' }), false);
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, activeTags: ['japan-2026'] }), true);
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, activeUntagged: true }), true);
+    assert.equal(
+      hasLedgerAutoRevealFilter({ ...emptyFilters, activeCategories: ['Travel'] }),
+      true,
+    );
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, searchQuery: 'kyoto' }), true);
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, dateFrom: '2026-04-01' }), true);
+    assert.equal(hasLedgerAutoRevealFilter({ ...emptyFilters, dateTo: '2026-05-01' }), true);
+  });
+
+  it('computes effective showSettled across manual, filtered, dismissed, and offline states', () => {
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: false,
+        hasRevealFilter: false,
+        dismissedWhileFiltered: false,
+        offline: false,
+      }),
+      false,
+    );
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: false,
+        hasRevealFilter: true,
+        dismissedWhileFiltered: false,
+        offline: false,
+      }),
+      true,
+    );
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: false,
+        hasRevealFilter: true,
+        dismissedWhileFiltered: true,
+        offline: false,
+      }),
+      false,
+    );
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: true,
+        hasRevealFilter: false,
+        dismissedWhileFiltered: false,
+        offline: false,
+      }),
+      true,
+    );
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: false,
+        hasRevealFilter: true,
+        dismissedWhileFiltered: false,
+        offline: true,
+      }),
+      false,
+    );
+    assert.equal(
+      computeEffectiveShowSettled({
+        manualShowSettled: true,
+        hasRevealFilter: true,
+        dismissedWhileFiltered: false,
+        offline: true,
+      }),
+      true,
+    );
+  });
+
+  it('computes next manual and dismissed flags on toggle', () => {
+    assert.deepEqual(
+      nextShowSettledToggleState({
+        manualShowSettled: false,
+        effectiveShowSettled: false,
+        hasRevealFilter: false,
+      }),
+      { manualShowSettled: true, dismissedWhileFiltered: false },
+    );
+    assert.deepEqual(
+      nextShowSettledToggleState({
+        manualShowSettled: true,
+        effectiveShowSettled: true,
+        hasRevealFilter: false,
+      }),
+      { manualShowSettled: false, dismissedWhileFiltered: false },
+    );
+    assert.deepEqual(
+      nextShowSettledToggleState({
+        manualShowSettled: false,
+        effectiveShowSettled: true,
+        hasRevealFilter: true,
+      }),
+      { manualShowSettled: false, dismissedWhileFiltered: true },
+    );
+    assert.deepEqual(
+      nextShowSettledToggleState({
+        manualShowSettled: false,
+        effectiveShowSettled: false,
+        hasRevealFilter: true,
+      }),
+      { manualShowSettled: false, dismissedWhileFiltered: false },
+    );
+    assert.deepEqual(
+      nextShowSettledToggleState({
+        manualShowSettled: true,
+        effectiveShowSettled: true,
+        hasRevealFilter: true,
+      }),
+      { manualShowSettled: false, dismissedWhileFiltered: true },
+    );
+  });
+
+  it('resolves tag catalog from server fields with legacy snapshot fallback', () => {
+    assert.deepEqual(resolveLedgerTagCatalog(null), { tags: [], hasUntagged: false });
+    assert.deepEqual(
+      resolveLedgerTagCatalog({
+        available_tags: ['groceries', 'japan-2026'],
+        has_untagged: true,
+        due_recurring: [],
+        open_expenses: [{ tags: ['ignored-when-server-present'] }],
+        settled_items: [],
+      }),
+      { tags: ['groceries', 'japan-2026'], hasUntagged: true },
+    );
+    assert.deepEqual(
+      resolveLedgerTagCatalog({
+        due_recurring: [{ tags: ['bill'] }],
+        open_expenses: [{ tags: ['groceries'] }],
+        settled_items: [{ tags: [] }],
+      }),
+      { tags: ['bill', 'groceries'], hasUntagged: true },
+    );
   });
 });

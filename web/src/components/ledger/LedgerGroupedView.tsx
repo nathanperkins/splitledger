@@ -235,7 +235,11 @@ export function GroupedLedgerView({
 
           {showSettled && (
             <div className="settled-history-groups">
-              {checkpointGroups.length > 0 || hasOrphanSettled ? (
+              {settledLoading && checkpointGroups.length === 0 && !hasOrphanSettled ? (
+                <div className="empty-cycle" role="status">
+                  Loading settled items…
+                </div>
+              ) : checkpointGroups.length > 0 || hasOrphanSettled ? (
                 <>
                   {checkpointGroups.map(
                     ({ cp, index, closingSettlement, adjustments, timeline }) => {
@@ -411,7 +415,7 @@ export function GroupedLedgerView({
                     : 'No settled snapshots recorded yet.'}
                 </div>
               )}
-              {ledger.settled_has_more && onLoadMoreSettled && (
+              {!settledLoading && ledger.settled_has_more && onLoadMoreSettled && (
                 <div className="settled-load-more-wrap">
                   {settledLoadMoreError && (
                     <div className="alert alert-danger" role="alert">

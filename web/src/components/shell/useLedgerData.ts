@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { api, type GroupDetailDTO, type LedgerResponse } from '../../api/client';
 import {
   ALL_LEDGER_DATE_RANGE,
   resolveLedgerDateRange,
   type LedgerDateRange,
 } from '../../lib/ledgerDateRange';
+import {
+  computeEffectiveShowSettled,
+  hasLedgerAutoRevealFilter,
+  nextShowSettledToggleState,
+  resolveLedgerTagCatalog,
+} from '../../lib/ledgerTagFilter';
 import { isNetworkError, loadOfflineSnapshot } from '../../lib/offlineCache';
 import type { LedgerViewMode } from '../../lib/router';
 
@@ -53,8 +59,11 @@ export function useLedgerData({
   const [activeUntagged, setActiveUntagged] = useState(false);
   const [excludedTags, setExcludedTags] = useState<string[]>([]);
   const [excludedUntagged, setExcludedUntagged] = useState(false);
-  const [hasUntaggedItems, setHasUntaggedItems] = useState(false);
-  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const syncedLedgerForGroup = ledger && ledger.group_id === activeGroupId ? ledger : null;
+  const { tags: knownTags, hasUntagged: hasUntaggedItems } = useMemo(
+    () => resolveLedgerTagCatalog(syncedLedgerForGroup),
+    [syncedLedgerForGroup],
+  );
   const activeCategoriesKey = JSON.stringify(activeCategories.map((c) => c.toLowerCase()).sort());
   const excludedCategoriesKey = JSON.stringify(
     excludedCategories.map((c) => c.toLowerCase()).sort(),
@@ -64,8 +73,53 @@ export function useLedgerData({
   const [chronologicalLoading, setChronologicalLoading] = useState(false);
   const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
   const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
-  const [showSettled, setShowSettled] = useState(false);
+  const [manualShowSettled, setManualShowSettled] = useState(false);
+  const [settledDismissedWhileFiltered, setSettledDismissedWhileFiltered] = useState(false);
+  const hasRevealFilter = hasLedgerAutoRevealFilter({
+    activeTags,
+    activeUntagged,
+    activeCategories,
+    searchQuery,
+    dateFrom,
+    dateTo,
+  });
+  const [prevHasRevealFilter, setPrevHasRevealFilter] = useState(hasRevealFilter);
+  if (prevHasRevealFilter !== hasRevealFilter) {
+    setPrevHasRevealFilter(hasRevealFilter);
+    if (!hasRevealFilter && settledDismissedWhileFiltered) {
+      setSettledDismissedWhileFiltered(false);
+    }
+  }
+  const showSettled = computeEffectiveShowSettled({
+    manualShowSettled,
+    hasRevealFilter,
+    dismissedWhileFiltered: settledDismissedWhileFiltered,
+    offline: Boolean(offlineSnapshotSavedAt),
+  });
+  const ledgerQueryKey = JSON.stringify([
+    activeGroupId ?? '',
+    searchQuery,
+    activeCategoriesKey,
+    excludedCategoriesKey,
+    activeTagsKey,
+    excludedTagsKey,
+    activeUntagged,
+    excludedUntagged,
+    dateFrom ?? '',
+    dateTo ?? '',
+    ledgerView,
+    showSettled,
+  ]);
+  const [completedLedgerQueryKey, setCompletedLedgerQueryKey] = useState('');
   const [settledLoading, setSettledLoading] = useState(false);
+  const effectiveSettledLoading =
+    settledLoading ||
+    (showSettled &&
+      ledgerView === 'grouped' &&
+      !offlineSnapshotSavedAt &&
+      activeGroupAuthorized &&
+      Boolean(activeGroupId) &&
+      ledgerQueryKey !== completedLedgerQueryKey);
   const [settledLoadingMore, setSettledLoadingMore] = useState(false);
   const [settledLoadMoreError, setSettledLoadMoreError] = useState('');
   const settledLoadMoreAbortRef = useRef<AbortController | null>(null);
@@ -113,20 +167,6 @@ export function useLedgerData({
     setSettledLoadMoreError('');
     setChronologicalLoadingMore(false);
     setChronologicalLoadMoreError('');
-    const ledgerQueryKey = JSON.stringify([
-      activeGroupId,
-      searchQuery,
-      activeCategoriesKey,
-      excludedCategoriesKey,
-      activeTagsKey,
-      excludedTagsKey,
-      activeUntagged,
-      excludedUntagged,
-      dateFrom ?? '',
-      dateTo ?? '',
-      ledgerView,
-      showSettled,
-    ]);
     const isSilentRefresh = lastLedgerQueryKeyRef.current === ledgerQueryKey;
     lastLedgerQueryKeyRef.current = ledgerQueryKey;
     const controller = new AbortController();
@@ -136,6 +176,8 @@ export function useLedgerData({
         setChronologicalLoading(true);
       } else if (showSettled) {
         setSettledLoading(true);
+      } else {
+        setSettledLoading(false);
       }
     }
     const timer = window.setTimeout(
@@ -165,6 +207,7 @@ export function useLedgerData({
               return;
             }
             setLedger(res);
+            setCompletedLedgerQueryKey(ledgerQueryKey);
             if (preserveLedgerErrorRef.current) {
               preserveLedgerErrorRef.current = false;
             } else {
@@ -172,26 +215,6 @@ export function useLedgerData({
             }
             setSettledLoading(false);
             setChronologicalLoading(false);
-            const sawUntagged =
-              res.due_recurring.some((r) => r.tags.length === 0) ||
-              res.open_expenses.some((e) => e.tags.length === 0) ||
-              res.settled_items.some((s) => s.tags.length === 0);
-            if (sawUntagged) {
-              setHasUntaggedItems(true);
-            }
-            setKnownTags((prev) => {
-              const set = new Set(prev);
-              for (const r of res.due_recurring) {
-                for (const t of r.tags) set.add(t);
-              }
-              for (const e of res.open_expenses) {
-                for (const t of e.tags) set.add(t);
-              }
-              for (const s of res.settled_items) {
-                for (const t of s.tags) set.add(t);
-              }
-              return Array.from(set).sort();
-            });
             setKnownCategories((prev) => {
               const map = new Map<string, string>();
               for (const c of prev) {
@@ -227,35 +250,36 @@ export function useLedgerData({
                 setActiveUntagged(false);
                 setExcludedTags([]);
                 setExcludedUntagged(false);
-                setHasUntaggedItems(
-                  snapLedger.due_recurring.some((r) => r.tags.length === 0) ||
-                    snapLedger.open_expenses.some((e) => e.tags.length === 0) ||
-                    snapLedger.settled_items.some((s) => s.tags.length === 0),
-                );
-                const snapTags = new Set<string>();
+                setSettledDismissedWhileFiltered(false);
+                const hasCachedSettled =
+                  snapLedger.settled_items.length > 0 ||
+                  snapLedger.settled_refunds.length > 0 ||
+                  snapLedger.settled_settlements.length > 0 ||
+                  snapLedger.settled_adjustments.length > 0;
+                if (!hasCachedSettled) {
+                  setManualShowSettled(false);
+                }
                 const snapCats = new Map<string, string>();
                 for (const r of snapLedger.due_recurring) {
-                  for (const t of r.tags) snapTags.add(t);
                   if (r.category) snapCats.set(r.category.toLowerCase(), r.category);
                 }
                 for (const e of snapLedger.open_expenses) {
-                  for (const t of e.tags) snapTags.add(t);
                   if (e.category) snapCats.set(e.category.toLowerCase(), e.category);
                 }
                 for (const s of snapLedger.settled_items) {
-                  for (const t of s.tags) snapTags.add(t);
                   if (s.category) snapCats.set(s.category.toLowerCase(), s.category);
                 }
-                setKnownTags(Array.from(snapTags).sort());
                 setKnownCategories(Array.from(snapCats.values()));
                 setLedgerDateRange(ALL_LEDGER_DATE_RANGE);
                 setLedgerView('grouped');
                 setLedgerError('');
+                setCompletedLedgerQueryKey('');
                 setSettledLoading(false);
                 setChronologicalLoading(false);
                 return;
               }
             }
+            setCompletedLedgerQueryKey(ledgerQueryKey);
             setLedgerError(err instanceof Error ? err.message : 'Failed to load ledger.');
             setSettledLoading(false);
             setChronologicalLoading(false);
@@ -287,6 +311,7 @@ export function useLedgerData({
     dateFrom,
     dateTo,
     ledgerView,
+    ledgerQueryKey,
     showSettled,
     refreshTick,
     preserveLedgerErrorRef,
@@ -303,7 +328,7 @@ export function useLedgerData({
       !activeGroupAuthorized ||
       !activeGroupId ||
       !showSettled ||
-      settledLoading ||
+      effectiveSettledLoading ||
       !ledger ||
       ledger.group_id !== activeGroupId ||
       !ledger.settled_has_more ||
@@ -361,6 +386,8 @@ export function useLedgerData({
             ...prev,
             settled_has_more: res.settled_has_more,
             settled_next_cursor: res.settled_next_cursor,
+            available_tags: res.available_tags,
+            has_untagged: res.has_untagged,
             settled_cycles: Array.from(cycleMap.values()).sort(
               (a, b) => b.checkpoint_seq - a.checkpoint_seq,
             ),
@@ -383,16 +410,6 @@ export function useLedgerData({
               ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
             ],
           };
-        });
-        if (res.settled_items.some((s) => s.tags.length === 0)) {
-          setHasUntaggedItems(true);
-        }
-        setKnownTags((prev) => {
-          const set = new Set(prev);
-          for (const s of res.settled_items) {
-            for (const t of s.tags) set.add(t);
-          }
-          return Array.from(set).sort();
         });
         setKnownCategories((prev) => {
           const map = new Map<string, string>();
@@ -419,7 +436,7 @@ export function useLedgerData({
     activeGroupAuthorized,
     activeGroupId,
     showSettled,
-    settledLoading,
+    effectiveSettledLoading,
     ledger,
     searchQuery,
     activeCategories,
@@ -498,6 +515,8 @@ export function useLedgerData({
               res.chronological_total_count ?? prev.chronological_total_count,
             chronological_has_more: res.chronological_has_more,
             chronological_next_cursor: res.chronological_next_cursor,
+            available_tags: res.available_tags,
+            has_untagged: res.has_untagged,
             open_expenses: [
               ...prev.open_expenses,
               ...res.open_expenses.filter((e) => !seenOpenExp.has(e.id)),
@@ -533,22 +552,6 @@ export function useLedgerData({
               ...res.settled_adjustments.filter((adj) => !seenAdjIds.has(adj.id)),
             ],
           };
-        });
-        if (
-          res.open_expenses.some((e) => e.tags.length === 0) ||
-          res.settled_items.some((s) => s.tags.length === 0)
-        ) {
-          setHasUntaggedItems(true);
-        }
-        setKnownTags((prev) => {
-          const set = new Set(prev);
-          for (const e of res.open_expenses) {
-            for (const t of e.tags) set.add(t);
-          }
-          for (const s of res.settled_items) {
-            for (const t of s.tags) set.add(t);
-          }
-          return Array.from(set).sort();
         });
         setKnownCategories((prev) => {
           const map = new Map<string, string>();
@@ -613,6 +616,21 @@ export function useLedgerData({
     [],
   );
 
+  const toggleShowSettled = useCallback(() => {
+    const next = nextShowSettledToggleState({
+      manualShowSettled,
+      effectiveShowSettled: showSettled,
+      hasRevealFilter,
+    });
+    setManualShowSettled(next.manualShowSettled);
+    setSettledDismissedWhileFiltered(next.dismissedWhileFiltered);
+  }, [hasRevealFilter, manualShowSettled, showSettled]);
+
+  const ensureSettledVisible = useCallback(() => {
+    setManualShowSettled(true);
+    setSettledDismissedWhileFiltered(false);
+  }, []);
+
   const resetLedgerDataState = useCallback(() => {
     setSearchQuery('');
     setActiveCategories([]);
@@ -622,14 +640,16 @@ export function useLedgerData({
     setActiveUntagged(false);
     setExcludedTags([]);
     setExcludedUntagged(false);
-    setHasUntaggedItems(false);
-    setKnownTags([]);
     setChronologicalLoading(false);
     setChronologicalLoadingMore(false);
     setChronologicalLoadMoreError('');
-    setShowSettled(false);
+    setManualShowSettled(false);
+    setSettledDismissedWhileFiltered(false);
+    setPrevHasRevealFilter(false);
+    setCompletedLedgerQueryKey('');
     settledLoadMoreAbortRef.current?.abort();
     settledLoadMoreAbortRef.current = null;
+    setSettledLoading(false);
     setSettledLoadingMore(false);
     setSettledLoadMoreError('');
     preserveLedgerErrorRef.current = false;
@@ -659,8 +679,9 @@ export function useLedgerData({
     chronologicalLoadingMore,
     chronologicalLoadMoreError,
     showSettled,
-    setShowSettled,
-    settledLoading,
+    toggleShowSettled,
+    ensureSettledVisible,
+    settledLoading: effectiveSettledLoading,
     settledLoadingMore,
     settledLoadMoreError,
     handleLoadMoreSettled,

@@ -44,13 +44,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 					agg.availCatMap[lowCat] = sliceCat
 				}
 			}
-			if len(contrib.tags) == 0 {
-				agg.hasUntagged = true
-			} else {
-				for _, tag := range contrib.tags {
-					agg.availTagSet[tag] = struct{}{}
-				}
-			}
+			agg.tagCatalog.Record(contrib.tags)
 		}
 
 		matchesTag := ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, agg.filterTags, agg.opts.FilterUntagged, agg.excludeTags, agg.opts.ExcludeUntagged)
@@ -220,13 +214,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 					agg.availCatMap[lowCat] = sliceCat
 				}
 			}
-			if len(contrib.tags) == 0 {
-				agg.hasUntagged = true
-			} else {
-				for _, tag := range contrib.tags {
-					agg.availTagSet[tag] = struct{}{}
-				}
-			}
+			agg.tagCatalog.Record(contrib.tags)
 		}
 
 		matchesTag := ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, agg.filterTags, agg.opts.FilterUntagged, agg.excludeTags, agg.opts.ExcludeUntagged)

@@ -108,3 +108,38 @@ func TestMatchesSpendingTagFiltersWithExcludes(t *testing.T) {
 		})
 	}
 }
+
+func TestTagCatalog(t *testing.T) {
+	var empty TagCatalog
+	if got := empty.Tags(); got == nil || len(got) != 0 {
+		t.Fatalf("empty Tags() = %#v, want non-nil empty slice", got)
+	}
+	if empty.HasUntagged() {
+		t.Fatalf("empty HasUntagged() = true, want false")
+	}
+
+	var onlyTags TagCatalog
+	onlyTags.RecordTagsOnly(nil)
+	onlyTags.RecordTagsOnly([]string{"  ", "#"})
+	onlyTags.RecordTagsOnly([]string{"#Zebra", "alpha", "  ALPHA  "})
+	if onlyTags.HasUntagged() {
+		t.Fatalf("RecordTagsOnly must not set HasUntagged")
+	}
+	if want := []string{"alpha", "zebra"}; !slices.Equal(onlyTags.Tags(), want) {
+		t.Fatalf("onlyTags.Tags() = %v, want %v", onlyTags.Tags(), want)
+	}
+
+	var mixed TagCatalog
+	mixed.Record([]string{"#Japan-2026", "travel", "JAPAN-2026"})
+	mixed.Record([]string{"groceries"})
+	if mixed.HasUntagged() {
+		t.Fatalf("expected HasUntagged=false before blank/nil Record")
+	}
+	mixed.Record([]string{"  ", "# "})
+	if !mixed.HasUntagged() {
+		t.Fatalf("expected HasUntagged=true after whitespace-only Record")
+	}
+	if want := []string{"groceries", "japan-2026", "travel"}; !slices.Equal(mixed.Tags(), want) {
+		t.Fatalf("mixed.Tags() = %v, want %v", mixed.Tags(), want)
+	}
+}

@@ -177,6 +177,8 @@ type LedgerResponse struct {
 	SettledRefunds          []SettledRefundDTO        `json:"settled_refunds"`
 	SettledSettlements      []SettledSettlementDTO    `json:"settled_settlements"`
 	SettledAdjustments      []AdjustmentDTO           `json:"settled_adjustments"`
+	AvailableTags           []string                  `json:"available_tags"`
+	HasUntagged             bool                      `json:"has_untagged,omitempty" doc:"True when any unfiltered ledger item in the group has no tags"`
 }
 
 // ActivityActorOptionDTO represents a selectable member/former actor in activity filters.
