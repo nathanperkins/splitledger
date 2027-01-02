@@ -1670,16 +1670,6 @@ func (s *server) loadSpendingRowsForScopeTx(
 	return caller.ID, group, exps, itemsByExp, refunds, owedByExp, involvement, nil
 }
 
-func (s *server) loadSpendingRowsTx(
-	ctx context.Context,
-	q *sqlc.Queries,
-	groupID string,
-	involvedOnly bool,
-) (sqlc.Group, []sqlc.Expense, map[string][]sqlc.ExpenseItem, []sqlc.Refund, *spendingInvolvementFilter, error) {
-	_, group, exps, itemsByExp, refunds, _, involvement, err := s.loadSpendingRowsForScopeTx(ctx, q, groupID, involvedOnly, involvedOnly)
-	return group, exps, itemsByExp, refunds, involvement, err
-}
-
 func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spendingOutput, error) {
 	if _, _, err := s.requireGroupMember(ctx, in.GroupID); err != nil {
 		return nil, err
