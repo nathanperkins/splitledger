@@ -19,6 +19,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"github.com/nathanperkins/splitledger/internal/aireview"
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/fx"
@@ -40,6 +41,7 @@ type Deps struct {
 	AdminEmails         []string
 	Storage             storage.Adapter
 	Receipts            receipt.Extractor
+	AIReviewer          aireview.Reviewer
 	StatementPDF        statement.PDFExtractor
 	Push                *push.Service
 	FXService           *fx.Service
@@ -69,6 +71,8 @@ type server struct {
 	adminEmails               map[string]struct{}
 	receiptSem                chan struct{}
 	receiptLimiter            *receiptRateLimiter
+	aiReviewSem               chan struct{}
+	aiReviewLimiter           *receiptRateLimiter
 	importSem                 chan struct{}
 	importLimiter             *receiptRateLimiter
 	pushSubLimiter            *receiptRateLimiter
@@ -178,6 +182,8 @@ func NewRouter(deps Deps) (*chi.Mux, huma.API) {
 		adminEmails:               normalizeEmailSet(deps.AdminEmails),
 		receiptSem:                make(chan struct{}, maxConcurrentReceiptScans),
 		receiptLimiter:            newReceiptRateLimiter(maxReceiptScansPerMin, receiptRateWindow),
+		aiReviewSem:               make(chan struct{}, maxConcurrentAIReviews),
+		aiReviewLimiter:           newReceiptRateLimiter(maxAIReviewsPerMin, aiReviewRateWindow),
 		importSem:                 make(chan struct{}, maxConcurrentImportParses),
 		importLimiter:             newReceiptRateLimiter(maxImportParsesPerMin, importRateWindow),
 		pushSubLimiter:            newReceiptRateLimiter(maxPushSubscribesPerMin, pushSubRateWindow),

@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/nathanperkins/splitledger/internal/aireview"
 	"github.com/nathanperkins/splitledger/internal/api"
 	"github.com/nathanperkins/splitledger/internal/auth"
 	"github.com/nathanperkins/splitledger/internal/buildinfo"
@@ -106,6 +107,7 @@ func run() error {
 	}
 
 	receiptScanner := receipt.NewScanner(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
+	aiReviewer := aireview.NewGeminiReviewer(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
 	statementPDF := statement.NewGeminiPDFExtractor(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
 
 	queries := sqlc.New(dbConn)
@@ -182,6 +184,7 @@ func run() error {
 		AdminEmails:         adminEmails,
 		Storage:             localStore,
 		Receipts:            receiptScanner,
+		AIReviewer:          aiReviewer,
 		StatementPDF:        statementPDF,
 		Push:                pushSvc,
 		FXService:           fxSvc,

@@ -9,10 +9,13 @@ import {
 import {
   api,
   ApiError,
+  type AIReviewExpenseResponse,
   type EditPreviewResponse,
   type ExpenseDetailDTO,
+  type ExpenseEditFields,
   type GroupMemberDTO,
 } from '../../api/client';
+import { applyAcceptedUpdateChanges } from '../../lib/aiExpenseReview';
 import type { LocalEditExpenseDraft } from '../../lib/localDrafts';
 import {
   convertMinorWithRate,
@@ -36,6 +39,17 @@ import {
   switchSplitDraftMode,
   type SplitDraftState,
 } from './SplitEditor';
+import { buildAiReviewUpdateInput, useAiExpenseReview } from './useAiExpenseReview';
+
+export interface AiReviewEditPanelState {
+  reviewing: boolean;
+  review: AIReviewExpenseResponse | null;
+  alreadyLinkedRecurring: boolean;
+  onBack: () => void;
+  onSkipReview: () => void;
+  onReject: () => void;
+  onAccept: (acceptedFields: Set<string>, linkRecurringRuleId: string | null) => void;
+}
 
 interface UseItemDetailEditParams {
   groupId: string;
@@ -115,6 +129,8 @@ export function useItemDetailEdit({
   const [preview, setPreview] = useState<EditPreviewResponse | null>(null);
   const [previewNote, setPreviewNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const aiReview = useAiExpenseReview<ExpenseEditFields>();
+  const clearAiReview = aiReview.clearReview;
 
   const editIsForeign = isEditing && editCurrency !== groupCurrency;
   const editFx = useFxRate(editCurrency, groupCurrency, editDate, editIsForeign && !offline);
@@ -130,6 +146,7 @@ export function useItemDetailEdit({
   }, [isEditing]);
 
   const closeEditMode = () => {
+    clearAiReview();
     setIsEditing(false);
     setEditMissingName(false);
     setEditInitialSnapshot('');
@@ -144,6 +161,7 @@ export function useItemDetailEdit({
 
   const resetEditState = useCallback(() => {
     editEpochRef.current += 1;
+    clearAiReview();
     setIsEditing(false);
     setEditMissingName(false);
     setEditInitialSnapshot('');
@@ -154,7 +172,7 @@ export function useItemDetailEdit({
     setPreview(null);
     setPreviewNote('');
     setSaving(false);
-  }, []);
+  }, [clearAiReview]);
 
   const startEdit = () => {
     if (!detail) {
@@ -450,30 +468,94 @@ export function useItemDetailEdit({
       setActionError(compiled.error ?? 'Please fix invalid fields.');
       return;
     }
+    const commitUpdate = async (
+      finalBody: ExpenseEditFields,
+      linkRecurringRuleId: string | null,
+    ) => {
+      setSaving(true);
+      setActionError('');
+      try {
+        let updated = await api.updateExpense(groupId, expenseId, finalBody);
+        if (!isCurrent()) {
+          return;
+        }
+        let attachWarning = '';
+        if (linkRecurringRuleId && !detail?.recurring_rule_id) {
+          try {
+            const linked = await api.attachExpenseToRecurring(
+              groupId,
+              linkRecurringRuleId,
+              updated.id,
+            );
+            updated = linked.expense;
+          } catch {
+            attachWarning =
+              'Saved changes, but could not link this expense to the selected recurring rule.';
+          }
+        }
+        clearAiReview();
+        saveOfflineExpenseDetail(currentUserId, groupId, updated);
+        setDetail(updated);
+        if (reviewingEditDraft) {
+          onDraftPosted?.(reviewingEditDraft.id);
+          onClearReviewingEditDraft?.();
+        }
+        closeEditMode();
+        if (attachWarning) setActionError(attachWarning);
+        onMutated();
+      } catch (err) {
+        if (isCurrent())
+          setActionError(err instanceof Error ? err.message : 'Failed to save changes.');
+      } finally {
+        if (isCurrent()) setSaving(false);
+      }
+    };
+
     setSaving(true);
     setActionError('');
-    try {
-      const updated = await api.updateExpense(groupId, expenseId, compiled.body);
-      if (!isCurrent()) {
-        return;
+    const reviewResult = await aiReview.reviewBeforeCommit(
+      groupId,
+      buildAiReviewUpdateInput({
+        expenseId,
+        body: compiled.body,
+        editDate,
+        editAmountMinor,
+        groupCurrency,
+        editIsForeign,
+        editCurrency,
+        detail,
+      }),
+      compiled.body,
+      commitUpdate,
+    );
+    if (reviewResult !== 'committed' && isCurrent()) setSaving(false);
+  };
+
+  const aiReviewPanel: AiReviewEditPanelState = {
+    reviewing: aiReview.reviewing,
+    review: aiReview.reviewState?.response ?? null,
+    alreadyLinkedRecurring: Boolean(detail?.recurring_rule_id),
+    onBack: () => {
+      setActionError('');
+      clearAiReview();
+    },
+    onSkipReview: aiReview.skipReview,
+    onReject: () => {
+      const pending = aiReview.reviewState;
+      if (pending && !saving) void pending.onCommit(pending.basePayload, null);
+    },
+    onAccept: (acceptedFields, linkRuleId) => {
+      const pending = aiReview.reviewState;
+      if (pending && !saving) {
+        const nextBody = applyAcceptedUpdateChanges(
+          pending.basePayload,
+          pending.response.proposed_changes,
+          acceptedFields,
+          members.map((m) => m.id),
+        );
+        void pending.onCommit(nextBody, linkRuleId);
       }
-      saveOfflineExpenseDetail(currentUserId, groupId, updated);
-      setDetail(updated);
-      if (reviewingEditDraft) {
-        onDraftPosted?.(reviewingEditDraft.id);
-        onClearReviewingEditDraft?.();
-      }
-      closeEditMode();
-      onMutated();
-    } catch (err) {
-      if (isCurrent()) {
-        setActionError(err instanceof Error ? err.message : 'Failed to save changes.');
-      }
-    } finally {
-      if (isCurrent()) {
-        setSaving(false);
-      }
-    }
+    },
   };
 
   const isItemized = !editIsForeign && editSplit.mode === 'itemized';
@@ -700,5 +782,6 @@ export function useItemDetailEdit({
     handleRequestBack,
     handleEditCurrencyChange,
     handleRevertToSettled,
+    aiReviewPanel,
   };
 }

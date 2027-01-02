@@ -18,7 +18,7 @@
 - **Default model:** `gemini-3.5-flash-lite` — Google's low-latency GA multimodal model (served on both `v1` and `v1beta`), built for fast, cost-efficient document and receipt extraction without the high-demand queuing seen on heavier models or rolling preview aliases.
 - **API surface:** Gemini **Interactions API** (`client.Interactions.Create`) with `store: false` so receipt photos and statement PDFs are never retained in API logs, `thinking_level: "low"` for fast structured extraction, and `v1beta` default (overridable via `GOOGLE_GENAI_API_VERSION`).
 - **Optional override:** `GEMINI_MODEL` environment variable allows overriding the default model (e.g., to `gemini-helium` or a pinned release for regression testing or cost profiling).
-- **Offline fallback:** When `GEMINI_API_KEY` is unset, extraction falls back cleanly to deterministic mock output tagged with `parser_mode: "mock"` and a visible user warning.
+- **Offline / fail-open behavior:** When `GEMINI_API_KEY` is unset, receipt/PDF extraction falls back cleanly to deterministic mock output tagged with `parser_mode: "mock"` and a visible user warning. Pre-save expense AI review (`internal/aireview/`, `POST /api/groups/{groupId}/expenses/ai-review`, **5s backend timeout / 5.5s client abort** with an inline **Skip & save now** control) runs automatically on create and edit across financial (`amount_minor`, `paid_by_user_id`, `split_mode`), core (`expense_date`, `payee`, `description`), and metadata (`category`, `tags`, `icon`, `metadata`) fields — enforcing zero retention (`store: false`), never leaking emails/`receipt_uri`/`converted_to_*`, suppressing `already_shown_duplicate_ids` from returned AI duplicates, and failing open silently to the user (HTTP `200` with `status: "unavailable"`, empty arrays, and backend log entry) when unconfigured, rate-limited, busy, over quota, timed out, skipped, or failing.
 
 ---
 
@@ -66,11 +66,11 @@
 
 ### 4.4 Rate Limits, Sustained Quotas, Storage Caps & Orphan Attachment GC
 - **Sustained quotas** (configurable via env; `0` disables):
-  - Gemini (shared across receipt OCR and opt-in PDF statement fallback): `GEMINI_USER_HOURLY_LIMIT=30`, `GEMINI_USER_DAILY_LIMIT=100`, `GEMINI_GLOBAL_DAILY_LIMIT=250` (`429` + `Retry-After`).
+  - Gemini (shared across receipt OCR, opt-in PDF statement fallback, and pre-save expense AI review): `GEMINI_USER_HOURLY_LIMIT=30`, `GEMINI_USER_DAILY_LIMIT=100`, `GEMINI_GLOBAL_DAILY_LIMIT=250` (`429` + `Retry-After` on scans/imports; silent fail-open `200 status="unavailable"` on AI review).
   - Uploads (receipts + avatars): `UPLOAD_USER_HOURLY_COUNT=60`, `UPLOAD_USER_DAILY_BYTES=209715200` (`200 MiB`) (`429` + `Retry-After`).
   - Cumulative attachment disk cap: `MAX_ATTACHMENTS_BYTES=1073741824` (`1 GiB`, via `LocalStorage.UsageBytes()`; returns `507 Insufficient Storage`).
   - Uncached FX lookups: `FX_USER_PER_MIN_LIMIT=60`, `FX_GLOBAL_PER_MIN_LIMIT=120` (`429` + `Retry-After`; cache hits, identity lookups, negative-cache hits, and coalesced singleflight waiters are exempt).
-- **Short-window per-endpoint rate limiters** (bounded to `4096` keys with stale eviction): receipt scans (`20/min`, max `4` concurrent), imports (`20/min`, max `4` concurrent), avatars (`10/min`), push subscribe (`20/min`), push test (`5/min`), invite create (`20/hr`), invite access (`30/min`), duplicate check (`120/min`), OAuth DCR (`10/hr`), OAuth authorize/token (`60/min`), MCP (`120/min`), manual reconciliation (`1/15s`).
+- **Short-window per-endpoint rate limiters** (bounded to `4096` keys with stale eviction): receipt scans (`20/min`, max `4` concurrent), AI expense review (`30/min`, max `4` concurrent), imports (`20/min`, max `4` concurrent), avatars (`10/min`), push subscribe (`20/min`), push test (`5/min`), invite create (`20/hr`), invite access (`30/min`), duplicate check (`120/min`), OAuth DCR (`10/hr`), OAuth authorize/token (`60/min`), MCP (`120/min`), manual reconciliation (`1/15s`).
 - **Conservative orphan attachment GC (`internal/api/attachment_gc.go`):** Runs every `6h` after `1m` initial delay; removes only flat regular non-symlink files inside `os.Root` strictly older than `24h` (`MinAge`); protects all `expenses.receipt_uri` (including soft-deleted expenses) and `users.avatar_uri`; re-verifies inside `BEGIN IMMEDIATE` to prevent TOCTOU races; prunes stale missing-file `attachments` rows.
 
 ### 4.5 Production Operations & Backup Architecture

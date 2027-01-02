@@ -52,6 +52,7 @@ export type RawConfirmRecurringResponse = components['schemas']['ConfirmRecurrin
 export type RawRecurringRuleWrappedResponse =
   components['schemas']['RecurringRuleWrappedOutputBody'];
 export type RawCheckDuplicatesResponse = components['schemas']['CheckDuplicatesResponse'];
+export type RawAIReviewExpenseResponse = components['schemas']['AIReviewExpenseResponse'];
 export type RawActivityOutputBody = components['schemas']['ActivityOutputBody'];
 export type RawDefaultSplitConfigDTO = components['schemas']['DefaultSplitConfigDTO'];
 export type RawSpendingWrappedDTO = components['schemas']['SpendingWrappedDTO'];
@@ -86,6 +87,19 @@ export type DuplicateMatchDTO = components['schemas']['DuplicateMatchDTO'];
 export type CheckDuplicatesInput = components['schemas']['CheckDuplicatesInputBody'];
 export type CheckDuplicatesResponse = Omit<RawCheckDuplicatesResponse, 'matches'> & {
   matches: DuplicateMatchDTO[];
+};
+
+export type AIReviewDuplicateDTO = components['schemas']['AIReviewDuplicateDTO'];
+export type AIReviewMatchDTO = components['schemas']['AIReviewMatchDTO'];
+export type AIReviewChangeDTO = components['schemas']['AIReviewChangeDTO'];
+export type AIReviewExpenseInput = components['schemas']['AIReviewExpenseInputBody'];
+export type AIReviewExpenseResponse = Omit<
+  RawAIReviewExpenseResponse,
+  'duplicates' | 'matches' | 'proposed_changes'
+> & {
+  duplicates: AIReviewDuplicateDTO[];
+  matches: AIReviewMatchDTO[];
+  proposed_changes: AIReviewChangeDTO[];
 };
 export type GroupSuggestionsResponse = Omit<
   RawGroupSuggestionsResponse,

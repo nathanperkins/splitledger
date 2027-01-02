@@ -77,7 +77,7 @@ interface AppDialogsProps {
   onReceiptCreated: (opts?: { keepOpen?: boolean }) => void;
   onCloseAddExpense: () => void;
   editingQueuedItem: QueuedExpenseItem | null;
-  onExpenseCreated: (created: { id: string }) => void;
+  onExpenseCreated: (created: { id: string }, meta?: { warning?: string }) => void;
   onExpenseQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
   onSettled: () => void;
   onMemberAdded: (updated: GroupDetailDTO) => void;

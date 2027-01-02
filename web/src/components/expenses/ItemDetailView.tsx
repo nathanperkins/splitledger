@@ -534,6 +534,7 @@ export function ItemDetailView({
             onSubmit={edit.handleSaveEdit}
             onSaveDraft={onSaveEditDraft ? edit.handleSaveEditDraft : undefined}
             onRequestCancel={edit.handleRequestCancelEdit}
+            aiReviewPanel={edit.aiReviewPanel}
           />
         )}
 

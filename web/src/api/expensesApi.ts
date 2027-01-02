@@ -1,6 +1,8 @@
 import { request } from './http.ts';
 import { normExpenseDetail, normPreview, normReactions, normRefund } from './normalizers.ts';
 import type {
+  AIReviewExpenseInput,
+  AIReviewExpenseResponse,
   BulkUpdateExpensesInput,
   BulkUpdateExpensesResult,
   CheckDuplicatesInput,
@@ -13,6 +15,7 @@ import type {
   ExpenseEditFields,
   FXRateResponse,
   PatchRefundInput,
+  RawAIReviewExpenseResponse,
   RawBulkUpdateExpensesResponse,
   RawCheckDuplicatesResponse,
   RawConvertExpenseToRefundResponse,
@@ -36,6 +39,24 @@ export const expensesApi = {
       { method: 'POST', body, signal },
     );
     return { ...raw, matches: raw.matches ?? [] };
+  },
+
+  aiReviewExpense: async (
+    groupId: string,
+    body: AIReviewExpenseInput,
+    signal?: AbortSignal,
+  ): Promise<AIReviewExpenseResponse> => {
+    const raw = await request<RawAIReviewExpenseResponse>(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses/ai-review`,
+      { method: 'POST', body, signal },
+    );
+    return {
+      status: raw.status,
+      summary: raw.summary ?? '',
+      duplicates: raw.duplicates ?? [],
+      matches: raw.matches ?? [],
+      proposed_changes: raw.proposed_changes ?? [],
+    };
   },
 
   createExpense: async (groupId: string, body: CreateExpenseInput, idempotencyKey?: string) =>
