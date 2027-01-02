@@ -92,7 +92,7 @@ def run() -> None:
             expect(header.get_by_role("group", name="Spending scope").get_by_role("button", name="My Share")).to_be_visible()
             expect(header.get_by_role("button", name="Shared only")).to_be_visible()
             expect(header.get_by_role("button", name="Involving me")).to_be_visible()
-            expect(header.get_by_label("Filter by category")).to_be_visible()
+            expect(header.get_by_role("button", name="All categories")).to_be_visible()
             expect(header.get_by_role("button", name="All tags")).to_be_visible()
             expect(header.get_by_role("button", name="Export", exact=True)).to_be_visible()
 
@@ -189,7 +189,13 @@ def run() -> None:
 
             # 3. Selecting a Category filter auto-expands Matching Expenses near the top (above Category Breakdown),
             # resets pagination (6 Groceries items <= 20, so pager hides), and displays dismissible active filter chips.
-            header.get_by_label("Filter by category").select_option("Groceries")
+            cat_trigger = header.get_by_role("button", name="All categories")
+            cat_trigger.click()
+            cat_popover = page.get_by_role("dialog", name="Filter by category")
+            expect(cat_popover).to_be_visible()
+            cat_popover.get_by_role("checkbox", name=re.compile(r"Groceries")).check()
+            page.keyboard.press("Escape")
+            expect(cat_popover).to_be_hidden()
             expect(matching_card).to_be_visible()
             expect(matching_card.locator("article.spending-match-card")).to_have_count(6)
             expect(matching_card.get_by_role("navigation", name="Matching expenses pagination")).to_have_count(0)
@@ -286,7 +292,7 @@ def run() -> None:
                 """() => {
                     const selectors = [
                         '.spending-header-card .spending-toggle-pill',
-                        '.spending-header-card .spending-category-select',
+                        '.spending-header-card .spending-category-trigger',
                         '.spending-header-card .spending-tag-trigger',
                         '.spending-header-card .spending-export-trigger',
                         '.spending-matching-toggle',

@@ -451,6 +451,7 @@ export interface SpendingExportFilters {
   year?: string;
   scope: 'group' | 'my_share';
   category?: string;
+  categories?: string[];
   tag?: string;
   untagged?: boolean;
   involvedOnly?: boolean;

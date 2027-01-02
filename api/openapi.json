@@ -8333,6 +8333,15 @@
       "SpendingExportFiltersDTO": {
         "additionalProperties": false,
         "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "category": {
             "type": "string"
           },
@@ -8531,7 +8540,7 @@
             "type": "string"
           },
           "filtered_category_minor": {
-            "description": "Exact minor-unit slice matching active_category when this item spans multiple categories",
+            "description": "Exact minor-unit slice matching active_categories (or active_category) when this item spans multiple categories",
             "format": "int64",
             "type": "integer"
           },
@@ -8872,6 +8881,15 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "active_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "active_category": {
             "type": "string"
@@ -9310,6 +9328,15 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "active_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "active_category": {
             "type": "string"
@@ -15630,14 +15657,20 @@
             }
           },
           {
-            "description": "Optional exact category filter (case-insensitive)",
-            "explode": false,
+            "description": "Optional exact category filter (case-insensitive; repeat for multiple)",
+            "explode": true,
             "in": "query",
             "name": "category",
             "schema": {
-              "description": "Optional exact category filter (case-insensitive)",
-              "maxLength": 40,
-              "type": "string"
+              "description": "Optional exact category filter (case-insensitive; repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           {
@@ -16089,14 +16122,20 @@
             }
           },
           {
-            "description": "Optional exact category filter (case-insensitive)",
-            "explode": false,
+            "description": "Optional exact category filter (case-insensitive; repeat for multiple)",
+            "explode": true,
             "in": "query",
             "name": "category",
             "schema": {
-              "description": "Optional exact category filter (case-insensitive)",
-              "maxLength": 40,
-              "type": "string"
+              "description": "Optional exact category filter (case-insensitive; repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           {

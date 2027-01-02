@@ -5,7 +5,7 @@ import {
   type LedgerDateRange,
 } from './ledgerDateRange.ts';
 import {
-  normalizeSpendingCategory,
+  normalizeSpendingCategories,
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
@@ -27,7 +27,7 @@ export type AppRoute =
       quarter?: string;
       year?: string;
       scope?: SpendingScope;
-      category?: string;
+      categories?: string[];
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
@@ -263,7 +263,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const quarter =
           effectivePeriod === 'quarter' ? parseValidYearQuarter(params.get('quarter')) : undefined;
         const year = effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
-        const category = normalizeSpendingCategory(params.get('category')) || undefined;
+        const categories = normalizeSpendingCategories(params.getAll('category'));
         const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
@@ -274,7 +274,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(quarter ? { quarter } : {}),
           ...(year ? { year } : {}),
           ...(scope ? { scope } : {}),
-          ...(category ? { category } : {}),
+          ...(categories.length > 0 ? { categories } : {}),
           ...(tag ? { tag } : {}),
           ...(untagged ? { untagged: true } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
@@ -375,9 +375,8 @@ export function buildRoutePath(route: AppRoute): string {
         if (route.scope === 'my_share') {
           qs.set('scope', 'my_share');
         }
-        const category = normalizeSpendingCategory(route.category);
-        if (category) {
-          qs.set('category', category);
+        for (const category of normalizeSpendingCategories(route.categories)) {
+          qs.append('category', category);
         }
         const tag = normalizeSpendingTag(route.tag);
         if (tag) {

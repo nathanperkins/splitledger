@@ -129,6 +129,7 @@ func (s *server) searchGroupItemsMCPTx(
 	expByID := make(map[string]sqlc.Expense, len(dd.expRows))
 	expStateByID := make(map[string]expVisState, len(dd.expRows))
 	matched := make([]mcpSearchItem, 0)
+	filterCategories := ledger.NormalizeSpendingCategoryFilters(nil, f.Category)
 
 	for _, exp := range dd.expRows {
 		expByID[exp.ID] = exp
@@ -175,7 +176,7 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 		cat := canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
-		if !matchesAnyCategorySlice(expAlloc, f.Category) {
+		if !ledger.MatchesAnySpendingCategorySlice(expAlloc, filterCategories) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
@@ -309,7 +310,7 @@ func (s *server) searchGroupItemsMCPTx(
 					canonicalCat,
 				)
 			}
-			if f.Category != "" && (!parentVisible || !matchesAnyCategorySlice(rAlloc, f.Category)) {
+			if f.Category != "" && (!parentVisible || !ledger.MatchesAnySpendingCategorySlice(rAlloc, filterCategories)) {
 				continue
 			}
 			if f.Untagged != nil && (!parentVisible || (len(tags) == 0) != *f.Untagged) {

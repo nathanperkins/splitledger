@@ -7,7 +7,7 @@ import {
   type AppRoute,
 } from '../../lib/router';
 import {
-  normalizeSpendingCategory,
+  normalizeSpendingCategories,
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
@@ -20,7 +20,7 @@ export interface SpendingRoutePatch {
   quarter?: string | null;
   year?: string | null;
   scope?: SpendingScope | null;
-  category?: string | null;
+  categories?: string[] | null;
   tag?: string | null;
   untagged?: boolean | null;
   involvedOnly?: boolean | null;
@@ -80,10 +80,10 @@ export function useSpendingNavigation({
       initialRoute.tab === 'spending' &&
       Boolean(initialRoute.sharedOnly),
   );
-  const [spendingCategory, setSpendingCategory] = useState(() =>
-    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.category
-      ? initialRoute.category
-      : '',
+  const [spendingCategories, setSpendingCategories] = useState<string[]>(() =>
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.categories
+      ? normalizeSpendingCategories(initialRoute.categories)
+      : [],
   );
   const [spendingTag, setSpendingTag] = useState(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.tag
@@ -113,8 +113,8 @@ export function useSpendingNavigation({
   spendingInvolvedOnlyRef.current = spendingInvolvedOnly;
   const spendingSharedOnlyRef = useRef(spendingSharedOnly);
   spendingSharedOnlyRef.current = spendingSharedOnly;
-  const spendingCategoryRef = useRef(spendingCategory);
-  spendingCategoryRef.current = spendingCategory;
+  const spendingCategoriesRef = useRef(spendingCategories);
+  spendingCategoriesRef.current = spendingCategories;
   const spendingTagRef = useRef(spendingTag);
   spendingTagRef.current = spendingTag;
   const spendingUntaggedRef = useRef(spendingUntagged);
@@ -129,7 +129,7 @@ export function useSpendingNavigation({
         quarter?: string;
         year?: string;
         scope?: SpendingScope;
-        category?: string;
+        categories?: string[];
         tag?: string;
         untagged?: boolean;
         involvedOnly?: boolean;
@@ -142,8 +142,8 @@ export function useSpendingNavigation({
       const year = overrides?.year ?? spendingYearRef.current;
       const scope = overrides?.scope ?? spendingScopeRef.current;
       const sharedOnly = overrides?.sharedOnly ?? spendingSharedOnlyRef.current;
-      const category = normalizeSpendingCategory(
-        overrides?.category ?? spendingCategoryRef.current,
+      const categories = normalizeSpendingCategories(
+        overrides?.categories ?? spendingCategoriesRef.current,
       );
       const hasTagOverride = overrides !== undefined && 'tag' in overrides;
       const hasUntaggedOverride = overrides !== undefined && 'untagged' in overrides;
@@ -172,7 +172,7 @@ export function useSpendingNavigation({
         ...(hasNonDefaultQuarter ? { quarter } : {}),
         ...(hasNonDefaultYear ? { year } : {}),
         ...(scope === 'my_share' ? { scope } : {}),
-        ...(category ? { category } : {}),
+        ...(categories.length > 0 ? { categories } : {}),
         ...(tag ? { tag } : {}),
         ...(untagged ? { untagged: true } : {}),
         ...(involvedOnly ? { involvedOnly: true } : {}),
@@ -190,7 +190,7 @@ export function useSpendingNavigation({
     setSpendingScope('group');
     setSpendingInvolvedOnly(false);
     setSpendingSharedOnly(false);
-    setSpendingCategory('');
+    setSpendingCategories([]);
     setSpendingTag('');
     setSpendingUntagged(false);
   }, []);
@@ -211,8 +211,8 @@ export function useSpendingNavigation({
     if (patch.scope !== undefined && patch.scope !== null) {
       setSpendingScope(patch.scope);
     }
-    if (patch.category !== undefined && patch.category !== null) {
-      setSpendingCategory(patch.category);
+    if (patch.categories !== undefined && patch.categories !== null) {
+      setSpendingCategories(normalizeSpendingCategories(patch.categories));
     }
     if (patch.tag !== undefined && patch.tag !== null) {
       setSpendingTag(patch.tag);
@@ -350,12 +350,12 @@ export function useSpendingNavigation({
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
   );
 
-  const handleSelectSpendingCategory = useCallback(
-    (nextCategory: string) => {
-      const normalized = normalizeSpendingCategory(nextCategory);
-      setSpendingCategory(normalized);
+  const handleChangeSpendingCategories = useCallback(
+    (nextCategories: string[]) => {
+      const normalized = normalizeSpendingCategories(nextCategories);
+      setSpendingCategories(normalized);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(buildSpendingRoute(activeGroupIdRef.current, { category: normalized }), {
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { categories: normalized }), {
           replace: true,
         });
       }
@@ -403,7 +403,7 @@ export function useSpendingNavigation({
   );
 
   const handleClearSpendingFilters = useCallback(() => {
-    setSpendingCategory('');
+    setSpendingCategories([]);
     setSpendingTag('');
     setSpendingUntagged(false);
     setSpendingInvolvedOnly(false);
@@ -411,7 +411,7 @@ export function useSpendingNavigation({
     if (activeGroupIdRef.current && tabRef.current === 'spending') {
       navigate(
         buildSpendingRoute(activeGroupIdRef.current, {
-          category: '',
+          categories: [],
           tag: '',
           untagged: false,
           involvedOnly: false,
@@ -430,7 +430,7 @@ export function useSpendingNavigation({
     spendingScope,
     spendingInvolvedOnly,
     spendingSharedOnly,
-    spendingCategory,
+    spendingCategories,
     spendingTag,
     spendingUntagged,
     spendingTrendMonths,
@@ -447,7 +447,7 @@ export function useSpendingNavigation({
     handleDrillDownSpendingYear,
     handleChangeSpendingInvolvedOnly,
     handleChangeSpendingSharedOnly,
-    handleSelectSpendingCategory,
+    handleChangeSpendingCategories,
     handleSelectSpendingTag,
     handleSelectSpendingUntagged,
     handleClearSpendingFilters,

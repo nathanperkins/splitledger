@@ -417,18 +417,6 @@ func finalizeMemberShares(byMember map[string]*SpendingMemberShareDTO) []Spendin
 	return out
 }
 
-func matchedCategoryDisplay(alloc map[string]int64, filterCategory, fallback string) string {
-	if filterCategory == "" {
-		return fallback
-	}
-	for sliceCat, sliceMinor := range alloc {
-		if sliceMinor != 0 && matchesCategoryFilter(sliceCat, filterCategory) {
-			return sliceCat
-		}
-	}
-	return fallback
-}
-
 // scaleMemberMapForFilter allocates a category-filtered slice across members proportionally
 // to the expense/refund's OwedByExp/CreditedByUser map (matching mixed-receipt my_share
 // proportional scaling parity) so wrapped.by_member strictly sums to net_spend_minor.

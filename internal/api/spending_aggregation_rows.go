@@ -63,13 +63,14 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, false)
 		}
 
-		if !matchesAnyCategorySlice(contrib.alloc, agg.opts.FilterCategory) || !matchesTag {
+		if !ledger.MatchesAnySpendingCategorySlice(contrib.alloc, agg.filterCategories) || !matchesTag {
 			continue
 		}
 
+		hasCatFilter := len(agg.filterCategories) > 0
 		matchedMinor := contrib.amountMinor
-		if agg.opts.FilterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(contrib.alloc, agg.opts.FilterCategory)
+		if hasCatFilter {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, agg.filterCategories)
 		}
 
 		if inPaceWindow {
@@ -92,10 +93,10 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			}
 			if agg.wrappedMemberAgg != nil {
 				isPersonalExp := exp.SplitMode == string(ledger.SplitPersonal)
-				expMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, agg.opts.OwedByExp[exp.ID], contrib.amountMinor, matchedMinor, agg.opts.FilterCategory != "")
+				expMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, agg.opts.OwedByExp[exp.ID], contrib.amountMinor, matchedMinor, hasCatFilter)
 				accumulateExpenseMembers(agg.wrappedMemberAgg, expMemberMap, isPersonalExp, agg.opts.Scope, agg.opts.CallerID, agg.opts.MemberNames)
 			}
-			expCatLabel := matchedCategoryDisplay(contrib.alloc, agg.opts.FilterCategory, contrib.category)
+			expCatLabel := ledger.MatchedSpendingCategoryDisplay(contrib.alloc, agg.filterCategories, contrib.category)
 			if isBetterBiggestExpense(agg.wrappedBiggest, matchedMinor, exp.ExpenseDate, exp.ID) {
 				agg.wrappedBiggest = &SpendingWrappedExpenseDTO{
 					ExpenseID:   exp.ID,
@@ -125,7 +126,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			if sliceMinor == 0 {
 				continue
 			}
-			if agg.opts.FilterCategory != "" && !matchesCategoryFilter(sliceCat, agg.opts.FilterCategory) {
+			if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
 				continue
 			}
 			agg.ensureCat(sliceCat).GrossSpendMinor += sliceMinor
@@ -151,7 +152,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 				itemTags = []string{}
 			}
 			var filteredMinor int64
-			if agg.opts.FilterCategory != "" && matchedMinor != contrib.amountMinor {
+			if hasCatFilter && matchedMinor != contrib.amountMinor {
 				filteredMinor = matchedMinor
 			}
 			var totalMinorPtr *int64
@@ -243,13 +244,14 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, true)
 		}
 
-		if !matchesAnyCategorySlice(contrib.alloc, agg.opts.FilterCategory) || !matchesTag {
+		if !ledger.MatchesAnySpendingCategorySlice(contrib.alloc, agg.filterCategories) || !matchesTag {
 			continue
 		}
 
+		hasCatFilter := len(agg.filterCategories) > 0
 		matchedMinor := contrib.amountMinor
-		if agg.opts.FilterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(contrib.alloc, agg.opts.FilterCategory)
+		if hasCatFilter {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, agg.filterCategories)
 		}
 
 		if inPaceWindow && r.Status == string(ledger.RefundConfirmed) {
@@ -286,7 +288,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 					agg.wrappedMonthNet[rYM] -= matchedMinor
 				}
 				if agg.wrappedMemberAgg != nil {
-					refMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, refundModelToDomain(r).CreditedByUser, contrib.amountMinor, matchedMinor, agg.opts.FilterCategory != "")
+					refMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, refundModelToDomain(r).CreditedByUser, contrib.amountMinor, matchedMinor, hasCatFilter)
 					accumulateRefundMembers(agg.wrappedMemberAgg, refMemberMap, isPersonal, r.Status, agg.opts.Scope, agg.opts.CallerID, agg.opts.MemberNames)
 				}
 			}
@@ -304,7 +306,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 				if sliceMinor == 0 {
 					continue
 				}
-				if agg.opts.FilterCategory != "" && !matchesCategoryFilter(sliceCat, agg.opts.FilterCategory) {
+				if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
 					continue
 				}
 				agg.ensureCat(sliceCat).ConfirmedRefundsMinor += sliceMinor
@@ -335,7 +337,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 				if sliceMinor == 0 {
 					continue
 				}
-				if agg.opts.FilterCategory != "" && !matchesCategoryFilter(sliceCat, agg.opts.FilterCategory) {
+				if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
 					continue
 				}
 				agg.ensureCat(sliceCat).PendingRefundsMinor += sliceMinor
@@ -370,7 +372,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 				parentDeleted = parent.DeletedAt.Valid
 			}
 			var filteredMinor int64
-			if agg.opts.FilterCategory != "" && matchedMinor != contrib.amountMinor {
+			if hasCatFilter && matchedMinor != contrib.amountMinor {
 				filteredMinor = matchedMinor
 			}
 			var totalMinorPtr *int64

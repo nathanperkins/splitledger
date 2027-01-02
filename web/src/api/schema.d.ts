@@ -4338,6 +4338,7 @@ export interface components {
             net_spend_minor: number;
         };
         SpendingExportFiltersDTO: {
+            categories?: string[] | null;
             category?: string;
             from_date?: string;
             involved_only: boolean;
@@ -4399,7 +4400,7 @@ export interface components {
             expense_id: string;
             /**
              * Format: int64
-             * @description Exact minor-unit slice matching active_category when this item spans multiple categories
+             * @description Exact minor-unit slice matching active_categories (or active_category) when this item spans multiple categories
              */
             filtered_category_minor?: number;
             fx_rate?: string;
@@ -4519,6 +4520,7 @@ export interface components {
              * @example https://example.com/schemas/SpendingSummaryDTO.json
              */
             readonly $schema?: string;
+            active_categories?: string[] | null;
             active_category?: string;
             active_tag?: string;
             active_untagged?: boolean;
@@ -4660,6 +4662,7 @@ export interface components {
              * @example https://example.com/schemas/SpendingTrendsDTO.json
              */
             readonly $schema?: string;
+            active_categories?: string[] | null;
             active_category?: string;
             active_tag?: string;
             active_untagged?: boolean;
@@ -8518,8 +8521,8 @@ export interface operations {
                 scope?: string;
                 /** @description Trailing months to include in trends when period=month (1-12, default 3) */
                 trend_months?: number;
-                /** @description Optional exact category filter (case-insensitive) */
-                category?: string;
+                /** @description Optional exact category filter (case-insensitive; repeat for multiple) */
+                category?: string[] | null;
                 /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
                 tag?: string;
                 /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
@@ -8745,8 +8748,8 @@ export interface operations {
                 month?: string;
                 /** @description Number of consecutive calendar months ending at month (1-12, default 3) */
                 months?: number;
-                /** @description Optional exact category filter (case-insensitive) */
-                category?: string;
+                /** @description Optional exact category filter (case-insensitive; repeat for multiple) */
+                category?: string[] | null;
                 /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
                 tag?: string;
                 /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */

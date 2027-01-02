@@ -262,7 +262,7 @@ func recordPriorCategoryDelta(agg map[string]*priorCatAggEntry, alloc map[string
 	}
 }
 
-func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map[string]*priorCatAggEntry) []SpendingCategoryMoverDTO {
+func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map[string]*priorCatAggEntry, filterCategories []string) []SpendingCategoryMoverDTO {
 	seen := make(map[string]struct{}, len(catAgg)+len(priorCatAgg))
 	movers := make([]SpendingCategoryMoverDTO, 0)
 	addKey := func(lowKey string) {
@@ -281,6 +281,9 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 			if category == "" {
 				category = pe.category
 			}
+		}
+		if len(filterCategories) > 0 && !ledger.MatchesSpendingCategoryFilter(category, filterCategories) {
+			return
 		}
 		delta := currNet - priorNet
 		if delta == 0 {
@@ -332,7 +335,7 @@ func computeSpendingTrendsFromRows(
 	refunds []sqlc.Refund,
 	endMonth string,
 	months int,
-	filterCategory string,
+	filterCategories []string,
 	filterTag string,
 	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
@@ -350,6 +353,7 @@ func computeSpendingTrendsFromRows(
 	for _, c := range parseGroupCategoriesJSON(group.CategoriesJson) {
 		groupCatCanonical[strings.ToLower(c)] = c
 	}
+	observedCanon := make(map[string]string)
 	canonicalCat := func(raw string) string {
 		c := strings.TrimSpace(raw)
 		if c == "" {
@@ -360,24 +364,21 @@ func computeSpendingTrendsFromRows(
 		}
 		return c
 	}
-
-	activeCategory := filterCategory
-	lowFilterCat := strings.ToLower(filterCategory)
-	matchedCanonical := false
-	if filterCategory != "" {
-		if canon, ok := groupCatCanonical[lowFilterCat]; ok {
-			activeCategory = canon
-			matchedCanonical = true
+	recordObserved := func(alloc map[string]int64) {
+		for sliceCat := range alloc {
+			low := strings.ToLower(sliceCat)
+			if _, ok := observedCanon[low]; !ok {
+				observedCanon[low] = sliceCat
+			}
 		}
 	}
+	normFilters := ledger.NormalizeSpendingCategoryFilters(filterCategories, "")
+	hasCatFilter := len(normFilters) > 0
 
 	expByID := make(map[string]sqlc.Expense, len(exps))
 	for _, exp := range exps {
 		expByID[exp.ID] = exp
-		if exp.DeletedAt.Valid {
-			continue
-		}
-		if sharedOnly && exp.SplitMode == string(ledger.SplitPersonal) {
+		if exp.DeletedAt.Valid || (sharedOnly && exp.SplitMode == string(ledger.SplitPersonal)) {
 			continue
 		}
 		ym, ok := extractYearMonth(exp.ExpenseDate)
@@ -385,28 +386,18 @@ func computeSpendingTrendsFromRows(
 			continue
 		}
 		pt := pointByMonth[ym]
-		if pt == nil {
-			continue
-		}
-		if involvement != nil && !involvement.involvesExpense(exp) {
+		if pt == nil || (involvement != nil && !involvement.involvesExpense(exp)) {
 			continue
 		}
 		alloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
-		if filterCategory != "" && !matchedCanonical {
-			for sliceCat := range alloc {
-				if strings.ToLower(sliceCat) == lowFilterCat {
-					activeCategory = sliceCat
-					matchedCanonical = true
-					break
-				}
-			}
+		if hasCatFilter {
+			recordObserved(alloc)
 		}
-		tags := parseTagsJSON(exp.TagsJson)
-		if !matchesAnyCategorySlice(alloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySlice(alloc, normFilters) || !matchesSpendingTagFilter(parseTagsJSON(exp.TagsJson), filterTag, filterUntagged) {
 			continue
 		}
-		if filterCategory != "" {
-			pt.GrossSpendMinor += matchedCategorySliceAmount(alloc, filterCategory)
+		if hasCatFilter {
+			pt.GrossSpendMinor += ledger.MatchedSpendingCategorySliceAmount(alloc, normFilters)
 		} else {
 			pt.GrossSpendMinor += exp.AmountMinor
 		}
@@ -425,10 +416,8 @@ func computeSpendingTrendsFromRows(
 			continue
 		}
 		parent, hasParent := expByID[r.ExpenseID]
-		if sharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
-			continue
-		}
-		if involvement != nil && (!hasParent || !involvement.involvesExpense(parent)) {
+		if (sharedOnly && hasParent && parent.SplitMode == string(ledger.SplitPersonal)) ||
+			(involvement != nil && (!hasParent || !involvement.involvesExpense(parent))) {
 			continue
 		}
 		parentCat := ledger.DefaultFallbackCategory
@@ -444,29 +433,17 @@ func computeSpendingTrendsFromRows(
 			parentTip = parent.TipMinor
 		}
 		rAlloc := ledger.AllocateRefundCategories(
-			parentCat,
-			parentAmount,
-			parentItems,
-			parentTax,
-			parentTip,
-			refundModelToDomain(r),
-			canonicalCat,
+			parentCat, parentAmount, parentItems, parentTax, parentTip, refundModelToDomain(r), canonicalCat,
 		)
-		if filterCategory != "" && !matchedCanonical {
-			for sliceCat := range rAlloc {
-				if strings.ToLower(sliceCat) == lowFilterCat {
-					activeCategory = sliceCat
-					matchedCanonical = true
-					break
-				}
-			}
+		if hasCatFilter {
+			recordObserved(rAlloc)
 		}
-		if !matchesAnyCategorySlice(rAlloc, filterCategory) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, normFilters) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
 			continue
 		}
 		matchedMinor := r.AmountMinor
-		if filterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(rAlloc, filterCategory)
+		if hasCatFilter {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(rAlloc, normFilters)
 		}
 		if r.Status == string(ledger.RefundConfirmed) {
 			pt.ConfirmedRefundsMinor += matchedMinor
@@ -474,6 +451,8 @@ func computeSpendingTrendsFromRows(
 			pt.PendingRefundsMinor += matchedMinor
 		}
 	}
+
+	activeCategories, activeCategory := ledger.ResolveActiveSpendingCategories(normFilters, groupCatCanonical, observedCanon)
 
 	sumNet := new(big.Int)
 	for i := range points {
@@ -499,6 +478,7 @@ func computeSpendingTrendsFromRows(
 		Month:                endMonth,
 		Months:               len(points),
 		ActiveCategory:       activeCategory,
+		ActiveCategories:     activeCategories,
 		ActiveTag:            filterTag,
 		ActiveUntagged:       filterUntagged,
 		InvolvedOnly:         involvement != nil,
@@ -526,7 +506,11 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
 	}
 
-	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+	filterCategories, err := validateSpendingCategoryFilters(in.Category, "")
+	if err != nil {
+		return nil, err
+	}
+	_, filterTag := normalizeSpendingFilters("", in.Tag)
 
 	var trends SpendingTrendsDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -535,17 +519,7 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 			return err
 		}
 		trends = computeSpendingTrendsFromRows(
-			group,
-			exps,
-			itemsByExp,
-			refunds,
-			month,
-			months,
-			filterCategory,
-			filterTag,
-			in.Untagged,
-			involvement,
-			in.SharedOnly,
+			group, exps, itemsByExp, refunds, month, months, filterCategories, filterTag, in.Untagged, involvement, in.SharedOnly,
 		)
 		return nil
 	})

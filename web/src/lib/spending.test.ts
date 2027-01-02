@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   SPENDING_ITEMS_PAGE_SIZE,
+  areSpendingCategoryListsEqual,
   computeBarWidthPct,
   computeFixedVariableSplit,
   computeSharedPersonalSplit,
@@ -10,14 +11,19 @@ import {
   doesSpendingSummaryMatchFilters,
   filterSpendingItemsByCategory,
   formatMerchantCounts,
+  formatSpendingCategoryFilterLabel,
   formatSpendingDateSpan,
   formatSpendingItemsCount,
   formatSpendingTagCounts,
   isDateOutsideMonth,
   isDateOutsidePeriod,
+  isSpendingCategorySelected,
+  normalizeSpendingCategories,
   normalizeSpendingCategory,
   normalizeSpendingTag,
   paginateSpendingItems,
+  resolveDisplaySpendingCategories,
+  toggleSpendingCategory,
 } from './spending.ts';
 
 describe('spending helpers', () => {
@@ -30,6 +36,45 @@ describe('spending helpers', () => {
     assert.equal(normalizeSpendingTag('  #Road   Trip  '), 'road-trip');
     assert.equal(normalizeSpendingTag('   ###   '), '');
     assert.equal(normalizeSpendingTag(undefined), '');
+
+    assert.deepEqual(
+      normalizeSpendingCategories(['  Groceries  ', 'dining', 'GROCERIES', '', 'Dining  ']),
+      ['Groceries', 'dining'],
+    );
+    assert.deepEqual(toggleSpendingCategory(['Groceries'], 'dining'), ['Groceries', 'dining']);
+    assert.deepEqual(toggleSpendingCategory(['Groceries', 'Dining'], 'groceries'), ['Dining']);
+    assert.equal(isSpendingCategorySelected(['Groceries', 'Dining'], 'DINING'), true);
+    assert.equal(isSpendingCategorySelected(['Groceries'], 'Travel'), false);
+    assert.equal(
+      areSpendingCategoryListsEqual(['Groceries', 'Dining'], ['dining', 'GROCERIES']),
+      true,
+    );
+    assert.equal(areSpendingCategoryListsEqual(['Groceries'], ['Groceries', 'Dining']), false);
+    assert.equal(formatSpendingCategoryFilterLabel([]), 'All categories');
+    assert.equal(formatSpendingCategoryFilterLabel(['Groceries']), 'Groceries');
+    assert.equal(formatSpendingCategoryFilterLabel(['Groceries', 'Dining']), '2 categories');
+    assert.deepEqual(
+      resolveDisplaySpendingCategories(
+        ['groceries', 'dining'],
+        { active_category: '', active_categories: ['Groceries', 'Dining'] },
+        true,
+      ),
+      ['Groceries', 'Dining'],
+    );
+    assert.deepEqual(
+      resolveDisplaySpendingCategories(['groceries'], { active_category: 'Groceries' }, true),
+      ['Groceries'],
+    );
+    assert.deepEqual(toggleSpendingCategory(['Groceries'], '   '), ['Groceries']);
+    assert.deepEqual(toggleSpendingCategory(['Groceries'], ''), ['Groceries']);
+    assert.deepEqual(
+      resolveDisplaySpendingCategories(
+        ['groceries', 'dining'],
+        { active_category: '', active_categories: ['Travel'] },
+        false,
+      ),
+      ['groceries', 'dining'],
+    );
   });
 
   it('checks whether a summary response matches active spending filters', () => {
@@ -367,6 +412,64 @@ describe('spending helpers', () => {
     assert.equal(second.filtered_category_minor, undefined);
     assert.equal(computeSpendingItemsTotals(dining).netMinor, 6500);
     assert.equal(filterSpendingItemsByCategory(items, '').length, 2);
+    const both = filterSpendingItemsByCategory(items, ['travel', 'dining']);
+    assert.equal(both.length, 2);
+    assert.equal(both[0]?.filtered_category_minor, 0);
+    assert.equal(computeSpendingItemsTotals(both).netMinor, 12500);
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        {
+          month: '2026-12',
+          active_category: '',
+          active_categories: ['Travel', 'Dining'],
+          active_tag: '',
+          active_untagged: false,
+          involved_only: false,
+        },
+        '2026-12',
+        ['dining', 'travel'],
+        '',
+        false,
+        false,
+      ),
+      true,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        {
+          month: '2026-12',
+          active_category: 'Travel',
+          active_categories: ['Travel'],
+          active_tag: '',
+          active_untagged: false,
+          involved_only: false,
+        },
+        '2026-12',
+        ['dining', 'travel'],
+        '',
+        false,
+        false,
+      ),
+      false,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        {
+          month: '2026-12',
+          active_category: '',
+          active_categories: ['Travel', 'Groceries'],
+          active_tag: '',
+          active_untagged: false,
+          involved_only: false,
+        },
+        '2026-12',
+        ['dining', 'travel'],
+        '',
+        false,
+        false,
+      ),
+      false,
+    );
   });
 
   it('computes shared vs personal percentages safely including zero and negative nets', () => {

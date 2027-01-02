@@ -7,6 +7,8 @@ import {
 } from '../../lib/categoryColors';
 import { formatMinor } from '../../lib/money';
 
+import { isSpendingCategorySelected, normalizeSpendingCategories } from '../../lib/spending';
+
 export type CompositionChartMode = 'bar' | 'donut';
 
 interface SpendingCompositionChartProps {
@@ -14,7 +16,8 @@ interface SpendingCompositionChartProps {
   totalNetMinor: number;
   groupCurrency: string;
   groupCategoryIcons?: Record<string, string>;
-  activeCategory: string;
+  activeCategory?: string;
+  activeCategories?: string[];
   onSelectCategory: (category: string) => void;
   mode: CompositionChartMode;
   onModeChange: (next: CompositionChartMode) => void;
@@ -29,6 +32,7 @@ export function SpendingCompositionChart({
   groupCurrency,
   groupCategoryIcons,
   activeCategory,
+  activeCategories,
   onSelectCategory,
   mode,
   onModeChange,
@@ -43,10 +47,13 @@ export function SpendingCompositionChart({
     );
   }
 
-  const activeLow = activeCategory.trim().toLowerCase();
-  const hasSelectedSlice = Boolean(
-    activeLow && colorInfo.slices.some((s) => !s.isOther && s.key === activeLow),
-  );
+  const selectedCategories =
+    activeCategories && activeCategories.length > 0
+      ? normalizeSpendingCategories(activeCategories)
+      : normalizeSpendingCategories(activeCategory);
+  const isSliceSelected = (slice: CompositionSlice) =>
+    !slice.isOther && isSpendingCategorySelected(selectedCategories, slice.category);
+  const hasSelectedSlice = colorInfo.slices.some((s) => isSliceSelected(s));
 
   // Keep the chart mounted while a category filter selects the remaining slice
   // so clicking/pressing Enter doesn't unmount the active toggle or drop focus.
@@ -123,7 +130,7 @@ export function SpendingCompositionChart({
           aria-label="Category spending composition bar chart"
         >
           {colorInfo.slices.map((slice) => {
-            const isSelected = !slice.isOther && activeLow === slice.key;
+            const isSelected = isSliceSelected(slice);
             const ariaLabel = getSliceLabel(slice);
             const style = {
               flexGrow: Math.max(0.001, slice.amountMinor),
@@ -173,7 +180,7 @@ export function SpendingCompositionChart({
                 strokeWidth="26"
               />
               {donutArcs.map(({ slice, drawLen, dashOffset }) => {
-                const isSelected = !slice.isOther && activeLow === slice.key;
+                const isSelected = isSliceSelected(slice);
                 const isFocused = !slice.isOther && focusedKey === slice.key;
                 const isDimmed = hasEmphasis && !isSelected && !isFocused;
                 const ariaLabel = getSliceLabel(slice);
@@ -270,7 +277,7 @@ export function SpendingCompositionChart({
 
       <ul className="spending-comp-legend" role="list">
         {colorInfo.slices.map((slice) => {
-          const isSelected = !slice.isOther && activeLow === slice.key;
+          const isSelected = isSliceSelected(slice);
           const swatchStyle = { backgroundColor: categoryColorVar(slice.colorToken) };
           if (slice.isOther) {
             return (

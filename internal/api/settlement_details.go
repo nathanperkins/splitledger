@@ -149,6 +149,7 @@ func (d *settlementDetailData) canonicalCat(raw string) string {
 
 type settlementSpendingAcc struct {
 	filterCategory   string
+	filterCategories []string
 	filterTag        string
 	availCatMap      map[string]string
 	availTagSet      map[string]struct{}
@@ -165,13 +166,15 @@ func newSettlementSpendingAcc(rawCategory, rawTag string) *settlementSpendingAcc
 			filterTag = nt[0]
 		}
 	}
+	filterCategory := strings.Join(strings.Fields(rawCategory), " ")
 	return &settlementSpendingAcc{
-		filterCategory: strings.Join(strings.Fields(rawCategory), " "),
-		filterTag:      filterTag,
-		availCatMap:    make(map[string]string),
-		availTagSet:    make(map[string]struct{}),
-		catAgg:         make(map[string]*CategorySpendingDTO),
-		tagAgg:         make(map[string]*TagSpendingDTO),
+		filterCategory:   filterCategory,
+		filterCategories: ledger.NormalizeSpendingCategoryFilters(nil, filterCategory),
+		filterTag:        filterTag,
+		availCatMap:      make(map[string]string),
+		availTagSet:      make(map[string]struct{}),
+		catAgg:           make(map[string]*CategorySpendingDTO),
+		tagAgg:           make(map[string]*TagSpendingDTO),
 	}
 }
 
@@ -195,12 +198,12 @@ func (a *settlementSpendingAcc) recordSlices(alloc map[string]int64, cat string,
 }
 
 func (a *settlementSpendingAcc) addAlloc(alloc map[string]int64, tags []string, totalMinor int64, isRefund bool) {
-	if !matchesAnyCategorySlice(alloc, a.filterCategory) || !matchesTagFilter(tags, a.filterTag) {
+	if !ledger.MatchesAnySpendingCategorySlice(alloc, a.filterCategories) || !matchesTagFilter(tags, a.filterTag) {
 		return
 	}
 	matchedMinor := totalMinor
-	if a.filterCategory != "" {
-		matchedMinor = matchedCategorySliceAmount(alloc, a.filterCategory)
+	if len(a.filterCategories) > 0 {
+		matchedMinor = ledger.MatchedSpendingCategorySliceAmount(alloc, a.filterCategories)
 	}
 	if isRefund {
 		a.confirmedRefunds += matchedMinor

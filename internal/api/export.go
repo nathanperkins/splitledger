@@ -1242,7 +1242,12 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filterCategory, filterTag := normalizeSpendingFilters(qs.Get("category"), rawTag)
+	filterCategories, err := validateSpendingCategoryFilters(qs["category"], "")
+	if err != nil {
+		writeExportStatusError(w, err, "invalid category filter")
+		return
+	}
+	_, filterTag := normalizeSpendingFilters("", rawTag)
 	effectiveInvolvedOnly := involvedOnly && scope == SpendingScopeGroup
 	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly
 
@@ -1301,19 +1306,19 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		filename = buildSpendingExportFilename(group.Name, period, scope, sharedOnly, format)
 
 		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-			Period:          period,
-			Scope:           scope,
-			CallerID:        callerID,
-			OwedByExp:       owedByExp,
-			Involvement:     involvement,
-			FilterCategory:  filterCategory,
-			FilterTag:       filterTag,
-			FilterUntagged:  untagged,
-			ExcludePersonal: sharedOnly,
-			IncludeItems:    true,
-			IncludeTrends:   false,
-			Now:             now,
-			MemberNames:     members.Names,
+			Period:           period,
+			Scope:            scope,
+			CallerID:         callerID,
+			OwedByExp:        owedByExp,
+			Involvement:      involvement,
+			FilterCategories: filterCategories,
+			FilterTag:        filterTag,
+			FilterUntagged:   untagged,
+			ExcludePersonal:  sharedOnly,
+			IncludeItems:     true,
+			IncludeTrends:    false,
+			Now:              now,
+			MemberNames:      members.Names,
 		})
 
 		if format == "csv" {
@@ -1344,6 +1349,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 				ToDate:       summary.ToDate,
 				Scope:        summary.Scope,
 				Category:     summary.ActiveCategory,
+				Categories:   summary.ActiveCategories,
 				Tag:          summary.ActiveTag,
 				Untagged:     summary.ActiveUntagged,
 				InvolvedOnly: summary.InvolvedOnly,

@@ -852,31 +852,6 @@ func makeCanonicalCategoryFn(groupCats []string) func(string) string {
 	}
 }
 
-func matchesAnyCategorySlice(alloc map[string]int64, filterCategory string) bool {
-	if strings.TrimSpace(filterCategory) == "" {
-		return true
-	}
-	for cat, amt := range alloc {
-		if amt != 0 && matchesCategoryFilter(cat, filterCategory) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchedCategorySliceAmount(alloc map[string]int64, filterCategory string) int64 {
-	if strings.TrimSpace(filterCategory) == "" {
-		return 0
-	}
-	var total int64
-	for cat, amt := range alloc {
-		if matchesCategoryFilter(cat, filterCategory) {
-			total += amt
-		}
-	}
-	return total
-}
-
 func resolvePatchedItemCategory(requested, existingItemCat, parentCategory string, groupCats []string, allocMode ledger.ItemAllocationMode) (string, error) {
 	if containsControlChar(requested) {
 		return "", errors.New("item category must not contain control characters")
