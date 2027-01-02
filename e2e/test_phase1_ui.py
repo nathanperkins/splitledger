@@ -304,6 +304,10 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Reverting field back to original empty value clears dirty state -> Escape closes immediately.
             payee_input.fill("")
             expect(add_dlg).to_have_attribute("closedby", "any")
+            if payee_input.get_attribute("aria-expanded") == "true":
+                page.keyboard.press("Escape")
+                expect(payee_input).to_have_attribute("aria-expanded", "false")
+                expect(add_dlg).to_be_visible()
             page.keyboard.press("Escape")
             expect(add_dlg).to_be_hidden()
             expect(page.get_by_role("dialog", name="Discard unsaved changes?")).to_have_count(0)
