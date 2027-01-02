@@ -85,7 +85,7 @@ func (s *server) registerMCPReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_monthly_spending",
 		Title:       "Get Monthly Spending",
-		Description: "Returns unrestricted SplitLedger aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for a single YYYY-MM month or an inclusive 1–12 month range (from_month..to_month). Optionally set involved_only=true to include only expenses involving the caller, or shared_only=true to exclude all personal expenses (split_mode=personal) and their linked refunds. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
+		Description: "Returns unrestricted SplitLedger aggregated monthly spending totals (gross, confirmed refunds, net, pending refunds) broken down by category and tag for a single YYYY-MM month or an inclusive 1–12 month range (from_month..to_month). Supports optional categories (array, takes precedence over legacy category), tag, untagged, involved_only, and shared_only filters. Contains aggregate totals only — never individual line-item payees, descriptions, notes, or merchants.",
 		Meta:        mcpUIToolMeta(mcpUIMonthlySpendingURI),
 		Annotations: mcpReadOnlyAnnotations("Get Monthly Spending"),
 	}, s.mcpGetMonthlySpending)

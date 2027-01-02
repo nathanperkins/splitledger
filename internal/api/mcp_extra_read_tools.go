@@ -97,7 +97,8 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 				"year":             map[string]any{"type": "integer", "minimum": 1, "maximum": 9999, "description": "Optional calendar year for period \"quarter\" or \"year\" (defaults to current UTC year)."},
 				"quarter":          map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "description": "Optional quarter 1-4 when period is \"quarter\" (defaults to current UTC quarter)."},
 				"scope":            map[string]any{"type": "string", "enum": []string{"group", "my_share"}, "description": "Spending scope: \"group\" (default) or \"my_share\"."},
-				"category":         map[string]any{"type": "string", "description": "Optional category filter."},
+				"category":         map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen, "description": "Optional legacy single category filter."},
+				"categories":       map[string]any{"type": "array", "maxItems": maxSpendingCategoryFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen}, "description": "Optional list of category filters (case-insensitive; takes precedence over category when non-empty)."},
 				"tag":              map[string]any{"type": "string", "description": "Optional tag filter (mutually exclusive with untagged=true)."},
 				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true for untagged expenses and refunds only (mutually exclusive with tag)."},
 				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
@@ -880,18 +881,19 @@ func (s *server) mcpListSettlements(ctx context.Context, _ *mcp.CallToolRequest,
 const maxMCPByPayee = 25
 
 type mcpGetSpendingSummaryInput struct {
-	GroupID        string `json:"group_id"`
-	Period         string `json:"period,omitempty"`
-	Month          string `json:"month,omitempty"`
-	Year           *int   `json:"year,omitempty"`
-	Quarter        *int   `json:"quarter,omitempty"`
-	Scope          string `json:"scope,omitempty"`
-	Category       string `json:"category,omitempty"`
-	Tag            string `json:"tag,omitempty"`
-	Untagged       bool   `json:"untagged,omitempty"`
-	InvolvedOnly   bool   `json:"involved_only,omitempty"`
-	SharedOnly     bool   `json:"shared_only,omitempty"`
-	IncludeByPayee bool   `json:"include_by_payee,omitempty"`
+	GroupID        string   `json:"group_id"`
+	Period         string   `json:"period,omitempty"`
+	Month          string   `json:"month,omitempty"`
+	Year           *int     `json:"year,omitempty"`
+	Quarter        *int     `json:"quarter,omitempty"`
+	Scope          string   `json:"scope,omitempty"`
+	Category       string   `json:"category,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	Tag            string   `json:"tag,omitempty"`
+	Untagged       bool     `json:"untagged,omitempty"`
+	InvolvedOnly   bool     `json:"involved_only,omitempty"`
+	SharedOnly     bool     `json:"shared_only,omitempty"`
+	IncludeByPayee bool     `json:"include_by_payee,omitempty"`
 }
 
 func formatMCPCategorySpendingWithDeltas(rows []CategorySpendingDTO, curr string) []map[string]any {
@@ -1118,6 +1120,7 @@ func aggregateMCPByPayee(
 	}
 
 	hiddenExpenseCount := 0
+	filterCategories := ledger.NormalizeSpendingCategoryFilters(opts.FilterCategories, opts.FilterCategory)
 	for _, exp := range exps {
 		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
 			continue
@@ -1130,7 +1133,7 @@ func aggregateMCPByPayee(
 			continue
 		}
 		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
-			!matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) {
+			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
 			continue
 		}
 		if !expVisibleByID[exp.ID] {
@@ -1139,8 +1142,8 @@ func aggregateMCPByPayee(
 		}
 
 		matchedMinor := contrib.amountMinor
-		if opts.FilterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
+		if len(filterCategories) > 0 {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, filterCategories)
 		}
 		mKey, mDisplay, mFromPayee := resolveMerchantIdentity(exp.Payee, exp.Description)
 		entry := ensure(mKey)
@@ -1196,13 +1199,13 @@ func aggregateMCPByPayee(
 			continue
 		}
 		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
-			!matchesAnyCategorySlice(contrib.alloc, opts.FilterCategory) {
+			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
 			continue
 		}
 
 		matchedMinor := contrib.amountMinor
-		if opts.FilterCategory != "" {
-			matchedMinor = matchedCategorySliceAmount(contrib.alloc, opts.FilterCategory)
+		if len(filterCategories) > 0 {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, filterCategories)
 		}
 		var mKey, mDisplay string
 		var mFromPayee bool
@@ -1304,7 +1307,11 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
-	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+	filterCategories, err := validateSpendingCategoryFilters(in.Categories, in.Category)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	_, filterTag := normalizeSpendingFilters("", in.Tag)
 
 	var payload map[string]any
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -1350,7 +1357,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			CallerID:           caller.ID,
 			OwedByExp:          owedByExp,
 			Involvement:        involvement,
-			FilterCategory:     filterCategory,
+			FilterCategories:   filterCategories,
 			FilterTag:          filterTag,
 			FilterUntagged:     in.Untagged,
 			ExcludePersonal:    in.SharedOnly,
@@ -1405,7 +1412,10 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"trends":                      formatMCPTrendBuckets(sum.Trends, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategory, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
+			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategories, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
+		}
+		if len(sum.ActiveCategories) > 0 {
+			payload["active_categories"] = sum.ActiveCategories
 		}
 		if ins := formatMCPInsights(sum.Insights, curr); ins != nil {
 			payload["insights"] = ins

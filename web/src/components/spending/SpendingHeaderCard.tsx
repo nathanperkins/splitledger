@@ -18,8 +18,9 @@ interface SpendingHeaderCardProps {
   involvedOnly: boolean;
   onChangeInvolvedOnly: (next: boolean) => void;
   displayedCategories: string[];
-  activeCategory: string;
-  onSelectCategory: (category: string) => void;
+  activeCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
+  onChangeCategories: (categories: string[]) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
   activeTag: string;
@@ -58,8 +59,9 @@ export function SpendingHeaderCard({
   involvedOnly,
   onChangeInvolvedOnly,
   displayedCategories,
-  activeCategory,
-  onSelectCategory,
+  activeCategories,
+  groupCategoryIcons,
+  onChangeCategories,
   showTagsFilterGroup,
   displayedTags,
   activeTag,
@@ -186,8 +188,9 @@ export function SpendingHeaderCard({
         involvedOnly={involvedOnly}
         onChangeInvolvedOnly={onChangeInvolvedOnly}
         displayedCategories={displayedCategories}
-        activeCategory={activeCategory}
-        onSelectCategory={onSelectCategory}
+        activeCategories={activeCategories}
+        groupCategoryIcons={groupCategoryIcons}
+        onChangeCategories={onChangeCategories}
         showTagsFilterGroup={showTagsFilterGroup}
         displayedTags={displayedTags}
         activeTag={activeTag}

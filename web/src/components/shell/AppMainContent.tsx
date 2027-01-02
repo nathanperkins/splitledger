@@ -495,10 +495,10 @@ export function AppMainContent({
                   onChangeInvolvedOnly={spendingNav.handleChangeSpendingInvolvedOnly}
                   sharedOnly={spendingNav.spendingSharedOnly}
                   onChangeSharedOnly={spendingNav.handleChangeSpendingSharedOnly}
-                  activeCategory={spendingNav.spendingCategory}
+                  activeCategories={spendingNav.spendingCategories}
                   activeTag={spendingNav.spendingTag}
                   activeUntagged={spendingNav.spendingUntagged}
-                  onSelectCategory={spendingNav.handleSelectSpendingCategory}
+                  onChangeCategories={spendingNav.handleChangeSpendingCategories}
                   onSelectTag={spendingNav.handleSelectSpendingTag}
                   onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
                   onClearFilters={spendingNav.handleClearSpendingFilters}

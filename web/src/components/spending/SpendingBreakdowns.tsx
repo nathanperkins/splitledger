@@ -7,6 +7,7 @@ import {
   normalizeCategoryColorKey,
 } from '../../lib/categoryColors';
 import { formatMinor } from '../../lib/money';
+import { isSpendingCategorySelected } from '../../lib/spending';
 import { type CompositionChartMode, SpendingCompositionChart } from './SpendingCompositionChart';
 
 interface SpendingBreakdownsProps {
@@ -20,7 +21,7 @@ interface SpendingBreakdownsProps {
   sortedCategories: CategorySpendingDTO[];
   catColorInfo: CategoryColorMapResult;
   maxCatNet: number;
-  activeCategory: string;
+  activeCategories: string[];
   compositionMode: CompositionChartMode;
   onCompositionModeChange: (mode: CompositionChartMode) => void;
   onBarSelectCategory: (category: string) => void;
@@ -43,7 +44,7 @@ export function SpendingBreakdowns({
   sortedCategories,
   catColorInfo,
   maxCatNet,
-  activeCategory,
+  activeCategories,
   compositionMode,
   onCompositionModeChange,
   onBarSelectCategory,
@@ -70,7 +71,7 @@ export function SpendingBreakdowns({
             totalNetMinor={summary.net_spend_minor}
             groupCurrency={groupCurrency}
             groupCategoryIcons={groupCategoryIcons}
-            activeCategory={activeCategory}
+            activeCategories={activeCategories}
             onSelectCategory={onBarSelectCategory}
             mode={compositionMode}
             onModeChange={onCompositionModeChange}
@@ -98,7 +99,7 @@ export function SpendingBreakdowns({
                 'cat-other';
               const catColor = categoryColorVar(catToken);
               const catIcon = resolveCategoryIcon(item.category, groupCategoryIcons);
-              const isSelected = activeCategory.toLowerCase() === item.category.toLowerCase();
+              const isSelected = isSpendingCategorySelected(activeCategories, item.category);
               return (
                 <button
                   key={item.category}

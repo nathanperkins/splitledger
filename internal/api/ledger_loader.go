@@ -14,10 +14,11 @@ import (
 )
 
 type ledgerFilterParams struct {
-	qLower         string
-	filterCategory string
-	normTag        string
-	dateRange      ledger.DateRange
+	qLower           string
+	filterCategory   string
+	filterCategories []string
+	normTag          string
+	dateRange        ledger.DateRange
 }
 
 type settledNonCallerExp struct {
@@ -88,11 +89,13 @@ func parseLedgerFilterParams(in *getLedgerInput) (ledgerFilterParams, error) {
 			normTag = nt[0]
 		}
 	}
+	filterCategory := strings.Join(strings.Fields(in.Category), " ")
 	return ledgerFilterParams{
-		qLower:         strings.ToLower(strings.TrimSpace(in.Q)),
-		filterCategory: strings.Join(strings.Fields(in.Category), " "),
-		normTag:        normTag,
-		dateRange:      dateRange,
+		qLower:           strings.ToLower(strings.TrimSpace(in.Q)),
+		filterCategory:   filterCategory,
+		filterCategories: ledger.NormalizeSpendingCategoryFilters(nil, filterCategory),
+		normTag:          normTag,
+		dateRange:        dateRange,
 	}, nil
 }
 

@@ -6,12 +6,43 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nathanperkins/splitledger/internal/db/sqlc"
 	"github.com/nathanperkins/splitledger/internal/ledger"
 )
+
+const (
+	maxSpendingCategoryFilters   = 50
+	maxSpendingCategoryFilterLen = 40
+	maxSpendingCategoryRawLen    = maxSpendingCategoryFilterLen * 4
+)
+
+func validateSpendingCategoryFilters(categories []string, legacySingle string) ([]string, error) {
+	if len(categories) > maxSpendingCategoryFilters {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d category filters may be specified", maxSpendingCategoryFilters))
+	}
+	for _, raw := range categories {
+		if len(raw) > maxSpendingCategoryRawLen {
+			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+		}
+	}
+	if len(legacySingle) > maxSpendingCategoryRawLen {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+	}
+	normalized := ledger.NormalizeSpendingCategoryFilters(categories, legacySingle)
+	if len(normalized) > maxSpendingCategoryFilters {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d category filters may be specified", maxSpendingCategoryFilters))
+	}
+	for _, cat := range normalized {
+		if utf8.RuneCountInString(cat) > maxSpendingCategoryFilterLen {
+			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+		}
+	}
+	return normalized, nil
+}
 
 // SpendingPeriod identifies the calendar breakout granularity for spending analytics.
 type SpendingPeriod string
@@ -73,6 +104,7 @@ type SpendingAggregationOptions struct {
 	OwedByExp          map[string]map[string]int64
 	Involvement        *spendingInvolvementFilter
 	FilterCategory     string
+	FilterCategories   []string
 	FilterTag          string
 	FilterUntagged     bool
 	ExcludePersonal    bool
@@ -393,16 +425,17 @@ func resolveRefundContribution(
 
 // SpendingExportFiltersDTO records the resolved period and filters applied to a scoped spending export.
 type SpendingExportFiltersDTO struct {
-	Period       string `json:"period"`
-	PeriodLabel  string `json:"period_label"`
-	FromDate     string `json:"from_date,omitempty"`
-	ToDate       string `json:"to_date,omitempty"`
-	Scope        string `json:"scope"`
-	Category     string `json:"category,omitempty"`
-	Tag          string `json:"tag,omitempty"`
-	Untagged     bool   `json:"untagged"`
-	InvolvedOnly bool   `json:"involved_only"`
-	SharedOnly   bool   `json:"shared_only"`
+	Period       string   `json:"period"`
+	PeriodLabel  string   `json:"period_label"`
+	FromDate     string   `json:"from_date,omitempty"`
+	ToDate       string   `json:"to_date,omitempty"`
+	Scope        string   `json:"scope"`
+	Category     string   `json:"category,omitempty"`
+	Categories   []string `json:"categories,omitempty"`
+	Tag          string   `json:"tag,omitempty"`
+	Untagged     bool     `json:"untagged"`
+	InvolvedOnly bool     `json:"involved_only"`
+	SharedOnly   bool     `json:"shared_only"`
 }
 
 func buildSpendingExportFilename(groupName string, period ResolvedSpendingPeriod, scope SpendingScope, sharedOnly bool, format string) string {

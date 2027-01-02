@@ -13,6 +13,8 @@ import {
   type SpendingScope,
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
+  isSpendingCategorySelected,
+  toggleSpendingCategory,
 } from '../../lib/spending';
 import type { CompositionChartMode } from './SpendingCompositionChart';
 import {
@@ -38,10 +40,10 @@ export interface UseSpendingViewStateArgs {
   scope: SpendingScope;
   involvedOnly: boolean;
   sharedOnly: boolean;
-  activeCategory: string;
+  activeCategories: string[];
   activeTag: string;
   activeUntagged: boolean;
-  onSelectCategory: (category: string) => void;
+  onChangeCategories: (categories: string[]) => void;
   onSelectTag: (tag: string) => void;
   onSelectUntagged: (untagged: boolean) => void;
   onClearFilters: () => void;
@@ -63,10 +65,10 @@ export function useSpendingViewState({
   scope,
   involvedOnly,
   sharedOnly,
-  activeCategory,
+  activeCategories,
   activeTag,
   activeUntagged,
-  onSelectCategory,
+  onChangeCategories,
   onSelectTag,
   onSelectUntagged,
   onClearFilters,
@@ -101,6 +103,10 @@ export function useSpendingViewState({
 
   const activePeriodKey = getActivePeriodKey(period, month, quarter, year);
   const effectiveInvolvedOnly = scope === 'group' ? involvedOnly : false;
+  const activeCategoriesKey = activeCategories
+    .map((c) => c.toLowerCase())
+    .sort()
+    .join('\x00');
   const merchantFetchKey = JSON.stringify([
     groupId ?? '',
     period,
@@ -108,7 +114,7 @@ export function useSpendingViewState({
     scope,
     effectiveInvolvedOnly,
     sharedOnly,
-    activeCategory.toLowerCase(),
+    activeCategoriesKey,
     activeTag,
     activeUntagged,
   ]);
@@ -163,7 +169,7 @@ export function useSpendingViewState({
   const maxTagNet = Math.max(1, ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)));
 
   const hasBreakdownFilter = Boolean(
-    activeCategory || activeTag || activeUntagged || activeMerchantKey || selectedDay,
+    activeCategories.length > 0 || activeTag || activeUntagged || activeMerchantKey || selectedDay,
   );
   const matchingExpandResetKey = JSON.stringify([
     groupId ?? '',
@@ -190,7 +196,7 @@ export function useSpendingViewState({
   ]);
 
   const hasActiveFilter = Boolean(
-    activeCategory ||
+    activeCategories.length > 0 ||
     activeTag ||
     activeUntagged ||
     effectiveInvolvedOnly ||
@@ -201,10 +207,12 @@ export function useSpendingViewState({
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
   const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
+  const missingActiveCategories = activeCategories.filter(
+    (cat) => !availableCategories.some((avail) => avail.toLowerCase() === cat.toLowerCase()),
+  );
   const displayedCategories =
-    activeCategory &&
-    !availableCategories.some((cat) => cat.toLowerCase() === activeCategory.toLowerCase())
-      ? [activeCategory, ...availableCategories]
+    missingActiveCategories.length > 0
+      ? [...missingActiveCategories, ...availableCategories]
       : availableCategories;
   const displayedTags =
     !activeUntagged && activeTag && !availableTags.includes(activeTag)
@@ -216,7 +224,7 @@ export function useSpendingViewState({
   const summaryMatchesFilters = doesSpendingSummaryMatchFilters(
     summary,
     activePeriodKey,
-    activeCategory,
+    activeCategories,
     activeTag,
     activeUntagged,
     effectiveInvolvedOnly,
@@ -277,7 +285,7 @@ export function useSpendingViewState({
           year,
           scope,
           trendMonths: 3,
-          category: activeCategory,
+          categories: activeCategories,
           tag: activeTag,
           untagged: activeUntagged,
           involvedOnly: effectiveInvolvedOnly,
@@ -316,7 +324,7 @@ export function useSpendingViewState({
     quarter,
     year,
     scope,
-    activeCategory,
+    activeCategories,
     activeTag,
     activeUntagged,
     effectiveInvolvedOnly,
@@ -385,7 +393,7 @@ export function useSpendingViewState({
     return () => window.cancelAnimationFrame(frame);
   }, [
     hasBreakdownFilter,
-    activeCategory,
+    activeCategoriesKey,
     activeTag,
     activeUntagged,
     activeMerchantKey,
@@ -395,11 +403,11 @@ export function useSpendingViewState({
   ]);
 
   const handleBarSelectCategory = (category: string) => {
-    const isSelected = activeCategory.toLowerCase() === category.toLowerCase();
+    const isSelected = isSpendingCategorySelected(activeCategories, category);
     if (!isSelected) {
       pendingScrollToMatchingRef.current = true;
     }
-    onSelectCategory(isSelected ? '' : category);
+    onChangeCategories(toggleSpendingCategory(activeCategories, category));
   };
 
   const handleBarSelectTagItem = (item: TagSpendingDTO) => {
@@ -497,7 +505,7 @@ export function useSpendingViewState({
   const activeFilterLabel = buildActiveFilterLabel({
     isMyShare,
     sharedOnly,
-    activeCategory,
+    activeCategories,
     activeTag,
     activeUntagged,
     effectiveInvolvedOnly,

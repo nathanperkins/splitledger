@@ -49,7 +49,7 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 
 		expCategory := st.meta.canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
-		if !matchesAnyCategorySlice(expAlloc, st.filters.filterCategory) {
+		if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
@@ -158,7 +158,7 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 			domR,
 			st.meta.canonicalCat,
 		)
-		if !matchesAnyCategorySlice(rAlloc, st.filters.filterCategory) {
+		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, st.filters.filterCategories) {
 			continue
 		}
 		tags := parseTagsJSON(parent.TagsJson)
@@ -196,7 +196,7 @@ func adjustmentMatchesLedgerFilters(adj sqlc.Adjustment, exp sqlc.Expense, st *l
 		}
 	}
 	expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
-	if !matchesAnyCategorySlice(expAlloc, st.filters.filterCategory) {
+	if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
 		return false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
@@ -430,7 +430,7 @@ func buildSettledItemDTO(st *ledgerLoaderState, sn sqlc.ExpenseUserSnapshot, exp
 			}
 		}
 	}
-	if !matchesAnyCategorySlice(expAlloc, st.filters.filterCategory) {
+	if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
 		return SettledItemDTO{}, false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
@@ -538,7 +538,7 @@ func buildSettledRefundDTO(st *ledgerLoaderState, rs sqlc.RefundUserSnapshot, re
 		domR,
 		st.meta.canonicalCat,
 	)
-	if !matchesAnyCategorySlice(rAlloc, st.filters.filterCategory) {
+	if !ledger.MatchesAnySpendingCategorySlice(rAlloc, st.filters.filterCategories) {
 		return SettledRefundDTO{}, false
 	}
 	tags := parseTagsJSON(parent.TagsJson)

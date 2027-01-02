@@ -162,7 +162,7 @@ type SpendingItemDTO struct {
 	Icon                  string                    `json:"icon,omitempty"`
 	Category              string                    `json:"category"`
 	CategoryBreakdown     []ExpenseCategorySliceDTO `json:"category_breakdown,omitempty" doc:"Exact per-category allocation when an expense or refund spans multiple categories"`
-	FilteredCategoryMinor int64                     `json:"filtered_category_minor,omitempty" doc:"Exact minor-unit slice matching active_category when this item spans multiple categories"`
+	FilteredCategoryMinor int64                     `json:"filtered_category_minor,omitempty" doc:"Exact minor-unit slice matching active_categories (or active_category) when this item spans multiple categories"`
 	Tags                  []string                  `json:"tags"`
 	AmountMinor           int64                     `json:"amount_minor"`
 	TotalAmountMinor      *int64                    `json:"total_amount_minor,omitempty" doc:"Full group expense or refund amount when scope=my_share and it differs from amount_minor"`
@@ -247,6 +247,7 @@ type SpendingSummaryDTO struct {
 	ToDate                string                     `json:"to_date,omitempty" doc:"Inclusive ISO end date (YYYY-MM-DD), if bounded"`
 	Scope                 string                     `json:"scope,omitempty" doc:"Active scope: group or my_share"`
 	ActiveCategory        string                     `json:"active_category,omitempty"`
+	ActiveCategories      []string                   `json:"active_categories,omitempty"`
 	ActiveTag             string                     `json:"active_tag,omitempty"`
 	ActiveUntagged        bool                       `json:"active_untagged,omitempty"`
 	InvolvedOnly          bool                       `json:"involved_only,omitempty"`
@@ -285,6 +286,7 @@ type SpendingTrendsDTO struct {
 	Month                string                  `json:"month"`
 	Months               int                     `json:"months"`
 	ActiveCategory       string                  `json:"active_category,omitempty"`
+	ActiveCategories     []string                `json:"active_categories,omitempty"`
 	ActiveTag            string                  `json:"active_tag,omitempty"`
 	ActiveUntagged       bool                    `json:"active_untagged,omitempty"`
 	InvolvedOnly         bool                    `json:"involved_only,omitempty"`
@@ -354,19 +356,19 @@ type refundOutput struct {
 }
 
 type spendingInput struct {
-	GroupID      string `path:"groupId" doc:"Group identifier"`
-	Period       string `query:"period" maxLength:"16" doc:"Period granularity: month (default), quarter, year, or all_time"`
-	Month        string `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM (used when period=month; defaults to current UTC month)"`
-	Quarter      string `query:"quarter" maxLength:"7" doc:"Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter)"`
-	Year         string `query:"year" maxLength:"4" doc:"Year formatted as YYYY (used when period=year; defaults to current UTC year)"`
-	Scope        string `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
-	TrendMonths  int    `query:"trend_months" default:"3" doc:"Trailing months to include in trends when period=month (1-12, default 3)"`
-	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
-	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
-	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
-	InvolvedOnly bool   `query:"involved_only" doc:"When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
-	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
-	IncludeItems bool   `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
+	GroupID      string   `path:"groupId" doc:"Group identifier"`
+	Period       string   `query:"period" maxLength:"16" doc:"Period granularity: month (default), quarter, year, or all_time"`
+	Month        string   `query:"month" maxLength:"7" doc:"Month formatted as YYYY-MM (used when period=month; defaults to current UTC month)"`
+	Quarter      string   `query:"quarter" maxLength:"7" doc:"Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter; defaults to current UTC quarter)"`
+	Year         string   `query:"year" maxLength:"4" doc:"Year formatted as YYYY (used when period=year; defaults to current UTC year)"`
+	Scope        string   `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
+	TrendMonths  int      `query:"trend_months" default:"3" doc:"Trailing months to include in trends when period=month (1-12, default 3)"`
+	Category     []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple)"`
+	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
+	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
+	InvolvedOnly bool     `query:"involved_only" doc:"When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
+	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
+	IncludeItems bool     `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
 }
 
 type spendingOutput struct {
@@ -374,14 +376,14 @@ type spendingOutput struct {
 }
 
 type spendingTrendsInput struct {
-	GroupID      string `path:"groupId" doc:"Group identifier"`
-	Month        string `query:"month" maxLength:"7" doc:"Ending month formatted as YYYY-MM"`
-	Months       int    `query:"months" default:"3" minimum:"1" maximum:"12" doc:"Number of consecutive calendar months ending at month (1-12, default 3)"`
-	Category     string `query:"category" maxLength:"40" doc:"Optional exact category filter (case-insensitive)"`
-	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
-	Untagged     bool   `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
-	InvolvedOnly bool   `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
-	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
+	GroupID      string   `path:"groupId" doc:"Group identifier"`
+	Month        string   `query:"month" maxLength:"7" doc:"Ending month formatted as YYYY-MM"`
+	Months       int      `query:"months" default:"3" minimum:"1" maximum:"12" doc:"Number of consecutive calendar months ending at month (1-12, default 3)"`
+	Category     []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple)"`
+	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
+	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
+	InvolvedOnly bool     `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
+	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
 }
 
 type spendingTrendsOutput struct {
@@ -1699,7 +1701,11 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
 	}
 
-	filterCategory, filterTag := normalizeSpendingFilters(in.Category, in.Tag)
+	filterCategories, err := validateSpendingCategoryFilters(in.Category, "")
+	if err != nil {
+		return nil, err
+	}
+	_, filterTag := normalizeSpendingFilters("", in.Tag)
 	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime
 	needSplits := scope == SpendingScopeMyShare || in.InvolvedOnly || isWrappedPeriod
 
@@ -1718,20 +1724,20 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			memberNames = members.Names
 		}
 		summary = aggregateSpendingFromRows(group, exps, itemsByExp, refunds, SpendingAggregationOptions{
-			Period:          period,
-			Scope:           scope,
-			CallerID:        callerID,
-			OwedByExp:       owedByExp,
-			Involvement:     involvement,
-			FilterCategory:  filterCategory,
-			FilterTag:       filterTag,
-			FilterUntagged:  in.Untagged,
-			ExcludePersonal: in.SharedOnly,
-			IncludeItems:    in.IncludeItems,
-			IncludeTrends:   true,
-			TrendMonths:     trendMonths,
-			Now:             now,
-			MemberNames:     memberNames,
+			Period:           period,
+			Scope:            scope,
+			CallerID:         callerID,
+			OwedByExp:        owedByExp,
+			Involvement:      involvement,
+			FilterCategories: filterCategories,
+			FilterTag:        filterTag,
+			FilterUntagged:   in.Untagged,
+			ExcludePersonal:  in.SharedOnly,
+			IncludeItems:     in.IncludeItems,
+			IncludeTrends:    true,
+			TrendMonths:      trendMonths,
+			Now:              now,
+			MemberNames:      memberNames,
 		})
 		return nil
 	})

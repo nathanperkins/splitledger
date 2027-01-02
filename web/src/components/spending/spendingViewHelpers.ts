@@ -5,7 +5,11 @@ import {
   formatYearMonth,
   formatYearQuarter,
 } from '../../lib/dates';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import {
+  type SpendingPeriod,
+  type SpendingScope,
+  resolveDisplaySpendingCategories,
+} from '../../lib/spending';
 
 export const PERIOD_TITLES: Record<SpendingPeriod, string> = {
   month: 'Monthly Net Spending',
@@ -141,7 +145,7 @@ export function formatTagCountLabel(sortedTags: TagSpendingDTO[]): string {
 export function buildActiveFilterLabel(params: {
   isMyShare: boolean;
   sharedOnly: boolean;
-  activeCategory: string;
+  activeCategories: string[];
   activeTag: string;
   activeUntagged: boolean;
   effectiveInvolvedOnly: boolean;
@@ -158,12 +162,13 @@ export function buildActiveFilterLabel(params: {
   if (params.sharedOnly) {
     parts.push('Shared only');
   }
-  if (params.activeCategory) {
-    parts.push(
-      params.summaryMatchesFilters && params.summary?.active_category
-        ? params.summary.active_category
-        : params.activeCategory,
-    );
+  const catLabels = resolveDisplaySpendingCategories(
+    params.activeCategories,
+    params.summary,
+    params.summaryMatchesFilters,
+  );
+  if (catLabels.length > 0) {
+    parts.push(...catLabels);
   }
   if (params.activeUntagged) {
     parts.push('No tag');

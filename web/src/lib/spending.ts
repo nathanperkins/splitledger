@@ -71,6 +71,86 @@ export function normalizeSpendingCategory(raw?: string | null): string {
   return (raw ?? '').replace(/\s+/g, ' ').trim();
 }
 
+export function normalizeSpendingCategories(raw?: string | readonly string[] | null): string[] {
+  if (!raw) {
+    return [];
+  }
+  const list = typeof raw === 'string' ? [raw] : raw;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const cleaned = normalizeSpendingCategory(item);
+    if (!cleaned) {
+      continue;
+    }
+    const low = cleaned.toLowerCase();
+    if (seen.has(low)) {
+      continue;
+    }
+    seen.add(low);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function isSpendingCategorySelected(selected: readonly string[], category: string): boolean {
+  const low = normalizeSpendingCategory(category).toLowerCase();
+  if (!low) {
+    return false;
+  }
+  return selected.some((item) => normalizeSpendingCategory(item).toLowerCase() === low);
+}
+
+export function toggleSpendingCategory(current: readonly string[], category: string): string[] {
+  const cleaned = normalizeSpendingCategory(category);
+  if (!cleaned) {
+    return normalizeSpendingCategories(current);
+  }
+  const low = cleaned.toLowerCase();
+  const normalized = normalizeSpendingCategories(current);
+  if (normalized.some((item) => item.toLowerCase() === low)) {
+    return normalized.filter((item) => item.toLowerCase() !== low);
+  }
+  return [...normalized, cleaned];
+}
+
+export function areSpendingCategoryListsEqual(a: readonly string[], b: readonly string[]): boolean {
+  const normA = normalizeSpendingCategories(a);
+  const normB = normalizeSpendingCategories(b);
+  if (normA.length !== normB.length) {
+    return false;
+  }
+  const setB = new Set(normB.map((item) => item.toLowerCase()));
+  return normA.every((item) => setB.has(item.toLowerCase()));
+}
+
+export function formatSpendingCategoryFilterLabel(categories: readonly string[]): string {
+  const norm = normalizeSpendingCategories(categories);
+  if (norm.length === 0) {
+    return 'All categories';
+  }
+  if (norm.length === 1) {
+    return norm[0] ?? 'All categories';
+  }
+  return `${norm.length} categories`;
+}
+
+export function resolveDisplaySpendingCategories(
+  activeCategories: readonly string[],
+  summary: Pick<SpendingSummaryDTO, 'active_category' | 'active_categories'> | null,
+  summaryMatchesFilters: boolean,
+): string[] {
+  if (summaryMatchesFilters && summary) {
+    if (summary.active_categories && summary.active_categories.length > 0) {
+      return normalizeSpendingCategories(summary.active_categories);
+    }
+    if (activeCategories.length === 1 && summary.active_category) {
+      return normalizeSpendingCategories(summary.active_category);
+    }
+  }
+  return normalizeSpendingCategories(activeCategories);
+}
+
 export function normalizeSpendingTag(raw?: string | null): string {
   return (raw ?? '')
     .trim()
@@ -89,13 +169,14 @@ export function doesSpendingSummaryMatchFilters(
     | 'period'
     | 'scope'
     | 'active_category'
+    | 'active_categories'
     | 'active_tag'
     | 'active_untagged'
     | 'involved_only'
     | 'shared_only'
   > | null,
   periodKey: string,
-  category: string,
+  categories: string | readonly string[],
   tag: string,
   untagged: boolean,
   involvedOnly: boolean,
@@ -124,10 +205,14 @@ export function doesSpendingSummaryMatchFilters(
   if (Boolean(summary.shared_only) !== sharedOnly) {
     return false;
   }
-  if (
-    normalizeSpendingCategory(summary.active_category).toLowerCase() !==
-    normalizeSpendingCategory(category).toLowerCase()
-  ) {
+  const summaryCats =
+    summary.active_categories && summary.active_categories.length > 0
+      ? summary.active_categories
+      : summary.active_category
+        ? [summary.active_category]
+        : [];
+  const requestedCats = normalizeSpendingCategories(categories);
+  if (!areSpendingCategoryListsEqual(summaryCats, requestedCats)) {
     return false;
   }
   if (Boolean(summary.active_untagged) !== untagged) {
@@ -259,12 +344,13 @@ export function formatSpendingDateSpan(
 
 export function filterSpendingItemsByCategory(
   items: readonly SpendingItemDTO[],
-  category: string,
+  categories: string | readonly string[],
 ): SpendingItemDTO[] {
-  const norm = normalizeSpendingCategory(category).toLowerCase();
-  if (!norm) {
+  const normList = normalizeSpendingCategories(categories);
+  if (normList.length === 0) {
     return [...items];
   }
+  const normSet = new Set(normList.map((c) => c.toLowerCase()));
   const out: SpendingItemDTO[] = [];
   for (const item of items) {
     const breakdown = item.category_breakdown;
@@ -273,7 +359,7 @@ export function filterSpendingItemsByCategory(
       let matched = false;
       for (const slice of breakdown) {
         if (
-          normalizeSpendingCategory(slice.category).toLowerCase() === norm &&
+          normSet.has(normalizeSpendingCategory(slice.category).toLowerCase()) &&
           slice.amount_minor !== 0
         ) {
           sliceSum += slice.amount_minor;
@@ -288,7 +374,7 @@ export function filterSpendingItemsByCategory(
       }
       continue;
     }
-    if (normalizeSpendingCategory(item.category).toLowerCase() === norm) {
+    if (normSet.has(normalizeSpendingCategory(item.category).toLowerCase())) {
       out.push(item);
     }
   }

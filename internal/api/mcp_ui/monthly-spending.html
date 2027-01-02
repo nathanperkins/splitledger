@@ -585,7 +585,9 @@ body { padding: 8px; }
     if (data.involved_only === true) {
       filters.push('Involving you');
     }
-    if (typeof data.active_category === 'string' && data.active_category.trim()) {
+    if (Array.isArray(data.active_categories) && data.active_categories.length > 0) {
+      filters.push('Category: ' + data.active_categories.join(', '));
+    } else if (typeof data.active_category === 'string' && data.active_category.trim()) {
       filters.push('Category: ' + data.active_category.trim());
     }
     if (data.active_untagged === true) {

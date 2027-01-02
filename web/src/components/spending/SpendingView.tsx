@@ -1,6 +1,10 @@
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatMinor } from '../../lib/money';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import {
+  type SpendingPeriod,
+  type SpendingScope,
+  resolveDisplaySpendingCategories,
+} from '../../lib/spending';
 import type { TrendWindowMonths } from '../../lib/spendingTrends';
 import { SpendingBreakdowns } from './SpendingBreakdowns';
 import { SpendingBudgetsDialog } from './SpendingBudgetsDialog';
@@ -37,10 +41,10 @@ interface SpendingViewProps {
   onChangeInvolvedOnly: (next: boolean) => void;
   sharedOnly: boolean;
   onChangeSharedOnly: (next: boolean) => void;
-  activeCategory: string;
+  activeCategories: string[];
   activeTag: string;
   activeUntagged: boolean;
-  onSelectCategory: (category: string) => void;
+  onChangeCategories: (categories: string[]) => void;
   onSelectTag: (tag: string) => void;
   onSelectUntagged: (untagged: boolean) => void;
   onClearFilters: () => void;
@@ -76,10 +80,10 @@ export function SpendingView({
   onChangeInvolvedOnly,
   sharedOnly,
   onChangeSharedOnly,
-  activeCategory,
+  activeCategories,
   activeTag,
   activeUntagged,
-  onSelectCategory,
+  onChangeCategories,
   onSelectTag,
   onSelectUntagged,
   onClearFilters,
@@ -105,10 +109,10 @@ export function SpendingView({
     scope,
     involvedOnly,
     sharedOnly,
-    activeCategory,
+    activeCategories,
     activeTag,
     activeUntagged,
-    onSelectCategory,
+    onChangeCategories,
     onSelectTag,
     onSelectUntagged,
     onClearFilters,
@@ -137,8 +141,9 @@ export function SpendingView({
         involvedOnly={involvedOnly}
         onChangeInvolvedOnly={onChangeInvolvedOnly}
         displayedCategories={state.displayedCategories}
-        activeCategory={activeCategory}
-        onSelectCategory={onSelectCategory}
+        activeCategories={activeCategories}
+        groupCategoryIcons={groupCategoryIcons}
+        onChangeCategories={onChangeCategories}
         showTagsFilterGroup={state.showTagsFilterGroup}
         displayedTags={state.displayedTags}
         activeTag={activeTag}
@@ -331,7 +336,7 @@ export function SpendingView({
             sortedCategories={state.sortedCategories}
             catColorInfo={state.catColorInfo}
             maxCatNet={state.maxCatNet}
-            activeCategory={activeCategory}
+            activeCategories={activeCategories}
             compositionMode={state.compositionMode}
             onCompositionModeChange={state.setCompositionMode}
             onBarSelectCategory={state.handleBarSelectCategory}
@@ -462,11 +467,11 @@ export function SpendingView({
             scope={scope}
             involvedOnly={state.effectiveInvolvedOnly}
             sharedOnly={sharedOnly}
-            activeCategory={
-              activeCategory && state.summaryMatchesFilters && summary?.active_category
-                ? summary.active_category
-                : activeCategory
-            }
+            activeCategories={resolveDisplaySpendingCategories(
+              activeCategories,
+              summary,
+              state.summaryMatchesFilters,
+            )}
             activeTag={
               !activeUntagged && activeTag && state.summaryMatchesFilters && summary?.active_tag
                 ? summary.active_tag

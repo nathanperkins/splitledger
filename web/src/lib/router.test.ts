@@ -82,7 +82,7 @@ describe('router spending involvement query params', () => {
     );
   });
 
-  it('parses and formats spending category and tag alongside month and involved_only', () => {
+  it('parses and formats spending categories and tag alongside month and involved_only', () => {
     const parsed = parseLocation({
       pathname: '/groups/grp-1/spending',
       search: '?month=2026-12&category=%20Dining%20%20Out%20&tag=%23WEEKLY&involved_only=true',
@@ -92,7 +92,7 @@ describe('router spending involvement query params', () => {
       groupId: 'grp-1',
       tab: 'spending',
       month: '2026-12',
-      category: 'Dining Out',
+      categories: ['Dining Out'],
       tag: 'weekly',
       involvedOnly: true,
     });
@@ -109,7 +109,7 @@ describe('router spending involvement query params', () => {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      category: 'Groceries',
+      categories: ['Groceries'],
     });
     assert.equal(buildRoutePath(catOnly), '/groups/grp-1/spending?category=Groceries');
   });
@@ -124,7 +124,7 @@ describe('router spending involvement query params', () => {
       groupId: 'grp-1',
       tab: 'spending',
       month: '2026-12',
-      category: 'Groceries',
+      categories: ['Groceries'],
       untagged: true,
       involvedOnly: true,
     });
@@ -198,7 +198,7 @@ describe('router spending involvement query params', () => {
       period: 'quarter',
       quarter: '2026-Q4',
       scope: 'my_share',
-      category: 'Groceries',
+      categories: ['Groceries'],
     });
     assert.equal(
       buildRoutePath(q),

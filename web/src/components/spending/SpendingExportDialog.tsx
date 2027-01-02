@@ -17,7 +17,7 @@ export interface SpendingExportDialogProps {
   scope: SpendingScope;
   involvedOnly: boolean;
   sharedOnly: boolean;
-  activeCategory: string;
+  activeCategories: string[];
   activeTag: string;
   activeUntagged: boolean;
   onClose: () => void;
@@ -54,7 +54,7 @@ export function SpendingExportDialog({
   scope,
   involvedOnly,
   sharedOnly,
-  activeCategory,
+  activeCategories,
   activeTag,
   activeUntagged,
   onClose,
@@ -108,7 +108,7 @@ export function SpendingExportDialog({
         quarter: period === 'quarter' ? quarter : undefined,
         year: period === 'year' ? year : undefined,
         scope,
-        category: activeCategory || undefined,
+        categories: activeCategories.length > 0 ? activeCategories : undefined,
         tag: activeUntagged ? undefined : activeTag || undefined,
         untagged: activeUntagged || undefined,
         involvedOnly: effectiveInvolvedOnly || undefined,
@@ -161,10 +161,10 @@ export function SpendingExportDialog({
               <dd>Involving me</dd>
             </div>
           )}
-          {activeCategory && (
+          {activeCategories.length > 0 && (
             <div className="export-summary-row">
-              <dt>Category</dt>
-              <dd>{activeCategory}</dd>
+              <dt>{activeCategories.length === 1 ? 'Category' : 'Categories'}</dt>
+              <dd>{activeCategories.join(', ')}</dd>
             </div>
           )}
           {(activeUntagged || activeTag) && (

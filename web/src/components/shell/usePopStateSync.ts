@@ -171,7 +171,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextQuarter: string | null = null;
       let nextYear: string | null = null;
       let nextScope: SpendingScope | null = null;
-      let nextSpendingCategory: string | null = null;
+      let nextSpendingCategories: string[] | null = null;
       let nextSpendingTag: string | null = null;
       let nextSpendingUntagged: boolean | null = null;
       let nextInvolvedOnly: boolean | null = null;
@@ -203,7 +203,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextQuarter = parsed.quarter ?? currentYearQuarter();
           nextYear = parsed.year ?? currentYear();
           nextScope = parsed.scope === 'my_share' ? 'my_share' : 'group';
-          nextSpendingCategory = parsed.category ?? '';
+          nextSpendingCategories = parsed.categories ?? [];
           nextSpendingTag = parsed.tag ?? '';
           nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
           nextInvolvedOnly = nextScope === 'group' && Boolean(parsed.involvedOnly);
@@ -250,7 +250,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextCheckpointId = null;
           nextRecurringRuleId = null;
           nextMonth = null;
-          nextSpendingCategory = null;
+          nextSpendingCategories = null;
           nextSpendingTag = null;
           nextSpendingUntagged = null;
           nextInvolvedOnly = null;
@@ -310,7 +310,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         quarter: nextQuarter,
         year: nextYear,
         scope: nextScope,
-        category: nextSpendingCategory,
+        categories: nextSpendingCategories,
         tag: nextSpendingTag,
         untagged: nextSpendingUntagged,
         involvedOnly: nextInvolvedOnly,

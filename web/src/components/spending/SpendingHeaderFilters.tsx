@@ -1,6 +1,12 @@
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
-import { SPENDING_SCOPE_OPTIONS, type SpendingScope } from '../../lib/spending';
+import {
+  SPENDING_SCOPE_OPTIONS,
+  type SpendingScope,
+  resolveDisplaySpendingCategories,
+  toggleSpendingCategory,
+} from '../../lib/spending';
+import { SpendingCategoryFilterControl } from './SpendingCategoryFilterControl';
 import { SpendingFilterHelp } from './SpendingFilterHelp';
 import { SpendingTagFilterControl } from './SpendingTagFilterControl';
 
@@ -18,8 +24,9 @@ interface SpendingHeaderFiltersProps {
   involvedOnly: boolean;
   onChangeInvolvedOnly: (next: boolean) => void;
   displayedCategories: string[];
-  activeCategory: string;
-  onSelectCategory: (category: string) => void;
+  activeCategories: string[];
+  groupCategoryIcons?: Record<string, string>;
+  onChangeCategories: (categories: string[]) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
   activeTag: string;
@@ -54,8 +61,9 @@ export function SpendingHeaderFilters({
   involvedOnly,
   onChangeInvolvedOnly,
   displayedCategories,
-  activeCategory,
-  onSelectCategory,
+  activeCategories,
+  groupCategoryIcons,
+  onChangeCategories,
   showTagsFilterGroup,
   displayedTags,
   activeTag,
@@ -73,9 +81,6 @@ export function SpendingHeaderFilters({
   summary,
   summaryMatchesFilters,
 }: SpendingHeaderFiltersProps) {
-  const matchedCategory =
-    displayedCategories.find((cat) => cat.toLowerCase() === activeCategory.toLowerCase()) ?? '';
-
   const activeChips: ActiveChip[] = [];
   if (sharedOnly) {
     activeChips.push({
@@ -93,14 +98,17 @@ export function SpendingHeaderFilters({
       onRemove: () => onChangeInvolvedOnly(false),
     });
   }
-  if (activeCategory) {
-    const catLabel =
-      summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory;
+  const resolvedCategories = resolveDisplaySpendingCategories(
+    activeCategories,
+    summary,
+    summaryMatchesFilters,
+  );
+  for (const catLabel of resolvedCategories) {
     activeChips.push({
-      key: 'category',
+      key: `category:${catLabel.toLowerCase()}`,
       label: `Category: ${catLabel}`,
       removeLabel: `Remove Category ${catLabel} filter`,
-      onRemove: () => onSelectCategory(''),
+      onRemove: () => onChangeCategories(toggleSpendingCategory(activeCategories, catLabel)),
     });
   }
   if (activeUntagged) {
@@ -193,19 +201,13 @@ export function SpendingHeaderFilters({
         <SpendingFilterHelp />
 
         {displayedCategories.length > 0 && (
-          <select
-            className={`input spending-category-select${matchedCategory ? ' is-active' : ''}`}
-            aria-label="Filter by category"
-            value={matchedCategory}
-            onChange={(e) => onSelectCategory(e.target.value)}
-          >
-            <option value="">All categories</option>
-            {displayedCategories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
+          <SpendingCategoryFilterControl
+            groupId={groupId}
+            displayedCategories={displayedCategories}
+            activeCategories={activeCategories}
+            groupCategoryIcons={groupCategoryIcons}
+            onChangeCategories={onChangeCategories}
+          />
         )}
 
         {showTagsFilterGroup && (

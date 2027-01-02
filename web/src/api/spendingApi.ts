@@ -11,6 +11,34 @@ import type {
   SpendingTrendsDTO,
 } from './types.ts';
 
+export function appendCategoryQueryParams(
+  qs: URLSearchParams,
+  categories?: readonly string[],
+  legacyCategory?: string,
+): void {
+  const seen = new Set<string>();
+  const addList = (items: readonly string[]) => {
+    for (const raw of items) {
+      const cleaned = raw.replace(/\s+/g, ' ').trim();
+      if (!cleaned) {
+        continue;
+      }
+      const low = cleaned.toLowerCase();
+      if (seen.has(low)) {
+        continue;
+      }
+      seen.add(low);
+      qs.append('category', cleaned);
+    }
+  };
+  if (categories && categories.length > 0) {
+    addList(categories);
+  }
+  if (seen.size === 0 && legacyCategory) {
+    addList([legacyCategory]);
+  }
+}
+
 export const spendingApi = {
   getSpending: async (
     groupId: string,
@@ -22,6 +50,7 @@ export const spendingApi = {
       scope?: 'group' | 'my_share';
       trendMonths?: number;
       category?: string;
+      categories?: string[];
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
@@ -48,9 +77,7 @@ export const spendingApi = {
     if (period === 'month' && params.trendMonths && params.trendMonths > 0) {
       qs.set('trend_months', String(params.trendMonths));
     }
-    if (params.category && params.category.trim()) {
-      qs.set('category', params.category.trim());
-    }
+    appendCategoryQueryParams(qs, params.categories, params.category);
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
     } else if (params.untagged) {
@@ -118,6 +145,7 @@ export const spendingApi = {
     params: {
       months?: number;
       category?: string;
+      categories?: string[];
       tag?: string;
       untagged?: boolean;
       involvedOnly?: boolean;
@@ -129,9 +157,7 @@ export const spendingApi = {
       month,
       months: String(params.months ?? 3),
     });
-    if (params.category && params.category.trim()) {
-      qs.set('category', params.category.trim());
-    }
+    appendCategoryQueryParams(qs, params.categories, params.category);
     if (params.tag && params.tag.trim()) {
       qs.set('tag', params.tag.trim());
     } else if (params.untagged) {
@@ -167,9 +193,7 @@ export const spendingApi = {
       qs.set('year', filters.year.trim());
     }
     qs.set('scope', filters.scope);
-    if (filters.category?.trim()) {
-      qs.set('category', filters.category.trim());
-    }
+    appendCategoryQueryParams(qs, filters.categories, filters.category);
     if (filters.untagged) {
       qs.set('untagged', 'true');
     } else if (filters.tag?.trim()) {

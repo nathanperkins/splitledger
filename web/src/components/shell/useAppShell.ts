@@ -206,7 +206,7 @@ export function useAppShell() {
     spendingTrendMonths: spendingNav.spendingTrendMonths,
     spendingInvolvedOnly: spendingNav.spendingInvolvedOnly,
     spendingSharedOnly: spendingNav.spendingSharedOnly,
-    spendingCategory: spendingNav.spendingCategory,
+    spendingCategories: spendingNav.spendingCategories,
     spendingTag: spendingNav.spendingTag,
     spendingUntagged: spendingNav.spendingUntagged,
     refreshTick,
