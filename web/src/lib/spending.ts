@@ -210,10 +210,7 @@ export function areSpendingTagListsEqual(a: readonly string[], b: readonly strin
   return normA.every((item) => setB.has(item));
 }
 
-export function formatSpendingTagFilterLabel(
-  tags: readonly string[],
-  untagged: boolean,
-): string {
+export function formatSpendingTagFilterLabel(tags: readonly string[], untagged: boolean): string {
   const norm = normalizeSpendingTags(tags);
   const count = norm.length + (untagged ? 1 : 0);
   if (count === 0) {

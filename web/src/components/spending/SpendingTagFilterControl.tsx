@@ -188,11 +188,7 @@ export function SpendingTagFilterControl({
                   key={tag}
                   className={`spending-category-option${checked ? ' is-selected' : ''}`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => handleToggleTag(tag)}
-                  />
+                  <input type="checkbox" checked={checked} onChange={() => handleToggleTag(tag)} />
                   <span className="spending-category-option-label">#{tag}</span>
                 </label>
               );
@@ -201,9 +197,7 @@ export function SpendingTagFilterControl({
               <div className="spending-tag-divider" aria-hidden="true" />
             )}
             {showUntaggedInList && (
-              <label
-                className={`spending-category-option${activeUntagged ? ' is-selected' : ''}`}
-              >
+              <label className={`spending-category-option${activeUntagged ? ' is-selected' : ''}`}>
                 <input
                   type="checkbox"
                   checked={activeUntagged}
