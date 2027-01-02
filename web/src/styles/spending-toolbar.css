@@ -231,6 +231,7 @@
 .spending-export-trigger:focus-visible,
 .spending-export-option:focus-visible,
 .spending-toggle-pill:focus-visible,
+.spending-help-trigger:focus-visible,
 .spending-category-select:focus-visible,
 .spending-tag-trigger:focus-visible,
 .spending-active-pill:focus-visible,
@@ -239,6 +240,97 @@
 .spending-pagination-btn:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.spending-help-control {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.spending-help-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.spending-help-trigger:hover {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.spending-help-trigger[aria-expanded='true'] {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.spending-help-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.spending-help-popover {
+  position: fixed;
+  z-index: 70;
+  max-inline-size: min(22rem, calc(100vw - 1.5rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.65rem 0.75rem;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.spending-help-list {
+  margin: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.spending-help-item {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.spending-help-item dt {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1.25;
+}
+
+.spending-help-scope-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.spending-help-item dd {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.35;
+  color: var(--color-muted);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -293,6 +385,11 @@
 }
 
 @media (pointer: coarse) {
+  .spending-help-trigger {
+    min-block-size: 2.75rem;
+    min-inline-size: 2.75rem;
+  }
+
   .spending-header-controls .btn-sm,
   .spending-export-trigger,
   .spending-export-option,
@@ -319,6 +416,7 @@
 @media (forced-colors: active) {
   .spending-toggle-pill[aria-pressed='true'],
   .spending-toggle-pill.is-active,
+  .spending-help-trigger[aria-expanded='true'],
   .spending-category-select.is-active,
   .spending-tag-trigger.is-active,
   .spending-tag-trigger[aria-expanded='true'],

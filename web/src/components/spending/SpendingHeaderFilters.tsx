@@ -1,7 +1,13 @@
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
 import { SPENDING_SCOPE_OPTIONS, type SpendingScope } from '../../lib/spending';
+import { SpendingFilterHelp } from './SpendingFilterHelp';
 import { SpendingTagFilterControl } from './SpendingTagFilterControl';
+
+const SCOPE_TITLES: Record<SpendingScope, string> = {
+  group: 'Full total of group expenses ($100 split 50/50 counts as $100).',
+  my_share: 'Only your owed split minus your refund credits ($100 split 50/50 counts as $50).',
+};
 
 interface SpendingHeaderFiltersProps {
   groupId: string | null;
@@ -141,6 +147,7 @@ export function SpendingHeaderFilters({
               key={opt.value}
               type="button"
               className="spending-segmented-btn"
+              title={SCOPE_TITLES[opt.value]}
               aria-pressed={scope === opt.value}
               onClick={() => onChangeScope(opt.value)}
             >
@@ -157,6 +164,7 @@ export function SpendingHeaderFilters({
           <button
             type="button"
             className={`spending-toggle-pill${sharedOnly ? ' is-active' : ''}`}
+            title="Hides all personal expenses (including your own) so totals reflect shared items only."
             aria-pressed={sharedOnly}
             onClick={() => onChangeSharedOnly(!sharedOnly)}
           >
@@ -173,6 +181,7 @@ export function SpendingHeaderFilters({
             <button
               type="button"
               className={`spending-toggle-pill${involvedOnly ? ' is-active' : ''}`}
+              title="Keeps only expenses where you paid or owe a share, while still showing full group totals."
               aria-pressed={involvedOnly}
               onClick={() => onChangeInvolvedOnly(!involvedOnly)}
             >
@@ -180,6 +189,8 @@ export function SpendingHeaderFilters({
             </button>
           </div>
         )}
+
+        <SpendingFilterHelp />
 
         {displayedCategories.length > 0 && (
           <select
