@@ -128,6 +128,8 @@ export function SpendingView({
 
   const layout = useSpendingCardLayout({
     onResetLayout: state.handleCollapseMatching,
+    matchingExpanded: state.manualMatchingExpanded,
+    onToggleMatchingExpanded: state.handleToggleMatchingExpanded,
   });
 
   const headingTitle = PERIOD_TITLES[period];
@@ -139,7 +141,6 @@ export function SpendingView({
   interface SpendingCardEntry {
     title: string;
     summaryHint?: string;
-    showCollapseToggle?: boolean;
     staleClass?: string;
     staleBusy?: boolean;
     renderContent: (layoutControls: ReactNode) => ReactNode;
@@ -377,7 +378,7 @@ export function SpendingView({
   ) {
     cardEntries.matching = {
       title: 'Matching Expenses & Refunds',
-      showCollapseToggle: false,
+      summaryHint: `Net ${formatMinor(state.matchingNetMinor, groupCurrency)}`,
       staleClass,
       staleBusy,
       renderContent: (layoutControls) => (
@@ -399,9 +400,6 @@ export function SpendingView({
           merchantItemsLoading={state.merchantItemsLoading}
           merchantItemsError={state.merchantItemsError}
           error={error}
-          collapsible={true}
-          expanded={state.manualMatchingExpanded}
-          onToggleExpanded={state.handleToggleMatchingExpanded}
           paginationResetKey={state.paginationResetKey}
           onClearDay={() => state.handleSelectDay('')}
           onClearMerchant={() => state.handleSelectMerchant('')}
@@ -591,11 +589,14 @@ export function SpendingView({
               cardId={cardId}
               title={entry.title}
               summaryHint={entry.summaryHint}
-              collapsed={Boolean(layout.prefs.collapsed[cardId])}
+              collapsed={
+                cardId === 'matching'
+                  ? !state.manualMatchingExpanded
+                  : Boolean(layout.prefs.collapsed[cardId])
+              }
               customizing={layout.customizeMode}
               canMoveUp={idx > 0}
               canMoveDown={idx < orderedVisibleCardIds.length - 1}
-              showCollapseToggle={entry.showCollapseToggle}
               staleClass={entry.staleClass}
               staleBusy={entry.staleBusy}
               onToggleCollapsed={layout.handleToggleCollapsed}

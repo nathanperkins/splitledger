@@ -237,14 +237,6 @@
   white-space: nowrap;
 }
 
-.spending-matching-card.is-collapsed {
-  padding-block: 0.875rem;
-}
-
-.spending-matching-toggle {
-  white-space: nowrap;
-}
-
 .spending-pagination {
   display: flex;
   flex-wrap: wrap;
@@ -281,7 +273,6 @@
 .spending-tag-trigger:focus-visible,
 .spending-active-pill:focus-visible,
 .spending-clear-filters-btn:focus-visible,
-.spending-matching-toggle:focus-visible,
 .spending-pagination-btn:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -445,7 +436,6 @@
   .spending-category-option,
   .spending-active-pill,
   .spending-clear-filters-btn,
-  .spending-matching-toggle,
   .spending-pagination-btn,
   .spending-header-card .month-picker .btn-sm {
     min-block-size: 2.75rem;

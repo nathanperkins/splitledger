@@ -116,7 +116,7 @@ def run() -> None:
             )
 
             # Matching Expenses starts collapsed at the bottom (no dangling aria-controls) and MUST NOT fetch include_items=true yet.
-            show_btn = matching_card.get_by_role("button", name="Show expenses")
+            show_btn = matching_card.get_by_role("button", name="Expand Matching Expenses & Refunds")
             expect(show_btn).to_have_attribute("aria-expanded", "false")
             assert show_btn.get_attribute("aria-controls") is None, (
                 "Collapsed toggle button must not expose a dangling aria-controls IDREF"
@@ -136,8 +136,9 @@ def run() -> None:
             ):
                 show_btn.click()
 
-            hide_btn = matching_card.get_by_role("button", name="Hide expenses")
+            hide_btn = matching_card.get_by_role("button", name="Collapse Matching Expenses & Refunds")
             expect(hide_btn).to_have_attribute("aria-expanded", "true")
+            expect(hide_btn).to_be_focused()
             expect(matching_card.locator("article.spending-match-card")).to_have_count(20)
             pager = matching_card.get_by_role("navigation", name="Matching expenses pagination")
             expect(pager).to_be_visible()
@@ -158,13 +159,13 @@ def run() -> None:
             expect(matching_card.locator("article.spending-match-card")).to_have_count(20)
             expect(pager).to_contain_text("Showing 1–20 of 23")
 
-            # Collapsing & re-expanding on same filters reuses cached items (no duplicate fetch).
+            # Collapsing & re-expanding on same filters reuses cached items (no duplicate fetch) and preserves focus.
             fetch_count_before_toggle = len(include_items_requests)
             hide_btn.click()
-            expect(matching_card.get_by_role("button", name="Show expenses")).to_have_attribute(
-                "aria-expanded", "false"
-            )
-            matching_card.get_by_role("button", name="Show expenses").click()
+            expand_again_btn = matching_card.get_by_role("button", name="Expand Matching Expenses & Refunds")
+            expect(expand_again_btn).to_have_attribute("aria-expanded", "false")
+            expect(expand_again_btn).to_be_focused()
+            expand_again_btn.click()
             expect(matching_card.locator("article.spending-match-card")).to_have_count(20)
             assert len(include_items_requests) == fetch_count_before_toggle, (
                 "Re-expanding cached items should not issue a duplicate include_items=true request"
@@ -173,16 +174,16 @@ def run() -> None:
             # Switching scope (Group -> My Share) while expanded collapses the bottom card again.
             scope_group = header.get_by_role("group", name="Spending scope")
             scope_group.get_by_role("button", name="My Share").click()
-            expect(matching_card.get_by_role("button", name="Show expenses")).to_have_attribute(
-                "aria-expanded", "false"
-            )
+            expect(
+                matching_card.get_by_role("button", name="Expand Matching Expenses & Refunds")
+            ).to_have_attribute("aria-expanded", "false")
             scope_group.get_by_role("button", name="Group").click()
-            expect(matching_card.get_by_role("button", name="Show expenses")).to_have_attribute(
-                "aria-expanded", "false"
-            )
+            expect(
+                matching_card.get_by_role("button", name="Expand Matching Expenses & Refunds")
+            ).to_have_attribute("aria-expanded", "false")
 
             # Expand again and advance to page 2, then filter to Groceries to verify reset & matching items.
-            matching_card.get_by_role("button", name="Show expenses").click()
+            matching_card.get_by_role("button", name="Expand Matching Expenses & Refunds").click()
             expect(matching_card.locator("article.spending-match-card")).to_have_count(20)
             pager.get_by_role("button", name="Next").click()
             expect(pager).to_contain_text("Page 2 of 2")
@@ -295,7 +296,7 @@ def run() -> None:
                         '.spending-header-card .spending-category-trigger',
                         '.spending-header-card .spending-tag-trigger',
                         '.spending-header-card .spending-export-trigger',
-                        '.spending-matching-toggle',
+                        '[data-spending-card-id="matching"] .spending-collapse-btn',
                     ];
                     return selectors.flatMap((sel) =>
                         Array.from(document.querySelectorAll(sel)).map((el) => ({

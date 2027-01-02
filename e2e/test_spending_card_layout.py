@@ -189,6 +189,23 @@ def run() -> None:
             expect(cat_wrap.locator(".spending-tag-list")).to_be_visible()
             expect(header.get_by_role("button", name="Reset layout")).to_have_count(0)
 
+            # Matching Expenses uses the same unified collapse bar, preserves focus, and does not trigger Reset layout.
+            match_wrap = page.locator('[data-spending-card-id="matching"]')
+            expect(match_wrap.locator(".spending-section-collapsed")).to_be_visible()
+            match_btn = match_wrap.locator("[data-spending-collapse-btn]")
+            expect(match_btn).to_have_attribute("aria-expanded", "false")
+            assert match_btn.get_attribute("aria-controls") is None
+            match_btn.click()
+            match_btn = match_wrap.locator("[data-spending-collapse-btn]")
+            expect(match_btn).to_have_attribute("aria-expanded", "true")
+            expect(match_btn).to_be_focused()
+            expect(header.get_by_role("button", name="Reset layout")).to_have_count(0)
+            match_btn.click()
+            match_btn = match_wrap.locator("[data-spending-collapse-btn]")
+            expect(match_btn).to_have_attribute("aria-expanded", "false")
+            expect(match_btn).to_be_focused()
+            expect(header.get_by_role("button", name="Reset layout")).to_have_count(0)
+
             # 2. Customize mode: move Tag Breakdown up above Category Breakdown.
             customize_btn.click()
             expect(customize_btn).to_have_attribute("aria-pressed", "true")
@@ -328,6 +345,19 @@ def run() -> None:
                 f"Expected clean gap between KPI grid ({mkpi_box['y'] + mkpi_box['height']}) and first card ({mfirst_box['y']})"
             )
             maybe_shot(mpage, shot_dir, "spending-layout-mobile-top.png", full_page=False)
+
+            mmatch = mpage.locator('[data-spending-card-id="matching"] .spending-section-collapsed')
+            mmatch.scroll_into_view_if_needed()
+            mmatch_box = mmatch.bounding_box()
+            mtitle_box = mmatch.locator(".spending-section-collapsed-title").bounding_box()
+            mchev_box = mmatch.locator("[data-spending-collapse-btn]").bounding_box()
+            assert mmatch_box and mtitle_box and mchev_box
+            assert mchev_box["x"] > mtitle_box["x"] + mtitle_box["width"] - 2, (
+                f"Expected chevron to right of title on mobile: title={mtitle_box}, chevron={mchev_box}"
+            )
+            assert abs((mchev_box["y"] + mchev_box["height"] / 2) - (mmatch_box["y"] + mmatch_box["height"] / 2)) < 8, (
+                f"Expected chevron vertically centered on same row on mobile: bar={mmatch_box}, chevron={mchev_box}"
+            )
 
             mheader.get_by_role("button", name="Customize", exact=True).click()
             mpage.locator(

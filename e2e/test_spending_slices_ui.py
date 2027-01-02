@@ -203,18 +203,18 @@ def run() -> None:
             matching_card.get_by_role("button", name="Clear merchant").click()
             expect(costco_btn).to_have_attribute("aria-pressed", "false")
             collapsed_matching = page.get_by_role("article", name="Matching Expenses & Refunds")
-            expect(collapsed_matching.get_by_role("button", name="Show expenses")).to_have_attribute(
-                "aria-expanded", "false"
-            )
+            expect(
+                collapsed_matching.get_by_role("button", name="Expand Matching Expenses & Refunds")
+            ).to_have_attribute("aria-expanded", "false")
 
             # Select Trader Joe's, then switch scope to My Share -> merchant filter clears automatically
             # and slices update to Alex's exact share ($580 shared / $150 personal, $500 fixed / $230 variable).
             rows.nth(1).click()
             expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
             page.get_by_role("group", name="Spending scope").get_by_role("button", name="My Share").click()
-            expect(collapsed_matching.get_by_role("button", name="Show expenses")).to_have_attribute(
-                "aria-expanded", "false"
-            )
+            expect(
+                collapsed_matching.get_by_role("button", name="Expand Matching Expenses & Refunds")
+            ).to_have_attribute("aria-expanded", "false")
             expect(merchants_card.get_by_role("button", name="Clear merchant")).to_have_count(0)
             expect(sp_card).to_contain_text("$580.00")
             expect(sp_card).to_contain_text("79%")
