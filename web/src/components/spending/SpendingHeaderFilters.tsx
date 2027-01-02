@@ -1,10 +1,13 @@
+import { useEffect, useRef } from 'react';
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatDateWithYear } from '../../lib/dates';
 import {
   SPENDING_SCOPE_OPTIONS,
   type SpendingScope,
   resolveDisplaySpendingCategories,
+  resolveDisplaySpendingTags,
   toggleSpendingCategory,
+  toggleSpendingTag,
 } from '../../lib/spending';
 import { SpendingCategoryFilterControl } from './SpendingCategoryFilterControl';
 import { SpendingFilterHelp } from './SpendingFilterHelp';
@@ -29,11 +32,12 @@ interface SpendingHeaderFiltersProps {
   onChangeCategories: (categories: string[]) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   showUntaggedChip: boolean;
-  onSelectTag: (tag: string) => void;
+  onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onClearTagFilter: () => void;
   selectedDay: string;
   onClearDay: () => void;
   activeMerchantKey: string;
@@ -66,11 +70,12 @@ export function SpendingHeaderFilters({
   onChangeCategories,
   showTagsFilterGroup,
   displayedTags,
-  activeTag,
+  activeTags,
   activeUntagged,
   showUntaggedChip,
-  onSelectTag,
+  onChangeTags,
   onSelectUntagged,
+  onClearTagFilter,
   selectedDay,
   onClearDay,
   activeMerchantKey,
@@ -111,20 +116,21 @@ export function SpendingHeaderFilters({
       onRemove: () => onChangeCategories(toggleSpendingCategory(activeCategories, catLabel)),
     });
   }
+  const resolvedTags = resolveDisplaySpendingTags(activeTags, summary, summaryMatchesFilters);
+  for (const tagLabel of resolvedTags) {
+    activeChips.push({
+      key: `tag:${tagLabel}`,
+      label: `Tag: #${tagLabel}`,
+      removeLabel: `Remove Tag #${tagLabel} filter`,
+      onRemove: () => onChangeTags(toggleSpendingTag(activeTags, tagLabel)),
+    });
+  }
   if (activeUntagged) {
     activeChips.push({
       key: 'untagged',
       label: 'No tag',
       removeLabel: 'Remove No tag filter',
       onRemove: () => onSelectUntagged(false),
-    });
-  } else if (activeTag) {
-    const tagLabel = summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag;
-    activeChips.push({
-      key: 'tag',
-      label: `Tag: #${tagLabel}`,
-      removeLabel: `Remove Tag #${tagLabel} filter`,
-      onRemove: () => onSelectTag(''),
     });
   }
   if (selectedDay) {
@@ -146,9 +152,33 @@ export function SpendingHeaderFilters({
     });
   }
 
+  const filterStripRef = useRef<HTMLDivElement>(null);
+  const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const pendingFocusIndexRef = useRef<number | null>(null);
+  const pendingFocusStripRef = useRef(false);
+
+  useEffect(() => {
+    if (pendingFocusStripRef.current) {
+      pendingFocusStripRef.current = false;
+      pendingFocusIndexRef.current = null;
+      filterStripRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+      return;
+    }
+    if (pendingFocusIndexRef.current !== null) {
+      const targetIdx = pendingFocusIndexRef.current;
+      pendingFocusIndexRef.current = null;
+      if (!hasActiveFilter || activeChips.length === 0) {
+        filterStripRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        return;
+      }
+      const clampedIdx = Math.min(targetIdx, activeChips.length - 1);
+      pillRefs.current[clampedIdx]?.focus();
+    }
+  });
+
   return (
     <>
-      <div className="spending-filter-strip">
+      <div ref={filterStripRef} className="spending-filter-strip">
         <div className="spending-segmented" role="group" aria-label="Spending scope">
           {SPENDING_SCOPE_OPTIONS.map((opt) => (
             <button
@@ -214,24 +244,31 @@ export function SpendingHeaderFilters({
           <SpendingTagFilterControl
             groupId={groupId}
             displayedTags={displayedTags}
-            activeTag={activeTag}
+            activeTags={activeTags}
             activeUntagged={activeUntagged}
             showUntaggedChip={showUntaggedChip}
-            onSelectTag={onSelectTag}
+            onChangeTags={onChangeTags}
             onSelectUntagged={onSelectUntagged}
+            onClearTagFilter={onClearTagFilter}
           />
         )}
       </div>
 
       {hasActiveFilter && activeChips.length > 0 && (
         <div className="spending-active-filters" role="group" aria-label="Active spending filters">
-          {activeChips.map((chip) => (
+          {activeChips.map((chip, idx) => (
             <button
               key={chip.key}
+              ref={(el) => {
+                pillRefs.current[idx] = el;
+              }}
               type="button"
               className="spending-active-pill"
               aria-label={chip.removeLabel}
-              onClick={chip.onRemove}
+              onClick={() => {
+                pendingFocusIndexRef.current = idx;
+                chip.onRemove();
+              }}
             >
               <span className="spending-active-pill-text">{chip.label}</span>
               <span className="spending-active-pill-x" aria-hidden="true">
@@ -242,7 +279,10 @@ export function SpendingHeaderFilters({
           <button
             type="button"
             className="btn btn-sm spending-clear-filters-btn"
-            onClick={onClearAllFilters}
+            onClick={() => {
+              pendingFocusStripRef.current = true;
+              onClearAllFilters();
+            }}
           >
             Clear filters
           </button>

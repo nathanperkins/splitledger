@@ -99,8 +99,9 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 				"scope":            map[string]any{"type": "string", "enum": []string{"group", "my_share"}, "description": "Spending scope: \"group\" (default) or \"my_share\"."},
 				"category":         map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen, "description": "Optional legacy single category filter."},
 				"categories":       map[string]any{"type": "array", "maxItems": maxSpendingCategoryFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen}, "description": "Optional list of category filters (case-insensitive; takes precedence over category when non-empty)."},
-				"tag":              map[string]any{"type": "string", "description": "Optional tag filter (mutually exclusive with untagged=true)."},
-				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true for untagged expenses and refunds only (mutually exclusive with tag)."},
+				"tag":              map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen, "description": "Optional legacy single tag filter (combinable with untagged=true)."},
+				"tags":             map[string]any{"type": "array", "maxItems": maxSpendingTagFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen}, "description": "Optional list of tag filters (OR union; takes precedence over tag when non-empty; combinable with untagged=true)."},
+				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true to include untagged expenses and refunds (combinable with tag/tags via OR union)."},
 				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
 				"shared_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal or exactly one member with non-zero owed_minor, regardless of payer) and their linked refunds."},
 				"include_by_payee": map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
@@ -890,6 +891,7 @@ type mcpGetSpendingSummaryInput struct {
 	Category       string   `json:"category,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
 	Tag            string   `json:"tag,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
 	Untagged       bool     `json:"untagged,omitempty"`
 	InvolvedOnly   bool     `json:"involved_only,omitempty"`
 	SharedOnly     bool     `json:"shared_only,omitempty"`
@@ -1121,6 +1123,7 @@ func aggregateMCPByPayee(
 
 	hiddenExpenseCount := 0
 	filterCategories := ledger.NormalizeSpendingCategoryFilters(opts.FilterCategories, opts.FilterCategory)
+	filterTags := ledger.NormalizeSpendingTagFilters(opts.FilterTags, opts.FilterTag)
 	for _, exp := range exps {
 		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
 			continue
@@ -1132,7 +1135,7 @@ func aggregateMCPByPayee(
 		if !ok {
 			continue
 		}
-		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
+		if !ledger.MatchesSpendingTagFilters(contrib.tags, filterTags, opts.FilterUntagged) ||
 			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
 			continue
 		}
@@ -1198,7 +1201,7 @@ func aggregateMCPByPayee(
 		if !ok {
 			continue
 		}
-		if !matchesSpendingTagFilter(contrib.tags, opts.FilterTag, opts.FilterUntagged) ||
+		if !ledger.MatchesSpendingTagFilters(contrib.tags, filterTags, opts.FilterUntagged) ||
 			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
 			continue
 		}
@@ -1294,9 +1297,6 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 	if groupID == "" {
 		return mcpErrorResult("validation_error", "group_id is required", nil)
 	}
-	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
-		return mcpErrorResult("validation_error", "tag and untagged=true cannot be combined", nil)
-	}
 
 	now := time.Now().UTC()
 	period, err := resolveMCPSpendingPeriod(in, now)
@@ -1311,7 +1311,10 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
-	_, filterTag := normalizeSpendingFilters("", in.Tag)
+	filterTags, err := validateSpendingTagFilters(in.Tags, in.Tag)
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
 
 	var payload map[string]any
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -1358,7 +1361,7 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			OwedByExp:          owedByExp,
 			Involvement:        involvement,
 			FilterCategories:   filterCategories,
-			FilterTag:          filterTag,
+			FilterTags:         filterTags,
 			FilterUntagged:     in.Untagged,
 			ExcludePersonal:    in.SharedOnly,
 			IncludeItems:       false,
@@ -1412,10 +1415,13 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"trends":                      formatMCPTrendBuckets(sum.Trends, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategories, sum.ActiveTag, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
+			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategories, sum.ActiveTags, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
 		}
 		if len(sum.ActiveCategories) > 0 {
 			payload["active_categories"] = sum.ActiveCategories
+		}
+		if len(sum.ActiveTags) > 0 {
+			payload["active_tags"] = sum.ActiveTags
 		}
 		if ins := formatMCPInsights(sum.Insights, curr); ins != nil {
 			payload["insights"] = ins

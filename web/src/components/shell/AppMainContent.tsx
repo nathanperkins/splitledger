@@ -496,11 +496,12 @@ export function AppMainContent({
                   sharedOnly={spendingNav.spendingSharedOnly}
                   onChangeSharedOnly={spendingNav.handleChangeSpendingSharedOnly}
                   activeCategories={spendingNav.spendingCategories}
-                  activeTag={spendingNav.spendingTag}
+                  activeTags={spendingNav.spendingTags}
                   activeUntagged={spendingNav.spendingUntagged}
                   onChangeCategories={spendingNav.handleChangeSpendingCategories}
-                  onSelectTag={spendingNav.handleSelectSpendingTag}
+                  onChangeTags={spendingNav.handleChangeSpendingTags}
                   onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
+                  onClearTagFilter={spendingNav.handleClearSpendingTagFilter}
                   onClearFilters={spendingNav.handleClearSpendingFilters}
                   onOpenExpense={(id) => nav.handleOpenExpense(id, 'spending')}
                   onOpenSettings={nav.handleOpenSettingsBackups}

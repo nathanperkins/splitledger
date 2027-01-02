@@ -26,7 +26,7 @@ interface UseGroupSecondaryDataParams {
   spendingInvolvedOnly: boolean;
   spendingSharedOnly: boolean;
   spendingCategories: string[];
-  spendingTag: string;
+  spendingTags: string[];
   spendingUntagged: boolean;
   refreshTick: number;
   switchSeqRef: MutableRefObject<number>;
@@ -63,7 +63,7 @@ export function useGroupSecondaryData({
   spendingInvolvedOnly,
   spendingSharedOnly,
   spendingCategories,
-  spendingTag,
+  spendingTags,
   spendingUntagged,
   refreshTick,
   switchSeqRef,
@@ -129,6 +129,12 @@ export function useGroupSecondaryData({
     .map((c) => c.toLowerCase())
     .sort()
     .join('\x00');
+  const spendingTagsRef = useRef(spendingTags);
+  spendingTagsRef.current = spendingTags;
+  const spendingTagsKey = [...spendingTags]
+    .map((t) => t.toLowerCase())
+    .sort()
+    .join('\x00');
 
   // Load spending summary and adaptive trend buckets when Spending tab is active.
   useEffect(() => {
@@ -136,6 +142,7 @@ export function useGroupSecondaryData({
       return;
     }
     const sortedCategories = spendingCategoriesKey ? spendingCategoriesKey.split('\x00') : [];
+    const sortedTags = spendingTagsKey ? spendingTagsKey.split('\x00') : [];
     const spendingQueryKey = JSON.stringify([
       activeGroupId,
       spendingPeriod,
@@ -147,7 +154,7 @@ export function useGroupSecondaryData({
       spendingInvolvedOnly,
       spendingSharedOnly,
       sortedCategories,
-      spendingTag,
+      sortedTags,
       spendingUntagged,
     ]);
     const isSilentSpendingRefresh = lastSpendingQueryKeyRef.current === spendingQueryKey;
@@ -168,11 +175,13 @@ export function useGroupSecondaryData({
           scope: spendingScope,
           trendMonths: spendingTrendMonths,
           categories: spendingCategoriesRef.current,
-          tag: spendingTag,
+          tags: spendingTagsRef.current,
           untagged: spendingUntagged,
           involvedOnly: spendingScope === 'group' ? spendingInvolvedOnly : false,
           sharedOnly: spendingSharedOnly,
-          includeItems: Boolean(sortedCategories.length > 0 || spendingTag || spendingUntagged),
+          includeItems: Boolean(
+            sortedCategories.length > 0 || sortedTags.length > 0 || spendingUntagged,
+          ),
         },
         controller.signal,
       )
@@ -202,7 +211,7 @@ export function useGroupSecondaryData({
     spendingInvolvedOnly,
     spendingSharedOnly,
     spendingCategoriesKey,
-    spendingTag,
+    spendingTagsKey,
     spendingUntagged,
     refreshTick,
   ]);

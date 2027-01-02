@@ -1,30 +1,38 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import { filterLedgerTags, shouldShowLedgerTagSearch } from '../../lib/ledgerTagFilter';
+import {
+  formatSpendingTagFilterLabel,
+  isSpendingTagSelected,
+  toggleSpendingTag,
+} from '../../lib/spending';
 import { useAnchoredPopover } from '../ledger/useAnchoredPopover';
 
-const TAG_PANEL_WIDTH = 340;
-const TAG_ESTIMATED_PANEL_HEIGHT = 280;
+const TAG_PANEL_WIDTH = 300;
+const TAG_ESTIMATED_PANEL_HEIGHT = 320;
 
 interface SpendingTagFilterControlProps {
   groupId: string | null;
   displayedTags: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   showUntaggedChip: boolean;
-  onSelectTag: (tag: string) => void;
+  onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onClearTagFilter: () => void;
 }
 
 export function SpendingTagFilterControl({
   groupId,
   displayedTags,
-  activeTag,
+  activeTags,
   activeUntagged,
   showUntaggedChip,
-  onSelectTag,
+  onChangeTags,
   onSelectUntagged,
+  onClearTagFilter,
 }: SpendingTagFilterControlProps) {
-  const hasActiveTag = activeUntagged || Boolean(activeTag);
+  const selectedCount = activeTags.length + (activeUntagged ? 1 : 0);
+  const hasActiveTag = selectedCount > 0;
   const totalOptions = displayedTags.length + (showUntaggedChip ? 1 : 0);
   const showSearch = shouldShowLedgerTagSearch(totalOptions);
 
@@ -67,7 +75,7 @@ export function SpendingTagFilterControl({
     onClose: handleClose,
     panelWidth: TAG_PANEL_WIDTH,
     estimatedPanelHeight: TAG_ESTIMATED_PANEL_HEIGHT,
-    repositionKey: `${tagSearch}|${totalOptions}|${hasActiveTag}`,
+    repositionKey: `${tagSearch}|${totalOptions}|${selectedCount}`,
     onEscape: handleEscape,
   });
 
@@ -76,7 +84,7 @@ export function SpendingTagFilterControl({
   }
 
   const activeSearch = showSearch ? tagSearch.trim() : '';
-  const normalizedQuery = activeSearch.replace(/^[#\s]+/, '').toLowerCase();
+  const normalizedQuery = activeSearch.replace(/\s+/g, ' ').toLowerCase();
   const filteredTags = showSearch ? filterLedgerTags(displayedTags, tagSearch) : displayedTags;
   const showUntaggedInList =
     showUntaggedChip &&
@@ -92,25 +100,14 @@ export function SpendingTagFilterControl({
         ? `No tags matching “${activeSearch}”.`
         : `${matchCount} of ${totalOptions} tags`;
 
-  const triggerLabel = activeUntagged ? 'No tag' : activeTag ? `#${activeTag}` : 'All tags';
+  const triggerLabel = formatSpendingTagFilterLabel(activeTags, activeUntagged);
 
-  const handleChooseAll = () => {
-    if (activeUntagged) {
-      onSelectUntagged(false);
-    } else if (activeTag) {
-      onSelectTag('');
-    }
-    closePopover(true);
+  const handleToggleTag = (tag: string) => {
+    onChangeTags(toggleSpendingTag(activeTags, tag));
   };
 
-  const handleChooseTag = (tag: string) => {
-    const isSame = !activeUntagged && activeTag === tag;
-    onSelectTag(isSame ? '' : tag);
-    closePopover(true);
-  };
-
-  const handleChooseUntagged = () => {
-    onSelectUntagged(!activeUntagged);
+  const handleClear = () => {
+    onClearTagFilter();
     closePopover(true);
   };
 
@@ -144,13 +141,16 @@ export function SpendingTagFilterControl({
           id={popoverId}
           role="dialog"
           aria-label="Filter by tag"
-          className="ledger-tag-popover"
+          className="ledger-tag-popover spending-category-popover"
           style={panelStyle}
         >
           <div className="ledger-tag-popover-head">
-            <span className="ledger-date-section-label">Tags ({totalOptions})</span>
+            <span className="ledger-date-section-label">
+              Tags ({hasActiveTag ? `${selectedCount} of ` : ''}
+              {totalOptions})
+            </span>
             {hasActiveTag && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={handleChooseAll}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleClear}>
                 Clear
               </button>
             )}
@@ -176,40 +176,41 @@ export function SpendingTagFilterControl({
               )}
             </div>
           )}
-          <div className="tag-chips" role="group" aria-label="Filter spending by tag">
-            {activeSearch === '' && (
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={!hasActiveTag}
-                onClick={handleChooseAll}
-              >
-                All tags
-              </button>
-            )}
+          <div
+            className="spending-category-checklist"
+            role="group"
+            aria-label="Select spending tags"
+          >
             {filteredTags.map((tag) => {
-              const pressed = !activeUntagged && activeTag === tag;
+              const checked = isSpendingTagSelected(activeTags, tag);
               return (
-                <button
+                <label
                   key={tag}
-                  type="button"
-                  className="chip"
-                  aria-pressed={pressed}
-                  onClick={() => handleChooseTag(tag)}
+                  className={`spending-category-option${checked ? ' is-selected' : ''}`}
                 >
-                  #{tag}
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => handleToggleTag(tag)}
+                  />
+                  <span className="spending-category-option-label">#{tag}</span>
+                </label>
               );
             })}
+            {filteredTags.length > 0 && showUntaggedInList && (
+              <div className="spending-tag-divider" aria-hidden="true" />
+            )}
             {showUntaggedInList && (
-              <button
-                type="button"
-                className="chip chip-untagged"
-                aria-pressed={activeUntagged}
-                onClick={handleChooseUntagged}
+              <label
+                className={`spending-category-option${activeUntagged ? ' is-selected' : ''}`}
               >
-                No tag
-              </button>
+                <input
+                  type="checkbox"
+                  checked={activeUntagged}
+                  onChange={() => onSelectUntagged(!activeUntagged)}
+                />
+                <span className="spending-category-option-label">No tag</span>
+              </label>
             )}
           </div>
           {showSearch && (

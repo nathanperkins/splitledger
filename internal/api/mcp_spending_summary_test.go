@@ -413,7 +413,6 @@ func TestMCPGetSpendingSummary_PeriodsScopesFiltersAndPrivacy(t *testing.T) {
 		args map[string]any
 	}{
 		{"blank_group_id", map[string]any{"group_id": "   "}},
-		{"untagged_and_tag", map[string]any{"group_id": groupID, "tag": "bills", "untagged": true}},
 		{"invalid_month", map[string]any{"group_id": groupID, "month": "2026-13"}},
 		{"month_with_quarter_period", map[string]any{"group_id": groupID, "period": "quarter", "month": curMonth}},
 		{"month_with_year_period", map[string]any{"group_id": groupID, "period": "year", "month": curMonth}},

@@ -249,6 +249,7 @@ type SpendingSummaryDTO struct {
 	ActiveCategory        string                     `json:"active_category,omitempty"`
 	ActiveCategories      []string                   `json:"active_categories,omitempty"`
 	ActiveTag             string                     `json:"active_tag,omitempty"`
+	ActiveTags            []string                   `json:"active_tags,omitempty"`
 	ActiveUntagged        bool                       `json:"active_untagged,omitempty"`
 	InvolvedOnly          bool                       `json:"involved_only,omitempty"`
 	SharedOnly            bool                       `json:"shared_only,omitempty"`
@@ -288,6 +289,7 @@ type SpendingTrendsDTO struct {
 	ActiveCategory       string                  `json:"active_category,omitempty"`
 	ActiveCategories     []string                `json:"active_categories,omitempty"`
 	ActiveTag            string                  `json:"active_tag,omitempty"`
+	ActiveTags           []string                `json:"active_tags,omitempty"`
 	ActiveUntagged       bool                    `json:"active_untagged,omitempty"`
 	InvolvedOnly         bool                    `json:"involved_only,omitempty"`
 	SharedOnly           bool                    `json:"shared_only,omitempty"`
@@ -364,8 +366,8 @@ type spendingInput struct {
 	Scope        string   `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
 	TrendMonths  int      `query:"trend_months" default:"3" doc:"Trailing months to include in trends when period=month (1-12, default 3)"`
 	Category     []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple)"`
-	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
-	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
+	Tag          []string `query:"tag,explode" maxItems:"50" doc:"Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)"`
+	Untagged     bool     `query:"untagged" doc:"When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union"`
 	InvolvedOnly bool     `query:"involved_only" doc:"When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
 	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds"`
 	IncludeItems bool     `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
@@ -380,8 +382,8 @@ type spendingTrendsInput struct {
 	Month        string   `query:"month" maxLength:"7" doc:"Ending month formatted as YYYY-MM"`
 	Months       int      `query:"months" default:"3" minimum:"1" maximum:"12" doc:"Number of consecutive calendar months ending at month (1-12, default 3)"`
 	Category     []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple)"`
-	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
-	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
+	Tag          []string `query:"tag,explode" maxItems:"50" doc:"Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)"`
+	Untagged     bool     `query:"untagged" doc:"When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union"`
 	InvolvedOnly bool     `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
 	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds"`
 }
@@ -1597,37 +1599,6 @@ func (f *spendingInvolvementFilter) involvesExpense(exp sqlc.Expense) bool {
 	return f.OwedByExp[exp.ID][f.CallerID] != 0
 }
 
-func matchesSpendingTagFilter(tags []string, filterTag string, filterUntagged bool) bool {
-	if filterUntagged {
-		return len(tags) == 0
-	}
-	return matchesTagFilter(tags, filterTag)
-}
-
-func normalizeSpendingFilters(category, tag string) (string, string) {
-	filterCategory := strings.Join(strings.Fields(category), " ")
-	filterTag := ""
-	if strings.TrimSpace(tag) != "" {
-		nt := ledger.NormalizeTags([]string{tag})
-		if len(nt) > 0 {
-			filterTag = nt[0]
-		}
-	}
-	return filterCategory, filterTag
-}
-
-func expandTrailingMonths(endMonth string, count int) []string {
-	endTime, err := time.Parse("2006-01", endMonth)
-	if err != nil || count < 1 {
-		return nil
-	}
-	months := make([]string, 0, count)
-	for i := count - 1; i >= 0; i-- {
-		months = append(months, endTime.AddDate(0, -i, 0).Format("2006-01"))
-	}
-	return months
-}
-
 func (s *server) loadSpendingRowsForScopeTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -1687,15 +1658,15 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	if err != nil {
 		return nil, err
 	}
-	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
-		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
-	}
 
 	filterCategories, err := validateSpendingCategoryFilters(in.Category, "")
 	if err != nil {
 		return nil, err
 	}
-	_, filterTag := normalizeSpendingFilters("", in.Tag)
+	filterTags, err := validateSpendingTagFilters(in.Tag, "")
+	if err != nil {
+		return nil, err
+	}
 	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime
 	needSplits := true
 
@@ -1720,7 +1691,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 			OwedByExp:        owedByExp,
 			Involvement:      involvement,
 			FilterCategories: filterCategories,
-			FilterTag:        filterTag,
+			FilterTags:       filterTags,
 			FilterUntagged:   in.Untagged,
 			ExcludePersonal:  in.SharedOnly,
 			IncludeItems:     in.IncludeItems,

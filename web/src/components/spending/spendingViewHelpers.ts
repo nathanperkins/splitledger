@@ -9,6 +9,7 @@ import {
   type SpendingPeriod,
   type SpendingScope,
   resolveDisplaySpendingCategories,
+  resolveDisplaySpendingTags,
 } from '../../lib/spending';
 
 export const PERIOD_TITLES: Record<SpendingPeriod, string> = {
@@ -146,7 +147,7 @@ export function buildActiveFilterLabel(params: {
   isMyShare: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   effectiveInvolvedOnly: boolean;
   activeMerchantKey: string;
@@ -170,12 +171,16 @@ export function buildActiveFilterLabel(params: {
   if (catLabels.length > 0) {
     parts.push(...catLabels);
   }
+  const tagLabels = resolveDisplaySpendingTags(
+    params.activeTags,
+    params.summary,
+    params.summaryMatchesFilters,
+  );
+  for (const tag of tagLabels) {
+    parts.push(`#${tag}`);
+  }
   if (params.activeUntagged) {
     parts.push('No tag');
-  } else if (params.activeTag) {
-    parts.push(
-      `#${params.summaryMatchesFilters && params.summary?.active_tag ? params.summary.active_tag : params.activeTag}`,
-    );
   }
   if (params.effectiveInvolvedOnly) {
     parts.push('Involving you');

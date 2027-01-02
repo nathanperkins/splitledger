@@ -82,10 +82,11 @@ describe('router spending involvement query params', () => {
     );
   });
 
-  it('parses and formats spending categories and tag alongside month and involved_only', () => {
+  it('parses and formats spending categories and tags alongside month and involved_only', () => {
     const parsed = parseLocation({
       pathname: '/groups/grp-1/spending',
-      search: '?month=2026-12&category=%20Dining%20%20Out%20&tag=%23WEEKLY&involved_only=true',
+      search:
+        '?month=2026-12&category=%20Dining%20%20Out%20&tag=%23WEEKLY&tag=food&tag=weekly&involved_only=true',
     });
     assert.deepEqual(parsed, {
       kind: 'tab',
@@ -93,12 +94,12 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
       month: '2026-12',
       categories: ['Dining Out'],
-      tag: 'weekly',
+      tags: ['weekly', 'food'],
       involvedOnly: true,
     });
     assert.equal(
       buildRoutePath(parsed),
-      '/groups/grp-1/spending?month=2026-12&category=Dining+Out&tag=weekly&involved_only=true',
+      '/groups/grp-1/spending?month=2026-12&category=Dining+Out&tag=weekly&tag=food&involved_only=true',
     );
 
     const catOnly = parseLocation({
@@ -114,7 +115,7 @@ describe('router spending involvement query params', () => {
     assert.equal(buildRoutePath(catOnly), '/groups/grp-1/spending?category=Groceries');
   });
 
-  it('parses and formats untagged query param and resolves collision with tag', () => {
+  it('parses and formats untagged query param independently alongside tags', () => {
     const parsed = parseLocation({
       pathname: '/groups/grp-1/spending',
       search: '?month=2026-12&category=Groceries&untagged=true&involved_only=true',
@@ -155,27 +156,28 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
     });
 
-    // Collision: tag wins and untagged is dropped cleanly.
-    const collision = parseLocation({
+    // Combined OR union: real "no-tag" + untagged=true are both preserved.
+    const combined = parseLocation({
       pathname: '/groups/grp-1/spending',
       search: '?tag=no-tag&untagged=true',
     });
-    assert.deepEqual(collision, {
+    assert.deepEqual(combined, {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      tag: 'no-tag',
+      tags: ['no-tag'],
+      untagged: true,
     });
-    assert.equal(buildRoutePath(collision), '/groups/grp-1/spending?tag=no-tag');
+    assert.equal(buildRoutePath(combined), '/groups/grp-1/spending?tag=no-tag&untagged=true');
     assert.equal(
       buildRoutePath({
         kind: 'tab',
         groupId: 'grp-1',
         tab: 'spending',
-        tag: 'weekly',
+        tags: ['weekly', 'food'],
         untagged: true,
       }),
-      '/groups/grp-1/spending?tag=weekly',
+      '/groups/grp-1/spending?tag=weekly&tag=food&untagged=true',
     );
   });
 
@@ -216,7 +218,7 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
       period: 'year',
       year: '2025',
-      tag: 'travel',
+      tags: ['travel'],
     });
     assert.equal(buildRoutePath(y), '/groups/grp-1/spending?period=year&year=2025&tag=travel');
 
@@ -304,7 +306,7 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
       period: 'all_time',
       scope: 'my_share',
-      tag: 'trip',
+      tags: ['trip'],
       sharedOnly: true,
     });
     assert.equal(
@@ -358,7 +360,7 @@ describe('router spending involvement query params', () => {
       groupId: 'grp-1',
       tab: 'spending',
       period: 'all_time',
-      tag: 'trip',
+      tags: ['trip'],
     });
     assert.equal(buildRoutePath(withTag), '/groups/grp-1/spending?period=all_time&tag=trip');
 
@@ -373,7 +375,7 @@ describe('router spending involvement query params', () => {
       tab: 'spending',
       period: 'all_time',
       scope: 'my_share',
-      tag: 'japan-2026',
+      tags: ['japan-2026'],
     });
     assert.equal(
       buildRoutePath(taggedWithOverrides),

@@ -8,7 +8,7 @@ import {
 } from '../../lib/router';
 import {
   normalizeSpendingCategories,
-  normalizeSpendingTag,
+  normalizeSpendingTags,
   type SpendingPeriod,
   type SpendingScope,
 } from '../../lib/spending';
@@ -21,7 +21,7 @@ export interface SpendingRoutePatch {
   year?: string | null;
   scope?: SpendingScope | null;
   categories?: string[] | null;
-  tag?: string | null;
+  tags?: string[] | null;
   untagged?: boolean | null;
   involvedOnly?: boolean | null;
   sharedOnly?: boolean | null;
@@ -85,16 +85,15 @@ export function useSpendingNavigation({
       ? normalizeSpendingCategories(initialRoute.categories)
       : [],
   );
-  const [spendingTag, setSpendingTag] = useState(() =>
-    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.tag
-      ? initialRoute.tag
-      : '',
+  const [spendingTags, setSpendingTags] = useState<string[]>(() =>
+    initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.tags
+      ? normalizeSpendingTags(initialRoute.tags)
+      : [],
   );
   const [spendingUntagged, setSpendingUntagged] = useState(
     () =>
       initialRoute.kind === 'tab' &&
       initialRoute.tab === 'spending' &&
-      !initialRoute.tag &&
       Boolean(initialRoute.untagged),
   );
   const [spendingTrendMonths, setSpendingTrendMonths] = useState<3 | 6 | 12>(3);
@@ -115,8 +114,8 @@ export function useSpendingNavigation({
   spendingSharedOnlyRef.current = spendingSharedOnly;
   const spendingCategoriesRef = useRef(spendingCategories);
   spendingCategoriesRef.current = spendingCategories;
-  const spendingTagRef = useRef(spendingTag);
-  spendingTagRef.current = spendingTag;
+  const spendingTagsRef = useRef(spendingTags);
+  spendingTagsRef.current = spendingTags;
   const spendingUntaggedRef = useRef(spendingUntagged);
   spendingUntaggedRef.current = spendingUntagged;
 
@@ -130,7 +129,7 @@ export function useSpendingNavigation({
         year?: string;
         scope?: SpendingScope;
         categories?: string[];
-        tag?: string;
+        tags?: string[];
         untagged?: boolean;
         involvedOnly?: boolean;
         sharedOnly?: boolean;
@@ -145,19 +144,11 @@ export function useSpendingNavigation({
       const categories = normalizeSpendingCategories(
         overrides?.categories ?? spendingCategoriesRef.current,
       );
-      const hasTagOverride = overrides !== undefined && 'tag' in overrides;
-      const hasUntaggedOverride = overrides !== undefined && 'untagged' in overrides;
-      let tag = normalizeSpendingTag(hasTagOverride ? overrides.tag : spendingTagRef.current);
-      let untagged = hasUntaggedOverride
-        ? Boolean(overrides.untagged)
-        : spendingUntaggedRef.current;
-      if (hasTagOverride && tag) {
-        untagged = false;
-      } else if (hasUntaggedOverride && untagged) {
-        tag = '';
-      } else if (tag && untagged) {
-        untagged = false;
-      }
+      const tags = normalizeSpendingTags(overrides?.tags ?? spendingTagsRef.current);
+      const untagged =
+        overrides !== undefined && 'untagged' in overrides
+          ? Boolean(overrides.untagged)
+          : spendingUntaggedRef.current;
       const involvedOnly =
         scope === 'my_share' ? false : (overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current);
       const hasNonDefaultMonth = period === 'month' && month !== currentYearMonth();
@@ -173,7 +164,7 @@ export function useSpendingNavigation({
         ...(hasNonDefaultYear ? { year } : {}),
         ...(scope === 'my_share' ? { scope } : {}),
         ...(categories.length > 0 ? { categories } : {}),
-        ...(tag ? { tag } : {}),
+        ...(tags.length > 0 ? { tags } : {}),
         ...(untagged ? { untagged: true } : {}),
         ...(involvedOnly ? { involvedOnly: true } : {}),
         ...(sharedOnly ? { sharedOnly: true } : {}),
@@ -191,7 +182,9 @@ export function useSpendingNavigation({
     setSpendingInvolvedOnly(false);
     setSpendingSharedOnly(false);
     setSpendingCategories([]);
-    setSpendingTag('');
+    spendingTagsRef.current = [];
+    setSpendingTags([]);
+    spendingUntaggedRef.current = false;
     setSpendingUntagged(false);
   }, []);
 
@@ -214,10 +207,13 @@ export function useSpendingNavigation({
     if (patch.categories !== undefined && patch.categories !== null) {
       setSpendingCategories(normalizeSpendingCategories(patch.categories));
     }
-    if (patch.tag !== undefined && patch.tag !== null) {
-      setSpendingTag(patch.tag);
+    if (patch.tags !== undefined && patch.tags !== null) {
+      const normalized = normalizeSpendingTags(patch.tags);
+      spendingTagsRef.current = normalized;
+      setSpendingTags(normalized);
     }
     if (patch.untagged !== undefined && patch.untagged !== null) {
+      spendingUntaggedRef.current = patch.untagged;
       setSpendingUntagged(patch.untagged);
     }
     if (patch.involvedOnly !== undefined && patch.involvedOnly !== null) {
@@ -363,21 +359,15 @@ export function useSpendingNavigation({
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
   );
 
-  const handleSelectSpendingTag = useCallback(
-    (nextTag: string) => {
-      const normalized = normalizeSpendingTag(nextTag);
-      setSpendingTag(normalized);
-      if (normalized) {
-        setSpendingUntagged(false);
-      }
+  const handleChangeSpendingTags = useCallback(
+    (nextTags: string[]) => {
+      const normalized = normalizeSpendingTags(nextTags);
+      spendingTagsRef.current = normalized;
+      setSpendingTags(normalized);
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, {
-            tag: normalized,
-            ...(normalized ? { untagged: false } : {}),
-          }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { tags: normalized }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
@@ -385,26 +375,38 @@ export function useSpendingNavigation({
 
   const handleSelectSpendingUntagged = useCallback(
     (nextUntagged: boolean) => {
+      spendingUntaggedRef.current = nextUntagged;
       setSpendingUntagged(nextUntagged);
-      if (nextUntagged) {
-        setSpendingTag('');
-      }
       if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, {
-            untagged: nextUntagged,
-            ...(nextUntagged ? { tag: '' } : {}),
-          }),
-          { replace: true },
-        );
+        navigate(buildSpendingRoute(activeGroupIdRef.current, { untagged: nextUntagged }), {
+          replace: true,
+        });
       }
     },
     [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
   );
 
+  const handleClearSpendingTagFilter = useCallback(() => {
+    spendingTagsRef.current = [];
+    spendingUntaggedRef.current = false;
+    setSpendingTags([]);
+    setSpendingUntagged(false);
+    if (activeGroupIdRef.current && tabRef.current === 'spending') {
+      navigate(
+        buildSpendingRoute(activeGroupIdRef.current, {
+          tags: [],
+          untagged: false,
+        }),
+        { replace: true },
+      );
+    }
+  }, [activeGroupIdRef, buildSpendingRoute, navigate, tabRef]);
+
   const handleClearSpendingFilters = useCallback(() => {
     setSpendingCategories([]);
-    setSpendingTag('');
+    spendingTagsRef.current = [];
+    spendingUntaggedRef.current = false;
+    setSpendingTags([]);
     setSpendingUntagged(false);
     setSpendingInvolvedOnly(false);
     setSpendingSharedOnly(false);
@@ -412,7 +414,7 @@ export function useSpendingNavigation({
       navigate(
         buildSpendingRoute(activeGroupIdRef.current, {
           categories: [],
-          tag: '',
+          tags: [],
           untagged: false,
           involvedOnly: false,
           sharedOnly: false,
@@ -431,7 +433,7 @@ export function useSpendingNavigation({
     spendingInvolvedOnly,
     spendingSharedOnly,
     spendingCategories,
-    spendingTag,
+    spendingTags,
     spendingUntagged,
     spendingTrendMonths,
     setSpendingTrendMonths,
@@ -448,8 +450,9 @@ export function useSpendingNavigation({
     handleChangeSpendingInvolvedOnly,
     handleChangeSpendingSharedOnly,
     handleChangeSpendingCategories,
-    handleSelectSpendingTag,
+    handleChangeSpendingTags,
     handleSelectSpendingUntagged,
+    handleClearSpendingTagFilter,
     handleClearSpendingFilters,
   };
 }

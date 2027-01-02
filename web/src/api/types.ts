@@ -467,6 +467,7 @@ export interface SpendingExportFilters {
   category?: string;
   categories?: string[];
   tag?: string;
+  tags?: string[];
   untagged?: boolean;
   involvedOnly?: boolean;
   sharedOnly?: boolean;

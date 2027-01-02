@@ -825,16 +825,33 @@ func TestSpendingUntaggedBucketAndFilter(t *testing.T) {
 		t.Fatalf("unexpected Groceries+untagged totals: %+v", grocUnt)
 	}
 
-	// 5. Mutual exclusion: tag + untagged=true returns 422 on both spending and trends.
-	for _, path := range []string{
-		"/api/groups/" + gid + "/spending?month=2026-12&tag=weekly&untagged=true",
-		"/api/groups/" + gid + "/spending?month=2026-12&tag=no-tag&untagged=true",
-		"/api/groups/" + gid + "/spending/trends?month=2026-12&months=2&tag=weekly&untagged=true",
-	} {
-		resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, path, nil)
-		if resp.StatusCode != http.StatusUnprocessableEntity {
-			t.Fatalf("%s status=%d want 422 body=%s", path, resp.StatusCode, string(body))
-		}
+	// 5. Combinable OR union: tag + untagged=true returns 200 on both spending and trends.
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&tag=weekly&untagged=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET tag=weekly+untagged status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var wkUnt SpendingSummaryDTO
+	_ = json.Unmarshal(body, &wkUnt)
+	if !wkUnt.ActiveUntagged || wkUnt.ActiveTag != "weekly" || !slices.Equal(wkUnt.ActiveTags, []string{"weekly"}) || wkUnt.NetSpendMinor != 8700 {
+		t.Fatalf("unexpected weekly+untagged summary: %+v", wkUnt)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending?month=2026-12&tag=no-tag&untagged=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET tag=no-tag+untagged status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var ntUnt SpendingSummaryDTO
+	_ = json.Unmarshal(body, &ntUnt)
+	if !ntUnt.ActiveUntagged || ntUnt.NetSpendMinor != 7700 {
+		t.Fatalf("unexpected no-tag+untagged summary: %+v", ntUnt)
+	}
+	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending/trends?month=2026-12&months=2&tag=weekly&untagged=true", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET trends tag=weekly+untagged status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var wkUntTrends SpendingTrendsDTO
+	_ = json.Unmarshal(body, &wkUntTrends)
+	if !wkUntTrends.ActiveUntagged || wkUntTrends.ActiveTag != "weekly" || !slices.Equal(wkUntTrends.ActiveTags, []string{"weekly"}) {
+		t.Fatalf("unexpected weekly+untagged trends flags: %+v", wkUntTrends)
 	}
 
 	// 6. Spending trends with ?untagged=true returns only untagged monthly net spend.

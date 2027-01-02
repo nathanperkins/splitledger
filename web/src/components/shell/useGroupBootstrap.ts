@@ -369,7 +369,7 @@ export function useGroupBootstrap({
         let targetYear: string | undefined;
         let targetScope: SpendingScope | undefined;
         let targetSpendingCategories: string[] | undefined;
-        let targetSpendingTag: string | undefined;
+        let targetSpendingTags: string[] | undefined;
         let targetSpendingUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetSharedOnly: boolean | undefined;
@@ -432,12 +432,10 @@ export function useGroupBootstrap({
                 : undefined;
             targetSpendingCategories =
               currentRoute.tab === 'spending' ? (currentRoute.categories ?? []) : undefined;
-            targetSpendingTag =
-              currentRoute.tab === 'spending' ? (currentRoute.tag ?? '') : undefined;
+            targetSpendingTags =
+              currentRoute.tab === 'spending' ? (currentRoute.tags ?? []) : undefined;
             targetSpendingUntagged =
-              currentRoute.tab === 'spending'
-                ? !currentRoute.tag && Boolean(currentRoute.untagged)
-                : undefined;
+              currentRoute.tab === 'spending' ? Boolean(currentRoute.untagged) : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
                 ? targetScope !== 'my_share' && Boolean(currentRoute.involvedOnly)
@@ -496,7 +494,7 @@ export function useGroupBootstrap({
           year: targetYear,
           scope: targetScope,
           categories: targetSpendingCategories,
-          tag: targetSpendingTag,
+          tags: targetSpendingTags,
           untagged: targetSpendingUntagged,
           involvedOnly: targetInvolvedOnly,
           sharedOnly: targetSharedOnly,

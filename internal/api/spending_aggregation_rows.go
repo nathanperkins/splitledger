@@ -17,7 +17,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 		}
 		inPeriod := agg.matchesRowDate(exp.ExpenseDate)
 		inPriorPeriod := agg.hasPriorPeriod && agg.priorPeriod.MatchesDate(exp.ExpenseDate)
-		expYM, hasExpYM := extractYearMonth(exp.ExpenseDate)
+		expYM, hasExpYM := ledger.ExtractYearMonth(exp.ExpenseDate)
 		inPaceWindow := agg.isCurrentMonth && hasExpYM && agg.paceWindowStart != "" && expYM >= agg.paceWindowStart && expYM <= agg.paceWindowEnd
 		needsPriorActivityScan := agg.isCurrentMonth && hasExpYM && expYM < agg.opts.Period.Key
 		var trendBucket *SpendingTrendBucketDTO
@@ -58,7 +58,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			}
 		}
 
-		matchesTag := matchesSpendingTagFilter(contrib.tags, agg.opts.FilterTag, agg.opts.FilterUntagged)
+		matchesTag := ledger.MatchesSpendingTagFilters(contrib.tags, agg.filterTags, agg.opts.FilterUntagged)
 		if inPriorPeriod && matchesTag {
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, false)
 		}
@@ -194,7 +194,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 		}
 		inPeriod := agg.matchesRowDate(r.RefundDate)
 		inPriorPeriod := agg.hasPriorPeriod && agg.priorPeriod.MatchesDate(r.RefundDate)
-		rYM, hasRYM := extractYearMonth(r.RefundDate)
+		rYM, hasRYM := ledger.ExtractYearMonth(r.RefundDate)
 		inPaceWindow := agg.isCurrentMonth && hasRYM && agg.paceWindowStart != "" && rYM >= agg.paceWindowStart && rYM <= agg.paceWindowEnd
 		needsPriorActivityScan := agg.isCurrentMonth && hasRYM && rYM < agg.opts.Period.Key
 		var trendBucket *SpendingTrendBucketDTO
@@ -239,7 +239,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 			}
 		}
 
-		matchesTag := matchesSpendingTagFilter(contrib.tags, agg.opts.FilterTag, agg.opts.FilterUntagged)
+		matchesTag := ledger.MatchesSpendingTagFilters(contrib.tags, agg.filterTags, agg.opts.FilterUntagged)
 		if inPriorPeriod && r.Status == string(ledger.RefundConfirmed) && matchesTag {
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, true)
 		}

@@ -6,7 +6,7 @@ import {
 } from './ledgerDateRange.ts';
 import {
   normalizeSpendingCategories,
-  normalizeSpendingTag,
+  normalizeSpendingTags,
   type SpendingPeriod,
   type SpendingScope,
 } from './spending.ts';
@@ -28,7 +28,7 @@ export type AppRoute =
       year?: string;
       scope?: SpendingScope;
       categories?: string[];
-      tag?: string;
+      tags?: string[];
       untagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
@@ -240,8 +240,8 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const isLegacyTagsView = params.get('view')?.trim().toLowerCase() === 'tags';
         const parsedScope = parseValidSpendingScope(params.get('scope'));
         const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
-        const tag = normalizeSpendingTag(params.get('tag')) || undefined;
-        const untagged = !tag && parseBoolQueryParam(params.get('untagged'));
+        const tags = normalizeSpendingTags(params.getAll('tag'));
+        const untagged = parseBoolQueryParam(params.get('untagged'));
         const sharedOnly = parseBoolQueryParam(params.get('shared_only'));
         if (isLegacyTagsView) {
           return {
@@ -250,7 +250,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
             tab: 'spending',
             period: 'all_time',
             ...(scope ? { scope } : {}),
-            ...(tag ? { tag } : {}),
+            ...(tags.length > 0 ? { tags } : {}),
             ...(untagged ? { untagged: true } : {}),
             ...(sharedOnly ? { sharedOnly: true } : {}),
           };
@@ -275,7 +275,7 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(year ? { year } : {}),
           ...(scope ? { scope } : {}),
           ...(categories.length > 0 ? { categories } : {}),
-          ...(tag ? { tag } : {}),
+          ...(tags.length > 0 ? { tags } : {}),
           ...(untagged ? { untagged: true } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
           ...(sharedOnly ? { sharedOnly: true } : {}),
@@ -378,10 +378,10 @@ export function buildRoutePath(route: AppRoute): string {
         for (const category of normalizeSpendingCategories(route.categories)) {
           qs.append('category', category);
         }
-        const tag = normalizeSpendingTag(route.tag);
-        if (tag) {
-          qs.set('tag', tag);
-        } else if (route.untagged) {
+        for (const tag of normalizeSpendingTags(route.tags)) {
+          qs.append('tag', tag);
+        }
+        if (route.untagged) {
           qs.set('untagged', 'true');
         }
         if (route.scope !== 'my_share' && route.involvedOnly) {

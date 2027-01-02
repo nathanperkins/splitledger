@@ -184,7 +184,7 @@ func aggregateSpendingTagsFromRows(
 				expandTagDateBounds(entry, exp.ExpenseDate)
 			}
 		}
-		if hasSelection && matchesSpendingTagFilter(tags, selectedTag, selectUntagged) {
+		if hasSelection && ledger.MatchesSpendingTagFilters(tags, ledger.NormalizeSpendingTagFilters(nil, selectedTag), selectUntagged) {
 			isPersonal := isPersonalSpendingExpense(exp, opts.OwedByExp[exp.ID])
 			accumulateSharedPersonalExpense(&sharedPersonal, isPersonal, amountMinor)
 			accumulateExpenseMembers(memberAgg, opts.OwedByExp[exp.ID], isPersonal, scope, opts.CallerID, opts.MemberNames)
@@ -232,7 +232,7 @@ func aggregateSpendingTagsFromRows(
 				recordRefund(ensureTag(tag))
 			}
 		}
-		if hasSelection && matchesSpendingTagFilter(tags, selectedTag, selectUntagged) {
+		if hasSelection && ledger.MatchesSpendingTagFilters(tags, ledger.NormalizeSpendingTagFilters(nil, selectedTag), selectUntagged) {
 			isPersonal := hasParent && isPersonalSpendingExpense(parent, opts.OwedByExp[parent.ID])
 			accumulateSharedPersonalRefund(&sharedPersonal, isPersonal, r.Status, amountMinor)
 			accumulateRefundMembers(memberAgg, domR.CreditedByUser, isPersonal, r.Status, scope, opts.CallerID, opts.MemberNames)
@@ -339,7 +339,10 @@ func (s *server) handleGetSpendingTags(ctx context.Context, in *spendingTagsInpu
 		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
 	}
 
-	_, selectedTag := normalizeSpendingFilters("", in.Tag)
+	var selectedTag string
+	if st := ledger.NormalizeSpendingTagFilters(nil, in.Tag); len(st) > 0 {
+		selectedTag = st[0]
+	}
 
 	var resp SpendingTagsResponseDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {

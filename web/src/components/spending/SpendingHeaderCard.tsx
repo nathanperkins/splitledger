@@ -25,11 +25,12 @@ interface SpendingHeaderCardProps {
   onChangeCategories: (categories: string[]) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   showUntaggedChip: boolean;
-  onSelectTag: (tag: string) => void;
+  onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onClearTagFilter: () => void;
   selectedDay: string;
   onClearDay: () => void;
   activeMerchantKey: string;
@@ -75,11 +76,12 @@ export function SpendingHeaderCard({
   onChangeCategories,
   showTagsFilterGroup,
   displayedTags,
-  activeTag,
+  activeTags,
   activeUntagged,
   showUntaggedChip,
-  onSelectTag,
+  onChangeTags,
   onSelectUntagged,
+  onClearTagFilter,
   selectedDay,
   onClearDay,
   activeMerchantKey,
@@ -275,11 +277,12 @@ export function SpendingHeaderCard({
           onChangeCategories={onChangeCategories}
           showTagsFilterGroup={showTagsFilterGroup}
           displayedTags={displayedTags}
-          activeTag={activeTag}
+          activeTags={activeTags}
           activeUntagged={activeUntagged}
           showUntaggedChip={showUntaggedChip}
-          onSelectTag={onSelectTag}
+          onChangeTags={onChangeTags}
           onSelectUntagged={onSelectUntagged}
+          onClearTagFilter={onClearTagFilter}
           selectedDay={selectedDay}
           onClearDay={onClearDay}
           activeMerchantKey={activeMerchantKey}

@@ -113,7 +113,7 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     When "Alex" filters "2026-12" spending with untagged=true and include_items=true
     Then only "Corner Store" is returned with Net Spend "$25.00"
     When "Alex" filters "2026-12" spending with both tag "groceries" and untagged=true
-    Then the spending request is rejected with HTTP 422
+    Then both "Farmers Market" and "Corner Store" are returned with Net Spend "$65.00"
 
   @phase2 @api
   Scenario: Multi-category receipt line items and item refunds roll up into exact category slices

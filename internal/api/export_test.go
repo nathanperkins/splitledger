@@ -145,13 +145,15 @@ func TestSpendingExportAuthValidationAndHeaders(t *testing.T) {
 
 	bad422 := []string{
 		"?period=month&month=2026-13",
-		"?tag=groceries&untagged=true",
 	}
 	for _, qs := range bad422 {
 		r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending/export"+qs, nil)
 		if r.StatusCode != http.StatusUnprocessableEntity {
 			t.Errorf("query %q status = %d, want 422 (body=%s)", qs, r.StatusCode, string(b))
 		}
+	}
+	if r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodGet, "/api/groups/"+gid+"/spending/export?period=month&month=2026-12&tag=groceries&untagged=true", nil); r.StatusCode != http.StatusOK {
+		t.Errorf("query tag+untagged status = %d, want 200 (body=%s)", r.StatusCode, string(b))
 	}
 
 	// Default format is CSV and Content-Disposition filename is strictly sanitized (no CR/LF/quotes).

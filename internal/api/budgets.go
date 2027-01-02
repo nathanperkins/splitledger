@@ -437,7 +437,7 @@ func (s *server) checkAndNotifyBudgetThresholds(ctx context.Context, groupID str
 	if len(affectedDates) > 0 {
 		touchesCurrentMonth := false
 		for _, d := range affectedDates {
-			if ym, ok := extractYearMonth(d); ok && ym == curYM {
+			if ym, ok := ledger.ExtractYearMonth(d); ok && ym == curYM {
 				touchesCurrentMonth = true
 				break
 			}

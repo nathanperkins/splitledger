@@ -352,15 +352,21 @@ func TestMCPGetMonthlySpendingUntagged(t *testing.T) {
 		"participants":    []string{h.alex.ID, h.sam.ID},
 	})
 
-	// Mutual exclusion: tag + untagged=true returns validation error.
-	resErr, _ := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
+	// Combinable OR union: tag="no-tag" + untagged=true returns both (1500 + 4000 = 5500).
+	resUnion, unionBody := h.callTool(t, h.alexToken, "get_monthly_spending", map[string]any{
 		"group_id": groupID,
 		"month":    "2026-03",
 		"tag":      "no-tag",
 		"untagged": true,
 	})
-	if !resErr.IsError {
-		t.Fatalf("expected validation error for tag+untagged=true, got %s", resErr.Content[0].Text)
+	if resUnion.IsError {
+		t.Fatalf("expected tag+untagged=true OR union to succeed, got %s", resUnion.Content[0].Text)
+	}
+	if int64(unionBody["net_spend_minor"].(float64)) != 5500 || unionBody["active_untagged"] != true || unionBody["active_tag"] != "no-tag" {
+		t.Fatalf("unexpected tag+untagged OR union payload: %+v", unionBody)
+	}
+	if u := unionBody["url"].(string); !strings.Contains(u, "tag=no-tag") || !strings.Contains(u, "untagged=true") {
+		t.Fatalf("expected URL with both tag=no-tag and untagged=true, got %q", u)
 	}
 
 	// Single-month unfiltered shows real tag and untagged: true separately.
