@@ -210,6 +210,9 @@ type getLedgerInput struct {
 	Category           []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple, OR union)"`
 	Tag                []string `query:"tag,explode" maxItems:"50" doc:"Optional exact tag filter (repeat for multiple, OR union; combinable with untagged=true)"`
 	Untagged           bool     `query:"untagged" doc:"When true, include items with no tags; combinable with tag via OR union"`
+	ExcludeCategory    []string `query:"exclude_category,explode" maxItems:"50" doc:"Optional exact category exclusion filter (case-insensitive; repeat for multiple)"`
+	ExcludeTag         []string `query:"exclude_tag,explode" maxItems:"50" doc:"Optional exact tag exclusion filter (repeat for multiple)"`
+	ExcludeUntagged    bool     `query:"exclude_untagged" doc:"When true, exclude items with no tags"`
 	DateFrom           string   `query:"date_from" maxLength:"10" doc:"Optional inclusive start date filter (YYYY-MM-DD)"`
 	DateTo             string   `query:"date_to" maxLength:"10" doc:"Optional inclusive end date filter (YYYY-MM-DD)"`
 	View               string   `query:"view" maxLength:"32" doc:"Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)"`

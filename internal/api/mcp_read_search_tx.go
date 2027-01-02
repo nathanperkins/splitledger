@@ -130,6 +130,13 @@ func (s *server) searchGroupItemsMCPTx(
 	expStateByID := make(map[string]expVisState, len(dd.expRows))
 	matched := make([]mcpSearchItem, 0)
 	filterCategories := ledger.NormalizeSpendingCategoryFilters(nil, f.Category)
+	excludeCategories := ledger.NormalizeSpendingCategoryFilters(f.ExcludeCategories, "")
+	excludeTags := ledger.NormalizeSpendingTagFilters(f.ExcludeTags, "")
+	var filterTags []string
+	if f.Tag != "" {
+		filterTags = []string{f.Tag}
+	}
+	hasParentExclude := len(excludeCategories) > 0 || len(excludeTags) > 0 || f.ExcludeUntagged
 
 	for _, exp := range dd.expRows {
 		expByID[exp.ID] = exp
@@ -176,14 +183,14 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 		cat := canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, itemsByExp[exp.ID], canonicalCat)
-		if !ledger.MatchesAnySpendingCategorySlice(expAlloc, filterCategories) {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(expAlloc, filterCategories, excludeCategories) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
 		if f.Untagged != nil && (len(tags) == 0) != *f.Untagged {
 			continue
 		}
-		if !matchesTagFilter(tags, f.Tag) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, filterTags, false, excludeTags, f.ExcludeUntagged) {
 			continue
 		}
 		metadata := parseMetadataJSON(exp.MetadataJson)
@@ -310,13 +317,13 @@ func (s *server) searchGroupItemsMCPTx(
 					canonicalCat,
 				)
 			}
-			if f.Category != "" && (!parentVisible || !ledger.MatchesAnySpendingCategorySlice(rAlloc, filterCategories)) {
+			if (f.Category != "" || hasParentExclude) && (!parentVisible || !ledger.MatchesAnySpendingCategorySliceWithExcludes(rAlloc, filterCategories, excludeCategories)) {
 				continue
 			}
 			if f.Untagged != nil && (!parentVisible || (len(tags) == 0) != *f.Untagged) {
 				continue
 			}
-			if f.Tag != "" && (!parentVisible || !matchesTagFilter(tags, f.Tag)) {
+			if (f.Tag != "" || len(excludeTags) > 0 || f.ExcludeUntagged) && (!parentVisible || !ledger.MatchesSpendingTagFiltersWithExcludes(tags, filterTags, false, excludeTags, f.ExcludeUntagged)) {
 				continue
 			}
 			if f.Recurring != nil {
@@ -389,7 +396,7 @@ func (s *server) searchGroupItemsMCPTx(
 		}
 	}
 
-	summary := computeMCPSearchSummary(matched, groupCurr, f.Category)
+	summary := computeMCPSearchSummary(matched, groupCurr, f.Category, excludeCategories)
 
 	if f.SortBy == "amount" {
 		slices.SortFunc(matched, func(a, b mcpSearchItem) int {

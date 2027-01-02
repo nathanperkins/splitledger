@@ -45,6 +45,30 @@ func MatchesSpendingTagFilters(itemTags, filterTags []string, filterUntagged boo
 	return false
 }
 
+// MatchesSpendingTagFiltersWithExcludes evaluates the include tag/untagged union
+// followed by AND-NOT exclusions for excludeTags and excludeUntagged. Exclude wins
+// on overlap (e.g. includeUntagged && excludeUntagged returns false for untagged items).
+func MatchesSpendingTagFiltersWithExcludes(itemTags, includeTags []string, includeUntagged bool, excludeTags []string, excludeUntagged bool) bool {
+	if (len(includeTags) > 0 || includeUntagged) && !MatchesSpendingTagFilters(itemTags, includeTags, includeUntagged) {
+		return false
+	}
+	if len(itemTags) == 0 {
+		return !excludeUntagged
+	}
+	if len(excludeTags) > 0 {
+		for _, rawItem := range itemTags {
+			normItem := NormalizeTags([]string{rawItem})
+			if len(normItem) == 0 {
+				continue
+			}
+			if slices.Contains(excludeTags, normItem[0]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ResolveActiveSpendingTags returns the normalized active tag filter slice and
 // legacy single string (populated only when len(filters) == 1).
 func ResolveActiveSpendingTags(filters []string) ([]string, string) {

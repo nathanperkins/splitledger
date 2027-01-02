@@ -209,8 +209,11 @@ export function useAppShell() {
     spendingInvolvedOnly: spendingNav.spendingInvolvedOnly,
     spendingSharedOnly: spendingNav.spendingSharedOnly,
     spendingCategories: spendingNav.spendingCategories,
+    spendingExcludedCategories: spendingNav.spendingExcludedCategories,
     spendingTags: spendingNav.spendingTags,
+    spendingExcludedTags: spendingNav.spendingExcludedTags,
     spendingUntagged: spendingNav.spendingUntagged,
+    spendingExcludedUntagged: spendingNav.spendingExcludedUntagged,
     refreshTick,
     switchSeqRef,
     preserveRecurringErrorRef,
@@ -585,8 +588,11 @@ export function useAppShell() {
       nav.ledgerDateRange.kind !== 'all' ||
       ledgerData.searchQuery.trim() !== '' ||
       ledgerData.activeCategories.length > 0 ||
+      ledgerData.excludedCategories.length > 0 ||
       ledgerData.activeTags.length > 0 ||
-      ledgerData.activeUntagged
+      ledgerData.excludedTags.length > 0 ||
+      ledgerData.activeUntagged ||
+      ledgerData.excludedUntagged
     ) {
       return;
     }
@@ -600,8 +606,11 @@ export function useAppShell() {
     nav.ledgerDateRange.kind,
     ledgerData.searchQuery,
     ledgerData.activeCategories,
+    ledgerData.excludedCategories,
     ledgerData.activeTags,
+    ledgerData.excludedTags,
     ledgerData.activeUntagged,
+    ledgerData.excludedUntagged,
   ]);
 
   useEffect(() => {

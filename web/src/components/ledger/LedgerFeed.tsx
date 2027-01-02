@@ -34,12 +34,22 @@ interface LedgerFeedProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   activeCategories: string[];
+  excludedCategories: string[];
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
   availableCategories: string[];
   activeTags: string[];
+  excludedTags: string[];
   onChangeTags: (tags: string[]) => void;
   activeUntagged: boolean;
+  excludedUntagged: boolean;
   onChangeUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   hasUntaggedItems: boolean;
   availableTags: string[];
   availableMetadataKeys?: string[];
@@ -80,12 +90,17 @@ export function LedgerFeed({
   searchQuery,
   onSearchChange,
   activeCategories,
+  excludedCategories,
   onChangeCategories,
+  onUpdateCategoryFilters,
   availableCategories,
   activeTags,
+  excludedTags,
   onChangeTags,
   activeUntagged,
+  excludedUntagged,
   onChangeUntagged,
+  onUpdateTagFilters,
   hasUntaggedItems,
   availableTags,
   availableMetadataKeys = [],
@@ -158,8 +173,11 @@ export function LedgerFeed({
   const hasFilter =
     searchQuery.trim() !== '' ||
     activeCategories.length > 0 ||
+    excludedCategories.length > 0 ||
     activeTags.length > 0 ||
+    excludedTags.length > 0 ||
     activeUntagged ||
+    excludedUntagged ||
     dateRange.kind !== 'all';
 
   const settledHistory = groupSettledByCheckpoint(ledger, hasFilter);
@@ -216,12 +234,17 @@ export function LedgerFeed({
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
         activeCategories={activeCategories}
+        excludedCategories={excludedCategories}
         onChangeCategories={onChangeCategories}
+        onUpdateCategoryFilters={onUpdateCategoryFilters}
         availableCategories={availableCategories}
         activeTags={activeTags}
+        excludedTags={excludedTags}
         onChangeTags={onChangeTags}
         activeUntagged={activeUntagged}
+        excludedUntagged={excludedUntagged}
         onChangeUntagged={onChangeUntagged}
+        onUpdateTagFilters={onUpdateTagFilters}
         hasUntaggedItems={hasUntaggedItems}
         availableTags={availableTags}
         dateRange={dateRange}

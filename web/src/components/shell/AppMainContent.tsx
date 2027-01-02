@@ -413,20 +413,26 @@ export function AppMainContent({
                   searchQuery={ledgerData.searchQuery}
                   onSearchChange={ledgerData.setSearchQuery}
                   activeCategories={ledgerData.activeCategories}
+                  excludedCategories={ledgerData.excludedCategories}
                   onChangeCategories={ledgerData.setActiveCategories}
+                  onUpdateCategoryFilters={ledgerData.updateCategoryFilters}
                   availableCategories={Array.from(
                     new Map(
                       [
                         ...syncedGroup.categories,
                         ...knownCategories,
                         ...ledgerData.activeCategories,
+                        ...ledgerData.excludedCategories,
                       ].map((c) => [c.toLowerCase(), c]),
                     ).values(),
                   )}
                   activeTags={ledgerData.activeTags}
+                  excludedTags={ledgerData.excludedTags}
                   onChangeTags={ledgerData.setActiveTags}
                   activeUntagged={ledgerData.activeUntagged}
+                  excludedUntagged={ledgerData.excludedUntagged}
                   onChangeUntagged={ledgerData.setActiveUntagged}
+                  onUpdateTagFilters={ledgerData.updateTagFilters}
                   hasUntaggedItems={ledgerData.hasUntaggedItems}
                   availableTags={knownTags}
                   availableMetadataKeys={
@@ -505,11 +511,16 @@ export function AppMainContent({
                   sharedOnly={spendingNav.spendingSharedOnly}
                   onChangeSharedOnly={spendingNav.handleChangeSpendingSharedOnly}
                   activeCategories={spendingNav.spendingCategories}
+                  excludedCategories={spendingNav.spendingExcludedCategories}
                   activeTags={spendingNav.spendingTags}
+                  excludedTags={spendingNav.spendingExcludedTags}
                   activeUntagged={spendingNav.spendingUntagged}
+                  excludedUntagged={spendingNav.spendingExcludedUntagged}
                   onChangeCategories={spendingNav.handleChangeSpendingCategories}
+                  onUpdateCategoryFilters={spendingNav.handleUpdateSpendingCategoryFilters}
                   onChangeTags={spendingNav.handleChangeSpendingTags}
                   onSelectUntagged={spendingNav.handleSelectSpendingUntagged}
+                  onUpdateTagFilters={spendingNav.handleUpdateSpendingTagFilters}
                   onClearTagFilter={spendingNav.handleClearSpendingTagFilter}
                   onClearFilters={spendingNav.handleClearSpendingFilters}
                   onOpenExpense={(id) => nav.handleOpenExpense(id, 'spending')}

@@ -3,6 +3,7 @@ import { filterLedgerTags, shouldShowLedgerTagSearch } from '../../lib/ledgerTag
 import {
   formatSpendingTagFilterLabel,
   isSpendingTagSelected,
+  removeSpendingTag,
   toggleSpendingTag,
 } from '../../lib/spending';
 import { useAnchoredPopover } from '../ledger/useAnchoredPopover';
@@ -15,9 +16,17 @@ export interface TagFilterPopoverProps {
   displayedTags: string[];
   activeTags: string[];
   activeUntagged: boolean;
+  excludedTags?: string[];
+  excludedUntagged?: boolean;
   showUntaggedOption: boolean;
   onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters?: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   onClearTagFilter: () => void;
   controlClassName?: string;
   triggerClassName?: string;
@@ -30,16 +39,21 @@ export function TagFilterPopover({
   displayedTags,
   activeTags,
   activeUntagged,
+  excludedTags = [],
+  excludedUntagged = false,
   showUntaggedOption,
   onChangeTags,
   onSelectUntagged,
+  onUpdateTagFilters,
   onClearTagFilter,
   controlClassName = 'spending-tag-control',
   triggerClassName = 'spending-tag-trigger',
   groupAriaLabel = 'Select tags',
   clearFocusFallbackId,
 }: TagFilterPopoverProps) {
-  const selectedCount = activeTags.length + (activeUntagged ? 1 : 0);
+  const incCount = activeTags.length + (activeUntagged ? 1 : 0);
+  const excCount = excludedTags.length + (excludedUntagged ? 1 : 0);
+  const selectedCount = incCount + excCount;
   const hasActiveTag = selectedCount > 0;
   const totalOptions = displayedTags.length + (showUntaggedOption ? 1 : 0);
   const showSearch = shouldShowLedgerTagSearch(totalOptions);
@@ -108,10 +122,81 @@ export function TagFilterPopover({
         ? `No tags matching “${activeSearch}”.`
         : `${matchCount} of ${totalOptions} tags`;
 
-  const triggerLabel = formatSpendingTagFilterLabel(activeTags, activeUntagged);
+  const triggerLabel = formatSpendingTagFilterLabel(
+    activeTags,
+    activeUntagged,
+    excludedTags,
+    excludedUntagged,
+  );
+  const headerSummary =
+    incCount > 0 && excCount > 0
+      ? `${incCount} incl. · ${excCount} excl.`
+      : incCount > 0
+        ? `${incCount} of ${totalOptions}`
+        : excCount > 0
+          ? `${excCount} excl. of ${totalOptions}`
+          : `${totalOptions}`;
 
-  const handleToggleTag = (tag: string) => {
-    onChangeTags(toggleSpendingTag(activeTags, tag));
+  const canExclude = Boolean(onUpdateTagFilters);
+
+  const handleToggleTagInclude = (tag: string) => {
+    const nextIncludedTags = toggleSpendingTag(activeTags, tag);
+    const nextExcludedTags = isSpendingTagSelected(nextIncludedTags, tag)
+      ? removeSpendingTag(excludedTags, tag)
+      : excludedTags;
+    if (onUpdateTagFilters) {
+      onUpdateTagFilters({
+        includedTags: nextIncludedTags,
+        includedUntagged: activeUntagged,
+        excludedTags: nextExcludedTags,
+        excludedUntagged,
+      });
+    } else {
+      onChangeTags(nextIncludedTags);
+    }
+  };
+
+  const handleToggleTagExclude = (tag: string) => {
+    const nextExcludedTags = toggleSpendingTag(excludedTags, tag);
+    const nextIncludedTags = isSpendingTagSelected(nextExcludedTags, tag)
+      ? removeSpendingTag(activeTags, tag)
+      : activeTags;
+    if (onUpdateTagFilters) {
+      onUpdateTagFilters({
+        includedTags: nextIncludedTags,
+        includedUntagged: activeUntagged,
+        excludedTags: nextExcludedTags,
+        excludedUntagged,
+      });
+    }
+  };
+
+  const handleToggleUntaggedInclude = () => {
+    const nextIncludedUntagged = !activeUntagged;
+    const nextExcludedUntagged = nextIncludedUntagged ? false : excludedUntagged;
+    if (onUpdateTagFilters) {
+      onUpdateTagFilters({
+        includedTags: activeTags,
+        includedUntagged: nextIncludedUntagged,
+        excludedTags,
+        excludedUntagged: nextExcludedUntagged,
+      });
+    } else {
+      onSelectUntagged(nextIncludedUntagged);
+    }
+  };
+
+  const handleToggleUntaggedExclude = () => {
+    const nextExcludedUntagged = !excludedUntagged;
+    const nextIncludedUntagged = nextExcludedUntagged ? false : activeUntagged;
+    if (onUpdateTagFilters) {
+      onUpdateTagFilters({
+        includedTags: activeTags,
+        includedUntagged: nextIncludedUntagged,
+        excludedTags,
+        excludedUntagged: nextExcludedUntagged,
+      });
+    }
   };
 
   const handleClear = () => {
@@ -136,7 +221,7 @@ export function TagFilterPopover({
       <button
         ref={triggerRef}
         type="button"
-        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveTag ? ' is-active' : ''}`}
+        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveTag ? ' is-active' : ''}${excCount > 0 && incCount === 0 ? ' is-exclude-only' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
@@ -165,10 +250,7 @@ export function TagFilterPopover({
           style={panelStyle}
         >
           <div className="ledger-tag-popover-head">
-            <span className="ledger-date-section-label">
-              Tags ({hasActiveTag ? `${selectedCount} of ` : ''}
-              {totalOptions})
-            </span>
+            <span className="ledger-date-section-label">Tags ({headerSummary})</span>
             {hasActiveTag && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={handleClear}>
                 Clear
@@ -199,28 +281,81 @@ export function TagFilterPopover({
           <div className="spending-category-checklist" role="group" aria-label={groupAriaLabel}>
             {filteredTags.map((tag) => {
               const checked = isSpendingTagSelected(activeTags, tag);
+              const excluded = isSpendingTagSelected(excludedTags, tag);
               return (
-                <label
+                <div
                   key={tag}
-                  className={`spending-category-option${checked ? ' is-selected' : ''}`}
+                  className={`spending-filter-row${checked ? ' is-selected' : ''}${excluded ? ' is-excluded' : ''}`}
                 >
-                  <input type="checkbox" checked={checked} onChange={() => handleToggleTag(tag)} />
-                  <span className="spending-category-option-label">#{tag}</span>
-                </label>
+                  <label
+                    className={`spending-category-option${checked ? ' is-selected' : ''}${excluded ? ' is-excluded' : ''}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => handleToggleTagInclude(tag)}
+                    />
+                    <span className="spending-category-option-label">#{tag}</span>
+                  </label>
+                  {canExclude && (
+                    <button
+                      type="button"
+                      className={`spending-filter-exclude-btn${excluded ? ' is-active' : ''}`}
+                      aria-pressed={excluded}
+                      aria-label={excluded ? `Remove Exclude #${tag}` : `Exclude #${tag}`}
+                      title={excluded ? `Remove #${tag} exclusion` : `Exclude #${tag}`}
+                      onClick={() => handleToggleTagExclude(tag)}
+                    >
+                      <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden="true">
+                        <path
+                          d="M3 7h8"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </div>
               );
             })}
             {filteredTags.length > 0 && showUntaggedInList && (
               <div className="spending-tag-divider" aria-hidden="true" />
             )}
             {showUntaggedInList && (
-              <label className={`spending-category-option${activeUntagged ? ' is-selected' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={activeUntagged}
-                  onChange={() => onSelectUntagged(!activeUntagged)}
-                />
-                <span className="spending-category-option-label">No tag</span>
-              </label>
+              <div
+                className={`spending-filter-row${activeUntagged ? ' is-selected' : ''}${excludedUntagged ? ' is-excluded' : ''}`}
+              >
+                <label
+                  className={`spending-category-option${activeUntagged ? ' is-selected' : ''}${excludedUntagged ? ' is-excluded' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={activeUntagged}
+                    onChange={handleToggleUntaggedInclude}
+                  />
+                  <span className="spending-category-option-label">No tag</span>
+                </label>
+                {canExclude && (
+                  <button
+                    type="button"
+                    className={`spending-filter-exclude-btn${excludedUntagged ? ' is-active' : ''}`}
+                    aria-pressed={excludedUntagged}
+                    aria-label={excludedUntagged ? 'Remove Exclude No tag' : 'Exclude No tag'}
+                    title={excludedUntagged ? 'Remove No tag exclusion' : 'Exclude No tag'}
+                    onClick={handleToggleUntaggedExclude}
+                  >
+                    <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden="true">
+                      <path
+                        d="M3 7h8"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                )}
+              </div>
             )}
           </div>
           {showSearch && (

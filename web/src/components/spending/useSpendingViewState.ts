@@ -22,6 +22,8 @@ import {
   doesSpendingSummaryMatchFilters,
   isSpendingCategorySelected,
   isSpendingTagSelected,
+  removeSpendingCategory,
+  removeSpendingTag,
   toggleSpendingCategory,
   toggleSpendingTag,
 } from '../../lib/spending';
@@ -53,11 +55,18 @@ export interface UseSpendingViewStateArgs {
   involvedOnly: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
+  excludedCategories: string[];
   activeTags: string[];
+  excludedTags: string[];
   activeUntagged: boolean;
-  onChangeCategories: (categories: string[]) => void;
-  onChangeTags: (tags: string[]) => void;
-  onSelectUntagged: (untagged: boolean) => void;
+  excludedUntagged: boolean;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   onClearFilters: () => void;
   summary: SpendingSummaryDTO | null;
   loading: boolean;
@@ -81,11 +90,13 @@ export function useSpendingViewState({
   involvedOnly,
   sharedOnly,
   activeCategories,
+  excludedCategories,
   activeTags,
+  excludedTags,
   activeUntagged,
-  onChangeCategories,
-  onChangeTags,
-  onSelectUntagged,
+  excludedUntagged,
+  onUpdateCategoryFilters,
+  onUpdateTagFilters,
   onClearFilters,
   summary,
   loading,
@@ -133,7 +144,15 @@ export function useSpendingViewState({
     .map((c) => c.toLowerCase())
     .sort()
     .join('\x00');
+  const excludedCategoriesKey = excludedCategories
+    .map((c) => c.toLowerCase())
+    .sort()
+    .join('\x00');
   const activeTagsKey = activeTags
+    .map((t) => t.toLowerCase())
+    .sort()
+    .join('\x00');
+  const excludedTagsKey = excludedTags
     .map((t) => t.toLowerCase())
     .sort()
     .join('\x00');
@@ -145,8 +164,11 @@ export function useSpendingViewState({
     effectiveInvolvedOnly,
     sharedOnly,
     activeCategoriesKey,
+    excludedCategoriesKey,
     activeTagsKey,
+    excludedTagsKey,
     activeUntagged,
+    excludedUntagged,
   ]);
 
   useEffect(() => {
@@ -214,8 +236,11 @@ export function useSpendingViewState({
 
   const hasBreakdownFilter = Boolean(
     activeCategories.length > 0 ||
+    excludedCategories.length > 0 ||
     activeTags.length > 0 ||
+    excludedTags.length > 0 ||
     activeUntagged ||
+    excludedUntagged ||
     activeMerchantKey ||
     selectedDay,
   );
@@ -245,8 +270,11 @@ export function useSpendingViewState({
 
   const hasActiveFilter = Boolean(
     activeCategories.length > 0 ||
+    excludedCategories.length > 0 ||
     activeTags.length > 0 ||
+    excludedTags.length > 0 ||
     activeUntagged ||
+    excludedUntagged ||
     effectiveInvolvedOnly ||
     sharedOnly ||
     activeMerchantKey ||
@@ -254,16 +282,20 @@ export function useSpendingViewState({
   );
   const availableCategories = summary?.available_categories ?? [];
   const availableTags = summary?.available_tags ?? [];
-  const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged;
-  const missingActiveCategories = activeCategories.filter(
-    (cat) => !availableCategories.some((avail) => avail.toLowerCase() === cat.toLowerCase()),
+  const showUntaggedChip = Boolean(summary?.has_untagged) || activeUntagged || excludedUntagged;
+  const missingActiveCategories = [...activeCategories, ...excludedCategories].filter(
+    (cat, idx, arr) =>
+      !availableCategories.some((avail) => avail.toLowerCase() === cat.toLowerCase()) &&
+      arr.findIndex((other) => other.toLowerCase() === cat.toLowerCase()) === idx,
   );
   const displayedCategories =
     missingActiveCategories.length > 0
       ? [...missingActiveCategories, ...availableCategories]
       : availableCategories;
-  const missingActiveTags = activeTags.filter(
-    (tag) => !availableTags.some((avail) => avail.toLowerCase() === tag.toLowerCase()),
+  const missingActiveTags = [...activeTags, ...excludedTags].filter(
+    (tag, idx, arr) =>
+      !availableTags.some((avail) => avail.toLowerCase() === tag.toLowerCase()) &&
+      arr.findIndex((other) => other.toLowerCase() === tag.toLowerCase()) === idx,
   );
   const displayedTags =
     missingActiveTags.length > 0 ? [...missingActiveTags, ...availableTags] : availableTags;
@@ -280,6 +312,9 @@ export function useSpendingViewState({
     period,
     scope,
     sharedOnly,
+    excludedCategories,
+    excludedTags,
+    excludedUntagged,
   );
   const summaryMatchesPeriod = Boolean(
     summary &&
@@ -337,8 +372,11 @@ export function useSpendingViewState({
           scope,
           trendMonths: 3,
           categories: activeCategories,
+          excludeCategories: excludedCategories,
           tags: activeTags,
+          excludeTags: excludedTags,
           untagged: activeUntagged,
+          excludeUntagged: excludedUntagged,
           involvedOnly: effectiveInvolvedOnly,
           sharedOnly,
           includeItems: true,
@@ -378,8 +416,11 @@ export function useSpendingViewState({
     effectiveRollingTo,
     scope,
     activeCategories,
+    excludedCategories,
     activeTags,
+    excludedTags,
     activeUntagged,
+    excludedUntagged,
     effectiveInvolvedOnly,
     sharedOnly,
   ]);
@@ -447,8 +488,11 @@ export function useSpendingViewState({
   }, [
     hasBreakdownFilter,
     activeCategoriesKey,
+    excludedCategoriesKey,
     activeTagsKey,
+    excludedTagsKey,
     activeUntagged,
+    excludedUntagged,
     activeMerchantKey,
     selectedDay,
     isEmptyPeriod,
@@ -460,22 +504,41 @@ export function useSpendingViewState({
     if (!isSelected) {
       pendingScrollToMatchingRef.current = true;
     }
-    onChangeCategories(toggleSpendingCategory(activeCategories, category));
+    const included = toggleSpendingCategory(activeCategories, category);
+    const excluded = isSelected
+      ? excludedCategories
+      : removeSpendingCategory(excludedCategories, category);
+    onUpdateCategoryFilters({ included, excluded });
   };
 
   const handleBarSelectTagItem = (item: TagSpendingDTO) => {
     if (item.untagged) {
-      if (!activeUntagged) {
+      const nextUntagged = !activeUntagged;
+      if (nextUntagged) {
         pendingScrollToMatchingRef.current = true;
       }
-      onSelectUntagged(!activeUntagged);
+      onUpdateTagFilters({
+        includedTags: activeTags,
+        includedUntagged: nextUntagged,
+        excludedTags,
+        excludedUntagged: nextUntagged ? false : excludedUntagged,
+      });
       return;
     }
     const isSelected = isSpendingTagSelected(activeTags, item.tag);
     if (!isSelected) {
       pendingScrollToMatchingRef.current = true;
     }
-    onChangeTags(toggleSpendingTag(activeTags, item.tag));
+    const includedTags = toggleSpendingTag(activeTags, item.tag);
+    const nextExcludedTags = isSelected
+      ? excludedTags
+      : removeSpendingTag(excludedTags, item.tag);
+    onUpdateTagFilters({
+      includedTags,
+      includedUntagged: activeUntagged,
+      excludedTags: nextExcludedTags,
+      excludedUntagged,
+    });
   };
 
   const handleSelectMerchant = (merchantKey: string) => {
@@ -567,8 +630,11 @@ export function useSpendingViewState({
     isMyShare,
     sharedOnly,
     activeCategories,
+    excludedCategories,
     activeTags,
+    excludedTags,
     activeUntagged,
+    excludedUntagged,
     effectiveInvolvedOnly,
     activeMerchantKey,
     selectedMerchantName,

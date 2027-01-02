@@ -20,8 +20,11 @@ export interface SpendingExportDialogProps {
   involvedOnly: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
+  excludedCategories?: string[];
   activeTags: string[];
+  excludedTags?: string[];
   activeUntagged: boolean;
+  excludedUntagged?: boolean;
   onClose: () => void;
   onOpenSettings?: () => void;
 }
@@ -59,8 +62,11 @@ export function SpendingExportDialog({
   involvedOnly,
   sharedOnly,
   activeCategories,
+  excludedCategories = [],
   activeTags,
+  excludedTags = [],
   activeUntagged,
+  excludedUntagged = false,
   onClose,
   onOpenSettings,
 }: SpendingExportDialogProps) {
@@ -86,6 +92,10 @@ export function SpendingExportDialog({
   const tagSummaryParts = [
     ...activeTags.map((t) => `#${t}`),
     ...(activeUntagged ? ['No tag'] : []),
+  ];
+  const excludedTagSummaryParts = [
+    ...excludedTags.map((t) => `#${t}`),
+    ...(excludedUntagged ? ['No tag'] : []),
   ];
 
   const handleClose = () => {
@@ -119,8 +129,11 @@ export function SpendingExportDialog({
         to: period === 'rolling' ? rollingTo : undefined,
         scope,
         categories: activeCategories.length > 0 ? activeCategories : undefined,
+        excludeCategories: excludedCategories.length > 0 ? excludedCategories : undefined,
         tags: activeTags.length > 0 ? activeTags : undefined,
+        excludeTags: excludedTags.length > 0 ? excludedTags : undefined,
         untagged: activeUntagged || undefined,
+        excludeUntagged: excludedUntagged || undefined,
         involvedOnly: effectiveInvolvedOnly || undefined,
         sharedOnly: sharedOnly || undefined,
       });
@@ -177,10 +190,22 @@ export function SpendingExportDialog({
               <dd>{activeCategories.join(', ')}</dd>
             </div>
           )}
+          {excludedCategories.length > 0 && (
+            <div className="export-summary-row">
+              <dt>{excludedCategories.length === 1 ? 'Excluded category' : 'Excluded categories'}</dt>
+              <dd>{excludedCategories.join(', ')}</dd>
+            </div>
+          )}
           {tagSummaryParts.length > 0 && (
             <div className="export-summary-row">
               <dt>{tagSummaryParts.length === 1 ? 'Tag' : 'Tags'}</dt>
               <dd>{tagSummaryParts.join(', ')}</dd>
+            </div>
+          )}
+          {excludedTagSummaryParts.length > 0 && (
+            <div className="export-summary-row">
+              <dt>{excludedTagSummaryParts.length === 1 ? 'Excluded tag' : 'Excluded tags'}</dt>
+              <dd>{excludedTagSummaryParts.join(', ')}</dd>
             </div>
           )}
           <div className="export-summary-row">

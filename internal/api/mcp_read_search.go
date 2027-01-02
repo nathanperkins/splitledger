@@ -19,42 +19,48 @@ import (
 // ---------------------------------------------------------------------------
 
 type mcpSearchExpensesInput struct {
-	GroupID        string `json:"group_id" jsonschema:"Group identifier."`
-	Query          string `json:"query,omitempty" jsonschema:"Optional search text matching payee, description, category, metadata, comments, or amount."`
-	Tag            string `json:"tag,omitempty" jsonschema:"Optional tag filter."`
-	Category       string `json:"category,omitempty" jsonschema:"Optional category filter."`
-	DateFrom       string `json:"date_from,omitempty" jsonschema:"Optional inclusive start date (YYYY-MM-DD)."`
-	DateTo         string `json:"date_to,omitempty" jsonschema:"Optional inclusive end date (YYYY-MM-DD)."`
-	Payer          string `json:"payer,omitempty" jsonschema:"Optional payer user_id, email, or unique display name."`
-	Settled        *bool  `json:"settled,omitempty" jsonschema:"Optional filter: true for settled items only, false for open-cycle items only."`
-	IncludeRefunds *bool  `json:"include_refunds,omitempty" jsonschema:"Whether to include linked refunds (default true)."`
-	Untagged       *bool  `json:"untagged,omitempty" jsonschema:"Optional filter: true for items with no tags, false for items with at least one tag (mutually exclusive with tag when true)."`
-	HasReceipt     *bool  `json:"has_receipt,omitempty" jsonschema:"Optional filter: true for expenses with receipts, false without (excludes refunds)."`
-	RefundStatus   string `json:"refund_status,omitempty" jsonschema:"Optional filter: return matching refund items only (pending or confirmed)."`
-	Recurring      *bool  `json:"recurring,omitempty" jsonschema:"Optional filter: true for recurring items, false for non-recurring items."`
-	SplitMode      string `json:"split_mode,omitempty" jsonschema:"Optional filter: shared, personal, equal, exact, percent, shares, or itemized."`
-	SortBy         string `json:"sort_by,omitempty" jsonschema:"Optional sort order: \"date\" (default, newest first) or \"amount\" (highest group-currency amount first)."`
-	Limit          int    `json:"limit,omitempty" jsonschema:"Max items to return (default 25, max 100)."`
-	Cursor         string `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor from a previous call."`
+	GroupID           string   `json:"group_id" jsonschema:"Group identifier."`
+	Query             string   `json:"query,omitempty" jsonschema:"Optional search text matching payee, description, category, metadata, comments, or amount."`
+	Tag               string   `json:"tag,omitempty" jsonschema:"Optional tag filter."`
+	Category          string   `json:"category,omitempty" jsonschema:"Optional category filter."`
+	DateFrom          string   `json:"date_from,omitempty" jsonschema:"Optional inclusive start date (YYYY-MM-DD)."`
+	DateTo            string   `json:"date_to,omitempty" jsonschema:"Optional inclusive end date (YYYY-MM-DD)."`
+	Payer             string   `json:"payer,omitempty" jsonschema:"Optional payer user_id, email, or unique display name."`
+	Settled           *bool    `json:"settled,omitempty" jsonschema:"Optional filter: true for settled items only, false for open-cycle items only."`
+	IncludeRefunds    *bool    `json:"include_refunds,omitempty" jsonschema:"Whether to include linked refunds (default true)."`
+	Untagged          *bool    `json:"untagged,omitempty" jsonschema:"Optional filter: true for items with no tags, false for items with at least one tag (mutually exclusive with tag when true)."`
+	ExcludeCategories []string `json:"exclude_categories,omitempty" jsonschema:"Optional list of categories to exclude (case-insensitive; slice-aware on mixed-category receipts)."`
+	ExcludeTags       []string `json:"exclude_tags,omitempty" jsonschema:"Optional list of tags to exclude."`
+	ExcludeUntagged   bool     `json:"exclude_untagged,omitempty" jsonschema:"Optional filter: when true, excludes items with no tags."`
+	HasReceipt        *bool    `json:"has_receipt,omitempty" jsonschema:"Optional filter: true for expenses with receipts, false without (excludes refunds)."`
+	RefundStatus      string   `json:"refund_status,omitempty" jsonschema:"Optional filter: return matching refund items only (pending or confirmed)."`
+	Recurring         *bool    `json:"recurring,omitempty" jsonschema:"Optional filter: true for recurring items, false for non-recurring items."`
+	SplitMode         string   `json:"split_mode,omitempty" jsonschema:"Optional filter: shared, personal, equal, exact, percent, shares, or itemized."`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"Optional sort order: \"date\" (default, newest first) or \"amount\" (highest group-currency amount first)."`
+	Limit             int      `json:"limit,omitempty" jsonschema:"Max items to return (default 25, max 100)."`
+	Cursor            string   `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor from a previous call."`
 }
 
 type mcpSearchExpenseFilter struct {
-	Query          string
-	Tag            string
-	Category       string
-	DateFrom       string
-	DateTo         string
-	PayerRef       string
-	Settled        *bool
-	IncludeRefunds bool
-	Untagged       *bool
-	HasReceipt     *bool
-	RefundStatus   string
-	Recurring      *bool
-	SplitMode      string
-	SortBy         string
-	Limit          int
-	Cursor         *mcpCursorPayload
+	Query             string
+	Tag               string
+	Category          string
+	ExcludeCategories []string
+	ExcludeTags       []string
+	ExcludeUntagged   bool
+	DateFrom          string
+	DateTo            string
+	PayerRef          string
+	Settled           *bool
+	IncludeRefunds    bool
+	Untagged          *bool
+	HasReceipt        *bool
+	RefundStatus      string
+	Recurring         *bool
+	SplitMode         string
+	SortBy            string
+	Limit             int
+	Cursor            *mcpCursorPayload
 }
 
 type mcpCategoryBreakdownEntry struct {
@@ -163,7 +169,7 @@ type mcpSearchSummary struct {
 	ByPayer                  []mcpSearchPayerSummary    `json:"by_payer"`
 }
 
-func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory string) mcpSearchSummary {
+func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory string, excludeCategories []string) mcpSearchSummary {
 	var (
 		expenseCount        int
 		refundCount         int
@@ -171,7 +177,9 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory 
 		confirmedRefunds    int64
 		pendingRefundsMinor int64
 	)
-	filterCat := strings.TrimSpace(filterCategory)
+	includeCats := ledger.NormalizeSpendingCategoryFilters(nil, filterCategory)
+	excludeCats := ledger.NormalizeSpendingCategoryFilters(excludeCategories, "")
+	hasCatFilter := len(includeCats) > 0 || len(excludeCats) > 0
 
 	type catEntry struct {
 		category   string
@@ -209,9 +217,9 @@ func computeMCPSearchSummary(matched []mcpSearchItem, groupCurr, filterCategory 
 		allSlices := item.categorySlicesOrDefault()
 		var itemSlices []ExpenseCategorySliceDTO
 		var matchedMinor int64
-		if filterCat != "" {
+		if hasCatFilter {
 			for _, sl := range allSlices {
-				if matchesCategoryFilter(sl.Category, filterCat) {
+				if ledger.MatchesSpendingCategoryFilterWithExcludes(sl.Category, includeCats, excludeCats) {
 					itemSlices = append(itemSlices, sl)
 					matchedMinor += sl.AmountMinor
 				}
@@ -373,22 +381,34 @@ func (s *server) mcpSearchExpenses(ctx context.Context, _ *mcp.CallToolRequest, 
 		}
 	}
 
+	excludeCategories, err := validateSpendingCategoryFilters(in.ExcludeCategories, "")
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	excludeTags, err := validateSpendingTagFilters(in.ExcludeTags, "")
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+
 	filter := mcpSearchExpenseFilter{
-		Query:          strings.ToLower(strings.TrimSpace(in.Query)),
-		Category:       strings.Join(strings.Fields(in.Category), " "),
-		DateFrom:       dateFrom,
-		DateTo:         dateTo,
-		PayerRef:       strings.TrimSpace(in.Payer),
-		Settled:        in.Settled,
-		IncludeRefunds: includeRefunds,
-		Untagged:       in.Untagged,
-		HasReceipt:     in.HasReceipt,
-		RefundStatus:   refundStatus,
-		Recurring:      in.Recurring,
-		SplitMode:      splitMode,
-		SortBy:         sortBy,
-		Limit:          normalizeMCPLimit(in.Limit),
-		Cursor:         cursor,
+		Query:             strings.ToLower(strings.TrimSpace(in.Query)),
+		Category:          strings.Join(strings.Fields(in.Category), " "),
+		ExcludeCategories: excludeCategories,
+		ExcludeTags:       excludeTags,
+		ExcludeUntagged:   in.ExcludeUntagged,
+		DateFrom:          dateFrom,
+		DateTo:            dateTo,
+		PayerRef:          strings.TrimSpace(in.Payer),
+		Settled:           in.Settled,
+		IncludeRefunds:    includeRefunds,
+		Untagged:          in.Untagged,
+		HasReceipt:        in.HasReceipt,
+		RefundStatus:      refundStatus,
+		Recurring:         in.Recurring,
+		SplitMode:         splitMode,
+		SortBy:            sortBy,
+		Limit:             normalizeMCPLimit(in.Limit),
+		Cursor:            cursor,
 	}
 	if strings.TrimSpace(in.Tag) != "" {
 		if nt := ledger.NormalizeTags([]string{in.Tag}); len(nt) > 0 {

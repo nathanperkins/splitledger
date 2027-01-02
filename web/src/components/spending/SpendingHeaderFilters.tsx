@@ -4,6 +4,10 @@ import { formatDateWithYear } from '../../lib/dates';
 import {
   SPENDING_SCOPE_OPTIONS,
   type SpendingScope,
+  removeSpendingCategory,
+  removeSpendingTag,
+  resolveDisplayExcludedCategories,
+  resolveDisplayExcludedTags,
   resolveDisplaySpendingCategories,
   resolveDisplaySpendingTags,
   toggleSpendingCategory,
@@ -28,15 +32,25 @@ interface SpendingHeaderFiltersProps {
   onChangeInvolvedOnly: (next: boolean) => void;
   displayedCategories: string[];
   activeCategories: string[];
+  excludedCategories: string[];
   groupCategoryIcons?: Record<string, string>;
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
   activeTags: string[];
+  excludedTags: string[];
   activeUntagged: boolean;
+  excludedUntagged: boolean;
   showUntaggedChip: boolean;
   onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   onClearTagFilter: () => void;
   selectedDay: string;
   onClearDay: () => void;
@@ -53,6 +67,7 @@ interface ActiveChip {
   key: string;
   label: string;
   removeLabel: string;
+  isExclude?: boolean;
   onRemove: () => void;
 }
 
@@ -66,15 +81,20 @@ export function SpendingHeaderFilters({
   onChangeInvolvedOnly,
   displayedCategories,
   activeCategories,
+  excludedCategories,
   groupCategoryIcons,
   onChangeCategories,
+  onUpdateCategoryFilters,
   showTagsFilterGroup,
   displayedTags,
   activeTags,
+  excludedTags,
   activeUntagged,
+  excludedUntagged,
   showUntaggedChip,
   onChangeTags,
   onSelectUntagged,
+  onUpdateTagFilters,
   onClearTagFilter,
   selectedDay,
   onClearDay,
@@ -116,6 +136,24 @@ export function SpendingHeaderFilters({
       onRemove: () => onChangeCategories(toggleSpendingCategory(activeCategories, catLabel)),
     });
   }
+  const resolvedExcludedCategories = resolveDisplayExcludedCategories(
+    excludedCategories,
+    summary,
+    summaryMatchesFilters,
+  );
+  for (const catLabel of resolvedExcludedCategories) {
+    activeChips.push({
+      key: `exclude-category:${catLabel.toLowerCase()}`,
+      label: `Exclude: ${catLabel}`,
+      removeLabel: `Remove Exclude ${catLabel} filter`,
+      isExclude: true,
+      onRemove: () =>
+        onUpdateCategoryFilters({
+          included: activeCategories,
+          excluded: removeSpendingCategory(excludedCategories, catLabel),
+        }),
+    });
+  }
   const resolvedTags = resolveDisplaySpendingTags(activeTags, summary, summaryMatchesFilters);
   for (const tagLabel of resolvedTags) {
     activeChips.push({
@@ -131,6 +169,41 @@ export function SpendingHeaderFilters({
       label: 'No tag',
       removeLabel: 'Remove No tag filter',
       onRemove: () => onSelectUntagged(false),
+    });
+  }
+  const resolvedExcludedTags = resolveDisplayExcludedTags(
+    excludedTags,
+    summary,
+    summaryMatchesFilters,
+  );
+  for (const tagLabel of resolvedExcludedTags) {
+    activeChips.push({
+      key: `exclude-tag:${tagLabel}`,
+      label: `Exclude: #${tagLabel}`,
+      removeLabel: `Remove Exclude #${tagLabel} filter`,
+      isExclude: true,
+      onRemove: () =>
+        onUpdateTagFilters({
+          includedTags: activeTags,
+          includedUntagged: activeUntagged,
+          excludedTags: removeSpendingTag(excludedTags, tagLabel),
+          excludedUntagged,
+        }),
+    });
+  }
+  if (excludedUntagged) {
+    activeChips.push({
+      key: 'exclude-untagged',
+      label: 'Exclude: No tag',
+      removeLabel: 'Remove Exclude No tag filter',
+      isExclude: true,
+      onRemove: () =>
+        onUpdateTagFilters({
+          includedTags: activeTags,
+          includedUntagged: activeUntagged,
+          excludedTags,
+          excludedUntagged: false,
+        }),
     });
   }
   if (selectedDay) {
@@ -235,8 +308,10 @@ export function SpendingHeaderFilters({
             groupId={groupId}
             displayedCategories={displayedCategories}
             activeCategories={activeCategories}
+            excludedCategories={excludedCategories}
             groupCategoryIcons={groupCategoryIcons}
             onChangeCategories={onChangeCategories}
+            onUpdateCategoryFilters={onUpdateCategoryFilters}
             controlClassName="spending-category-control"
             triggerClassName="spending-category-trigger"
             groupAriaLabel="Select spending categories"
@@ -249,9 +324,12 @@ export function SpendingHeaderFilters({
             displayedTags={displayedTags}
             activeTags={activeTags}
             activeUntagged={activeUntagged}
+            excludedTags={excludedTags}
+            excludedUntagged={excludedUntagged}
             showUntaggedOption={showUntaggedChip}
             onChangeTags={onChangeTags}
             onSelectUntagged={onSelectUntagged}
+            onUpdateTagFilters={onUpdateTagFilters}
             onClearTagFilter={onClearTagFilter}
             controlClassName="spending-tag-control"
             triggerClassName="spending-tag-trigger"
@@ -269,7 +347,7 @@ export function SpendingHeaderFilters({
                 pillRefs.current[idx] = el;
               }}
               type="button"
-              className="spending-active-pill"
+              className={`spending-active-pill${chip.isExclude ? ' spending-active-pill-exclude' : ''}`}
               aria-label={chip.removeLabel}
               onClick={() => {
                 pendingFocusIndexRef.current = idx;

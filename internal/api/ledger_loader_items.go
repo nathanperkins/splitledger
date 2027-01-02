@@ -49,11 +49,11 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 
 		expCategory := st.meta.canonicalCat(exp.Category)
 		expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
-		if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(expAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
-		if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 			continue
 		}
 		if st.filters.qLower != "" {
@@ -158,11 +158,11 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 			domR,
 			st.meta.canonicalCat,
 		)
-		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, st.filters.filterCategories) {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(rAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 			continue
 		}
 		tags := parseTagsJSON(parent.TagsJson)
-		if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 			continue
 		}
 		if st.filters.qLower != "" {
@@ -196,11 +196,11 @@ func adjustmentMatchesLedgerFilters(adj sqlc.Adjustment, exp sqlc.Expense, st *l
 		}
 	}
 	expAlloc := allocateExpenseCategoriesWithLog(exp, st.meta.itemsByExp[exp.ID], st.meta.canonicalCat)
-	if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
+	if !ledger.MatchesAnySpendingCategorySliceWithExcludes(expAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 		return false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
-	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
+	if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 		return false
 	}
 	if st.filters.qLower != "" {
@@ -430,11 +430,11 @@ func buildSettledItemDTO(st *ledgerLoaderState, sn sqlc.ExpenseUserSnapshot, exp
 			}
 		}
 	}
-	if !ledger.MatchesAnySpendingCategorySlice(expAlloc, st.filters.filterCategories) {
+	if !ledger.MatchesAnySpendingCategorySliceWithExcludes(expAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 		return SettledItemDTO{}, false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
-	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
+	if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 		return SettledItemDTO{}, false
 	}
 	if st.filters.qLower != "" {
@@ -538,11 +538,11 @@ func buildSettledRefundDTO(st *ledgerLoaderState, rs sqlc.RefundUserSnapshot, re
 		domR,
 		st.meta.canonicalCat,
 	)
-	if !ledger.MatchesAnySpendingCategorySlice(rAlloc, st.filters.filterCategories) {
+	if !ledger.MatchesAnySpendingCategorySliceWithExcludes(rAlloc, st.filters.filterCategories, st.filters.excludeCategories) {
 		return SettledRefundDTO{}, false
 	}
 	tags := parseTagsJSON(parent.TagsJson)
-	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
+	if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, st.filters.filterTags, st.filters.filterUntagged, st.filters.excludeTags, st.filters.excludeUntagged) {
 		return SettledRefundDTO{}, false
 	}
 	if st.filters.qLower != "" {

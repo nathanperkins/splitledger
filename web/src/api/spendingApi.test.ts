@@ -138,4 +138,97 @@ describe('spendingApi rolling params', () => {
       '/api/groups/g1/spending/export?format=csv&period=rolling&days=30&to=2027-01-02&scope=group',
     );
   });
+
+  it('serializes exclude_category, exclude_tag, and exclude_untagged on spending endpoints', async () => {
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      if (url.includes('/export')) {
+        return new Response('{}', {
+          status: 200,
+          headers: { 'content-disposition': 'attachment; filename="r.json"' },
+        });
+      }
+      if (url.includes('/trends')) {
+        return new Response(
+          JSON.stringify({
+            group_id: 'g1',
+            from_month: '2026-10',
+            to_month: '2026-12',
+            months: 3,
+            scope: 'group',
+            buckets: [],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          group_id: 'g1',
+          month: '2026-12',
+          available_categories: [],
+          available_tags: [],
+          gross_spend_minor: 0,
+          confirmed_refunds_minor: 0,
+          net_spend_minor: 0,
+          pending_refunds_minor: 0,
+          by_category: [],
+          by_tag: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const origDocument = (globalThis as { document?: unknown }).document;
+    const origWindow = (globalThis as { window?: unknown }).window;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    (globalThis as { document?: unknown }).document = {
+      body: { append: () => {}, appendChild: () => {}, removeChild: () => {} },
+      createElement: () => ({
+        click: () => {},
+        remove: () => {},
+        style: {},
+        href: '',
+        download: '',
+      }),
+    };
+    (globalThis as { window?: unknown }).window = { setTimeout: () => 0 };
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      const opts = {
+        period: 'month' as const,
+        tags: ['racing'],
+        excludeCategories: ['Groceries', 'groceries'],
+        excludeTags: ['#Sim Racing', 'gaming'],
+        excludeUntagged: true,
+      };
+      await spendingApi.getSpending('g1', '2026-12', opts);
+      await spendingApi.getSpendingTrends('g1', '2026-12', { months: 3, ...opts });
+      await spendingApi.downloadSpendingExport('g1', 'json', {
+        ...opts,
+        month: '2026-12',
+        scope: 'group',
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as { document?: unknown }).document = origDocument;
+      (globalThis as { window?: unknown }).window = origWindow;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+
+    for (const raw of calls) {
+      const u = new URL(raw, 'http://localhost');
+      assert.deepEqual(u.searchParams.getAll('tag'), ['racing']);
+      assert.deepEqual(u.searchParams.getAll('exclude_category'), ['Groceries']);
+      assert.deepEqual(u.searchParams.getAll('exclude_tag'), ['sim-racing', 'gaming']);
+      assert.equal(u.searchParams.get('exclude_untagged'), 'true');
+    }
+  });
 });

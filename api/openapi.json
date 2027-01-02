@@ -8744,6 +8744,27 @@
           "category": {
             "type": "string"
           },
+          "excluded_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_untagged": {
+            "type": "boolean"
+          },
           "from_date": {
             "type": "string"
           },
@@ -9371,6 +9392,27 @@
               "null"
             ]
           },
+          "excluded_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_untagged": {
+            "type": "boolean"
+          },
           "fixed_vs_variable": {
             "$ref": "#/components/schemas/SpendingFixedVariableDTO",
             "description": "Exact split between recurring-rule-linked (fixed) and variable spend"
@@ -9794,6 +9836,27 @@
           "delta_vs_prior_pct": {
             "format": "double",
             "type": "number"
+          },
+          "excluded_categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "excluded_untagged": {
+            "type": "boolean"
           },
           "group_id": {
             "type": "string"
@@ -14396,6 +14459,50 @@
             }
           },
           {
+            "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_category",
+            "schema": {
+              "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Optional exact tag exclusion filter (repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_tag",
+            "schema": {
+              "description": "Optional exact tag exclusion filter (repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "When true, exclude items with no tags",
+            "explode": false,
+            "in": "query",
+            "name": "exclude_untagged",
+            "schema": {
+              "description": "When true, exclude items with no tags",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Optional inclusive start date filter (YYYY-MM-DD)",
             "explode": false,
             "in": "query",
@@ -16246,6 +16353,50 @@
             }
           },
           {
+            "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_category",
+            "schema": {
+              "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Optional exact tag exclusion filter (repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_tag",
+            "schema": {
+              "description": "Optional exact tag exclusion filter (repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "When true, exclude expenses (and their linked refunds) with no tags",
+            "explode": false,
+            "in": "query",
+            "name": "exclude_untagged",
+            "schema": {
+              "description": "When true, exclude expenses (and their linked refunds) with no tags",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant",
             "explode": false,
             "in": "query",
@@ -16746,6 +16897,50 @@
             "name": "untagged",
             "schema": {
               "description": "When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_category",
+            "schema": {
+              "description": "Optional exact category exclusion filter (case-insensitive; repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Optional exact tag exclusion filter (repeat for multiple)",
+            "explode": true,
+            "in": "query",
+            "name": "exclude_tag",
+            "schema": {
+              "description": "Optional exact tag exclusion filter (repeat for multiple)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "When true, exclude expenses (and their linked refunds) with no tags",
+            "explode": false,
+            "in": "query",
+            "name": "exclude_untagged",
+            "schema": {
+              "description": "When true, exclude expenses (and their linked refunds) with no tags",
               "type": "boolean"
             }
           },

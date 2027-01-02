@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +128,9 @@ type SpendingAggregationOptions struct {
 	FilterTag          string
 	FilterTags         []string
 	FilterUntagged     bool
+	ExcludeCategories  []string
+	ExcludeTags        []string
+	ExcludeUntagged    bool
 	ExcludePersonal    bool
 	IncludeItems       bool
 	IncludeTrends      bool
@@ -383,19 +387,38 @@ func resolveRefundContribution(
 
 // SpendingExportFiltersDTO records the resolved period and filters applied to a scoped spending export.
 type SpendingExportFiltersDTO struct {
-	Period       string   `json:"period"`
-	PeriodLabel  string   `json:"period_label"`
-	FromDate     string   `json:"from_date,omitempty"`
-	ToDate       string   `json:"to_date,omitempty"`
-	RollingDays  int      `json:"rolling_days,omitempty"`
-	Scope        string   `json:"scope"`
-	Category     string   `json:"category,omitempty"`
-	Categories   []string `json:"categories,omitempty"`
-	Tag          string   `json:"tag,omitempty"`
-	Tags         []string `json:"tags,omitempty"`
-	Untagged     bool     `json:"untagged"`
-	InvolvedOnly bool     `json:"involved_only"`
-	SharedOnly   bool     `json:"shared_only"`
+	Period             string   `json:"period"`
+	PeriodLabel        string   `json:"period_label"`
+	FromDate           string   `json:"from_date,omitempty"`
+	ToDate             string   `json:"to_date,omitempty"`
+	RollingDays        int      `json:"rolling_days,omitempty"`
+	Scope              string   `json:"scope"`
+	Category           string   `json:"category,omitempty"`
+	Categories         []string `json:"categories,omitempty"`
+	Tag                string   `json:"tag,omitempty"`
+	Tags               []string `json:"tags,omitempty"`
+	Untagged           bool     `json:"untagged"`
+	ExcludedCategories []string `json:"excluded_categories,omitempty"`
+	ExcludedTags       []string `json:"excluded_tags,omitempty"`
+	ExcludedUntagged   bool     `json:"excluded_untagged,omitempty"`
+	InvolvedOnly       bool     `json:"involved_only"`
+	SharedOnly         bool     `json:"shared_only"`
+}
+
+func parseSpendingExcludeQueryParams(qs url.Values) (excludeCategories, excludeTags []string, excludeUntagged bool, err error) {
+	excludeUntagged, err = parseOptionalBoolQueryParam(qs.Get("exclude_untagged"), "exclude_untagged")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	excludeCategories, err = validateSpendingCategoryFilters(qs["exclude_category"], "")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	excludeTags, err = validateSpendingTagFilters(qs["exclude_tag"], "")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return excludeCategories, excludeTags, excludeUntagged, nil
 }
 
 func buildSpendingExportFilename(groupName string, period ResolvedSpendingPeriod, scope SpendingScope, sharedOnly bool, format string) string {

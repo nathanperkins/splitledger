@@ -14,15 +14,20 @@ import (
 )
 
 type ledgerFilterParams struct {
-	qLower           string
-	filterCategories []string
-	filterTags       []string
-	filterUntagged   bool
-	dateRange        ledger.DateRange
+	qLower            string
+	filterCategories  []string
+	excludeCategories []string
+	filterTags        []string
+	filterUntagged    bool
+	excludeTags       []string
+	excludeUntagged   bool
+	dateRange         ledger.DateRange
 }
 
 func (f ledgerFilterParams) hasCategoryOrTagFilter() bool {
-	return len(f.filterCategories) > 0 || len(f.filterTags) > 0 || f.filterUntagged
+	return len(f.filterCategories) > 0 || len(f.excludeCategories) > 0 ||
+		len(f.filterTags) > 0 || f.filterUntagged ||
+		len(f.excludeTags) > 0 || f.excludeUntagged
 }
 
 type settledNonCallerExp struct {
@@ -94,12 +99,23 @@ func parseLedgerFilterParams(in *getLedgerInput) (ledgerFilterParams, error) {
 	if err != nil {
 		return ledgerFilterParams{}, err
 	}
+	excludeCategories, err := validateSpendingCategoryFilters(in.ExcludeCategory, "")
+	if err != nil {
+		return ledgerFilterParams{}, err
+	}
+	excludeTags, err := validateSpendingTagFilters(in.ExcludeTag, "")
+	if err != nil {
+		return ledgerFilterParams{}, err
+	}
 	return ledgerFilterParams{
-		qLower:           strings.ToLower(strings.TrimSpace(in.Q)),
-		filterCategories: filterCategories,
-		filterTags:       filterTags,
-		filterUntagged:   in.Untagged,
-		dateRange:        dateRange,
+		qLower:            strings.ToLower(strings.TrimSpace(in.Q)),
+		filterCategories:  filterCategories,
+		excludeCategories: excludeCategories,
+		filterTags:        filterTags,
+		filterUntagged:    in.Untagged,
+		excludeTags:       excludeTags,
+		excludeUntagged:   in.ExcludeUntagged,
+		dateRange:         dateRange,
 	}, nil
 }
 
@@ -579,11 +595,11 @@ func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, 
 		if !filters.dateRange.Matches(rr.NextRunDate) {
 			continue
 		}
-		if !ledger.MatchesSpendingCategoryFilter(rr.Category, filters.filterCategories) {
+		if !ledger.MatchesSpendingCategoryFilterWithExcludes(rr.Category, filters.filterCategories, filters.excludeCategories) {
 			continue
 		}
 		tags := parseTagsJSON(rr.TagsJson)
-		if !ledger.MatchesSpendingTagFilters(tags, filters.filterTags, filters.filterUntagged) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(tags, filters.filterTags, filters.filterUntagged, filters.excludeTags, filters.excludeUntagged) {
 			continue
 		}
 		if filters.qLower != "" && !matchesQueryFilter(filters.qLower, rr.Payee, rr.Description) {

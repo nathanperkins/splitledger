@@ -29,8 +29,11 @@ interface UseGroupSecondaryDataParams {
   spendingInvolvedOnly: boolean;
   spendingSharedOnly: boolean;
   spendingCategories: string[];
+  spendingExcludedCategories: string[];
   spendingTags: string[];
+  spendingExcludedTags: string[];
   spendingUntagged: boolean;
+  spendingExcludedUntagged: boolean;
   refreshTick: number;
   switchSeqRef: MutableRefObject<number>;
   preserveRecurringErrorRef: MutableRefObject<boolean>;
@@ -68,8 +71,11 @@ export function useGroupSecondaryData({
   spendingInvolvedOnly,
   spendingSharedOnly,
   spendingCategories,
+  spendingExcludedCategories,
   spendingTags,
+  spendingExcludedTags,
   spendingUntagged,
+  spendingExcludedUntagged,
   refreshTick,
   switchSeqRef,
   preserveRecurringErrorRef,
@@ -134,9 +140,21 @@ export function useGroupSecondaryData({
     .map((c) => c.toLowerCase())
     .sort()
     .join('\x00');
+  const spendingExcludedCategoriesRef = useRef(spendingExcludedCategories);
+  spendingExcludedCategoriesRef.current = spendingExcludedCategories;
+  const spendingExcludedCategoriesKey = [...spendingExcludedCategories]
+    .map((c) => c.toLowerCase())
+    .sort()
+    .join('\x00');
   const spendingTagsRef = useRef(spendingTags);
   spendingTagsRef.current = spendingTags;
   const spendingTagsKey = [...spendingTags]
+    .map((t) => t.toLowerCase())
+    .sort()
+    .join('\x00');
+  const spendingExcludedTagsRef = useRef(spendingExcludedTags);
+  spendingExcludedTagsRef.current = spendingExcludedTags;
+  const spendingExcludedTagsKey = [...spendingExcludedTags]
     .map((t) => t.toLowerCase())
     .sort()
     .join('\x00');
@@ -147,7 +165,13 @@ export function useGroupSecondaryData({
       return;
     }
     const sortedCategories = spendingCategoriesKey ? spendingCategoriesKey.split('\x00') : [];
+    const sortedExcludedCategories = spendingExcludedCategoriesKey
+      ? spendingExcludedCategoriesKey.split('\x00')
+      : [];
     const sortedTags = spendingTagsKey ? spendingTagsKey.split('\x00') : [];
+    const sortedExcludedTags = spendingExcludedTagsKey
+      ? spendingExcludedTagsKey.split('\x00')
+      : [];
     const effectiveRollingTo =
       spendingPeriod === 'rolling' ? spendingRollingEndDate || todayPlainDate() : '';
     const spendingQueryKey = JSON.stringify([
@@ -163,8 +187,11 @@ export function useGroupSecondaryData({
       spendingInvolvedOnly,
       spendingSharedOnly,
       sortedCategories,
+      sortedExcludedCategories,
       sortedTags,
+      sortedExcludedTags,
       spendingUntagged,
+      spendingExcludedUntagged,
     ]);
     const isSilentSpendingRefresh = lastSpendingQueryKeyRef.current === spendingQueryKey;
     lastSpendingQueryKeyRef.current = spendingQueryKey;
@@ -186,12 +213,20 @@ export function useGroupSecondaryData({
           scope: spendingScope,
           trendMonths: spendingTrendMonths,
           categories: spendingCategoriesRef.current,
+          excludeCategories: spendingExcludedCategoriesRef.current,
           tags: spendingTagsRef.current,
+          excludeTags: spendingExcludedTagsRef.current,
           untagged: spendingUntagged,
+          excludeUntagged: spendingExcludedUntagged,
           involvedOnly: spendingScope === 'group' ? spendingInvolvedOnly : false,
           sharedOnly: spendingSharedOnly,
           includeItems: Boolean(
-            sortedCategories.length > 0 || sortedTags.length > 0 || spendingUntagged,
+            sortedCategories.length > 0 ||
+            sortedExcludedCategories.length > 0 ||
+            sortedTags.length > 0 ||
+            sortedExcludedTags.length > 0 ||
+            spendingUntagged ||
+            spendingExcludedUntagged,
           ),
         },
         controller.signal,
@@ -224,8 +259,11 @@ export function useGroupSecondaryData({
     spendingInvolvedOnly,
     spendingSharedOnly,
     spendingCategoriesKey,
+    spendingExcludedCategoriesKey,
     spendingTagsKey,
+    spendingExcludedTagsKey,
     spendingUntagged,
+    spendingExcludedUntagged,
     refreshTick,
   ]);
 

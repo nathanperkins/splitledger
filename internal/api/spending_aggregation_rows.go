@@ -53,19 +53,19 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			}
 		}
 
-		matchesTag := ledger.MatchesSpendingTagFilters(contrib.tags, agg.filterTags, agg.opts.FilterUntagged)
+		matchesTag := ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, agg.filterTags, agg.opts.FilterUntagged, agg.excludeTags, agg.opts.ExcludeUntagged)
 		if inPriorPeriod && matchesTag {
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, false)
 		}
 
-		if !ledger.MatchesAnySpendingCategorySlice(contrib.alloc, agg.filterCategories) || !matchesTag {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(contrib.alloc, agg.filterCategories, agg.excludeCategories) || !matchesTag {
 			continue
 		}
 
-		hasCatFilter := len(agg.filterCategories) > 0
+		hasCatFilter := len(agg.filterCategories) > 0 || len(agg.excludeCategories) > 0
 		matchedMinor := contrib.amountMinor
 		if hasCatFilter {
-			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, agg.filterCategories)
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmountWithExcludes(contrib.alloc, agg.filterCategories, agg.excludeCategories)
 		}
 
 		if inPaceWindow {
@@ -91,7 +91,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 				expMemberMap := scaleMemberMapForFilter(agg.opts.Scope, agg.opts.CallerID, agg.opts.OwedByExp[exp.ID], contrib.amountMinor, matchedMinor, hasCatFilter)
 				accumulateExpenseMembers(agg.wrappedMemberAgg, expMemberMap, isPersonalExp, agg.opts.Scope, agg.opts.CallerID, agg.opts.MemberNames)
 			}
-			expCatLabel := ledger.MatchedSpendingCategoryDisplay(contrib.alloc, agg.filterCategories, contrib.category)
+			expCatLabel := ledger.MatchedSpendingCategoryDisplayWithExcludes(contrib.alloc, agg.filterCategories, agg.excludeCategories, contrib.category)
 			if isBetterBiggestExpense(agg.wrappedBiggest, matchedMinor, exp.ExpenseDate, exp.ID) {
 				agg.wrappedBiggest = &SpendingWrappedExpenseDTO{
 					ExpenseID:   exp.ID,
@@ -121,7 +121,7 @@ func (agg *spendingAggregator) processExpenses(exps []sqlc.Expense, itemsByExp m
 			if sliceMinor == 0 {
 				continue
 			}
-			if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
+			if hasCatFilter && !ledger.MatchesSpendingCategoryFilterWithExcludes(sliceCat, agg.filterCategories, agg.excludeCategories) {
 				continue
 			}
 			agg.ensureCat(sliceCat).GrossSpendMinor += sliceMinor
@@ -229,19 +229,19 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 			}
 		}
 
-		matchesTag := ledger.MatchesSpendingTagFilters(contrib.tags, agg.filterTags, agg.opts.FilterUntagged)
+		matchesTag := ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, agg.filterTags, agg.opts.FilterUntagged, agg.excludeTags, agg.opts.ExcludeUntagged)
 		if inPriorPeriod && r.Status == string(ledger.RefundConfirmed) && matchesTag {
 			recordPriorCategoryDelta(agg.priorCatAgg, contrib.alloc, true)
 		}
 
-		if !ledger.MatchesAnySpendingCategorySlice(contrib.alloc, agg.filterCategories) || !matchesTag {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(contrib.alloc, agg.filterCategories, agg.excludeCategories) || !matchesTag {
 			continue
 		}
 
-		hasCatFilter := len(agg.filterCategories) > 0
+		hasCatFilter := len(agg.filterCategories) > 0 || len(agg.excludeCategories) > 0
 		matchedMinor := contrib.amountMinor
 		if hasCatFilter {
-			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, agg.filterCategories)
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmountWithExcludes(contrib.alloc, agg.filterCategories, agg.excludeCategories)
 		}
 
 		if inPaceWindow && r.Status == string(ledger.RefundConfirmed) {
@@ -296,7 +296,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 				if sliceMinor == 0 {
 					continue
 				}
-				if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
+				if hasCatFilter && !ledger.MatchesSpendingCategoryFilterWithExcludes(sliceCat, agg.filterCategories, agg.excludeCategories) {
 					continue
 				}
 				agg.ensureCat(sliceCat).ConfirmedRefundsMinor += sliceMinor
@@ -327,7 +327,7 @@ func (agg *spendingAggregator) processRefunds(refunds []sqlc.Refund, itemsByExp 
 				if sliceMinor == 0 {
 					continue
 				}
-				if hasCatFilter && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
+				if hasCatFilter && !ledger.MatchesSpendingCategoryFilterWithExcludes(sliceCat, agg.filterCategories, agg.excludeCategories) {
 					continue
 				}
 				agg.ensureCat(sliceCat).PendingRefundsMinor += sliceMinor

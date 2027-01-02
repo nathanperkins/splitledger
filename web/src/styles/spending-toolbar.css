@@ -128,8 +128,36 @@
   display: none;
 }
 
+.spending-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  padding-inline-end: 0.25rem;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.spending-filter-row:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.spending-filter-row.is-selected {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.spending-filter-row.is-excluded {
+  background-color: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+}
+
 .spending-category-option {
   display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
   align-items: center;
   gap: 0.5rem;
   padding: 0.35rem 0.5rem;
@@ -143,15 +171,64 @@
     border-color 120ms ease;
 }
 
-.spending-category-option:hover {
-  background-color: var(--color-surface-subtle);
-}
-
 .spending-category-option.is-selected {
-  background-color: var(--color-accent-soft);
-  border-color: var(--color-accent);
   color: var(--color-accent);
   font-weight: 600;
+}
+
+.spending-category-option.is-excluded {
+  color: var(--color-danger-fg);
+}
+
+.spending-category-option.is-excluded .spending-category-option-label {
+  text-decoration: line-through;
+}
+
+.spending-filter-exclude-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  opacity: 0.62;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.spending-filter-row:hover .spending-filter-exclude-btn,
+.spending-filter-row:focus-within .spending-filter-exclude-btn,
+.spending-filter-exclude-btn.is-active {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .spending-filter-exclude-btn {
+    opacity: 0.85;
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+}
+
+.spending-filter-exclude-btn:hover {
+  background-color: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-fg);
+}
+
+.spending-filter-exclude-btn.is-active {
+  background-color: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-fg);
 }
 
 .spending-category-option input[type='checkbox'] {
@@ -178,6 +255,17 @@
   border-color: var(--color-accent);
   background-color: var(--color-accent-soft);
   color: var(--color-accent);
+}
+
+.spending-category-trigger.is-exclude-only,
+.spending-tag-trigger.is-exclude-only,
+.filter-top-row .ledger-category-trigger.is-exclude-only,
+.filter-top-row .ledger-tag-trigger.is-exclude-only,
+.ledger-category-trigger.is-exclude-only,
+.ledger-tag-trigger.is-exclude-only {
+  border-color: var(--color-danger-border);
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-fg);
 }
 
 .spending-category-trigger[aria-expanded='true'],
@@ -218,6 +306,16 @@
 }
 
 .spending-active-pill:hover {
+  background-color: var(--color-surface);
+}
+
+.spending-active-pill-exclude {
+  border-color: var(--color-danger-border);
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-fg);
+}
+
+.spending-active-pill-exclude:hover {
   background-color: var(--color-surface);
 }
 
@@ -272,12 +370,18 @@
 .spending-help-trigger:focus-visible,
 .spending-category-trigger:focus-visible,
 .spending-category-option:has(input:focus-visible),
+.spending-filter-exclude-btn:focus-visible,
 .spending-tag-trigger:focus-visible,
 .spending-active-pill:focus-visible,
 .spending-clear-filters-btn:focus-visible,
 .spending-pagination-btn:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.spending-filter-exclude-btn:focus-visible,
+.spending-active-pill-exclude:focus-visible {
+  outline-color: var(--color-danger-fg);
 }
 
 .spending-tag-divider {
@@ -452,12 +556,17 @@
   .spending-filter-strip .spending-category-trigger,
   .spending-filter-strip .spending-tag-trigger,
   .spending-category-option,
+  .spending-filter-exclude-btn,
   .spending-active-pill,
   .spending-clear-filters-btn,
   .spending-pagination-btn,
   .spending-header-card .month-picker .btn-sm {
     min-block-size: 2.75rem;
     font-size: max(1rem, 1em);
+  }
+
+  .spending-filter-exclude-btn {
+    min-inline-size: 2.75rem;
   }
 }
 
@@ -474,11 +583,25 @@
   .spending-help-trigger[aria-expanded='true'],
   .spending-category-trigger.is-active,
   .spending-category-trigger[aria-expanded='true'],
-  .spending-category-option.is-selected,
+  .spending-filter-row.is-selected,
   .spending-tag-trigger.is-active,
   .spending-tag-trigger[aria-expanded='true'],
   .spending-export-trigger[aria-expanded='true'],
   .spending-active-pill {
+    border-color: Highlight;
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  .spending-filter-row.is-excluded,
+  .spending-active-pill-exclude {
+    border-color: Highlight;
+    border-style: dashed;
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  .spending-filter-exclude-btn.is-active {
     border-color: Highlight;
     background-color: Highlight;
     color: HighlightText;

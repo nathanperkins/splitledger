@@ -91,22 +91,25 @@ func (s *server) registerMCPExtraReadTools(srv *mcp.Server) {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"group_id":         map[string]any{"type": "string", "description": "Group identifier."},
-				"period":           map[string]any{"type": "string", "enum": []string{"rolling", "month", "quarter", "year", "all_time"}, "description": "Period granularity (default \"month\")."},
-				"days":             map[string]any{"type": "integer", "enum": []int{30, 90, 365}, "description": "Optional rolling window length in days when period is \"rolling\" (default 30)."},
-				"to_date":          map[string]any{"type": "string", "description": "Optional inclusive end date YYYY-MM-DD when period is \"rolling\" (defaults to current UTC date)."},
-				"month":            map[string]any{"type": "string", "description": "Optional YYYY-MM month when period is \"month\" (defaults to current UTC month)."},
-				"year":             map[string]any{"type": "integer", "minimum": 1, "maximum": 9999, "description": "Optional calendar year for period \"quarter\" or \"year\" (defaults to current UTC year)."},
-				"quarter":          map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "description": "Optional quarter 1-4 when period is \"quarter\" (defaults to current UTC quarter)."},
-				"scope":            map[string]any{"type": "string", "enum": []string{"group", "my_share"}, "description": "Spending scope: \"group\" (default) or \"my_share\"."},
-				"category":         map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen, "description": "Optional legacy single category filter."},
-				"categories":       map[string]any{"type": "array", "maxItems": maxSpendingCategoryFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen}, "description": "Optional list of category filters (case-insensitive; takes precedence over category when non-empty)."},
-				"tag":              map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen, "description": "Optional legacy single tag filter (combinable with untagged=true)."},
-				"tags":             map[string]any{"type": "array", "maxItems": maxSpendingTagFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen}, "description": "Optional list of tag filters (OR union; takes precedence over tag when non-empty; combinable with untagged=true)."},
-				"untagged":         map[string]any{"type": "boolean", "description": "Optional filter: true to include untagged expenses and refunds (combinable with tag/tags via OR union)."},
-				"involved_only":    map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
-				"shared_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal or exactly one member with non-zero owed_minor, regardless of payer) and their linked refunds."},
-				"include_by_payee": map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
+				"group_id":           map[string]any{"type": "string", "description": "Group identifier."},
+				"period":             map[string]any{"type": "string", "enum": []string{"rolling", "month", "quarter", "year", "all_time"}, "description": "Period granularity (default \"month\")."},
+				"days":               map[string]any{"type": "integer", "enum": []int{30, 90, 365}, "description": "Optional rolling window length in days when period is \"rolling\" (default 30)."},
+				"to_date":            map[string]any{"type": "string", "description": "Optional inclusive end date YYYY-MM-DD when period is \"rolling\" (defaults to current UTC date)."},
+				"month":              map[string]any{"type": "string", "description": "Optional YYYY-MM month when period is \"month\" (defaults to current UTC month)."},
+				"year":               map[string]any{"type": "integer", "minimum": 1, "maximum": 9999, "description": "Optional calendar year for period \"quarter\" or \"year\" (defaults to current UTC year)."},
+				"quarter":            map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "description": "Optional quarter 1-4 when period is \"quarter\" (defaults to current UTC quarter)."},
+				"scope":              map[string]any{"type": "string", "enum": []string{"group", "my_share"}, "description": "Spending scope: \"group\" (default) or \"my_share\"."},
+				"category":           map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen, "description": "Optional legacy single category filter."},
+				"categories":         map[string]any{"type": "array", "maxItems": maxSpendingCategoryFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen}, "description": "Optional list of category filters (case-insensitive; takes precedence over category when non-empty)."},
+				"tag":                map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen, "description": "Optional legacy single tag filter (combinable with untagged=true)."},
+				"tags":               map[string]any{"type": "array", "maxItems": maxSpendingTagFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen}, "description": "Optional list of tag filters (OR union; takes precedence over tag when non-empty; combinable with untagged=true)."},
+				"untagged":           map[string]any{"type": "boolean", "description": "Optional filter: true to include untagged expenses and refunds (combinable with tag/tags via OR union)."},
+				"exclude_categories": map[string]any{"type": "array", "maxItems": maxSpendingCategoryFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingCategoryFilterLen}, "description": "Optional list of categories to exclude (case-insensitive; slice-aware on mixed-category receipts)."},
+				"exclude_tags":       map[string]any{"type": "array", "maxItems": maxSpendingTagFilters, "items": map[string]any{"type": "string", "maxLength": maxSpendingTagFilterLen}, "description": "Optional list of tags to exclude."},
+				"exclude_untagged":   map[string]any{"type": "boolean", "description": "Optional filter: true to exclude untagged expenses and refunds."},
+				"involved_only":      map[string]any{"type": "boolean", "description": "Optional filter: true to include only expenses involving the caller when scope is \"group\"."},
+				"shared_only":        map[string]any{"type": "boolean", "description": "Optional filter: true to exclude all personal expenses (split_mode=personal or exactly one member with non-zero owed_minor, regardless of payer) and their linked refunds."},
+				"include_by_payee":   map[string]any{"type": "boolean", "description": "Opt-in merchant rollup strictly bounded by the caller's MCP visibility window (default false)."},
 			},
 			"required":             []string{"group_id"},
 			"additionalProperties": false,
@@ -884,22 +887,25 @@ func (s *server) mcpListSettlements(ctx context.Context, _ *mcp.CallToolRequest,
 const maxMCPByPayee = 25
 
 type mcpGetSpendingSummaryInput struct {
-	GroupID        string   `json:"group_id"`
-	Period         string   `json:"period,omitempty"`
-	Days           *int     `json:"days,omitempty"`
-	ToDate         string   `json:"to_date,omitempty"`
-	Month          string   `json:"month,omitempty"`
-	Year           *int     `json:"year,omitempty"`
-	Quarter        *int     `json:"quarter,omitempty"`
-	Scope          string   `json:"scope,omitempty"`
-	Category       string   `json:"category,omitempty"`
-	Categories     []string `json:"categories,omitempty"`
-	Tag            string   `json:"tag,omitempty"`
-	Tags           []string `json:"tags,omitempty"`
-	Untagged       bool     `json:"untagged,omitempty"`
-	InvolvedOnly   bool     `json:"involved_only,omitempty"`
-	SharedOnly     bool     `json:"shared_only,omitempty"`
-	IncludeByPayee bool     `json:"include_by_payee,omitempty"`
+	GroupID           string   `json:"group_id"`
+	Period            string   `json:"period,omitempty"`
+	Days              *int     `json:"days,omitempty"`
+	ToDate            string   `json:"to_date,omitempty"`
+	Month             string   `json:"month,omitempty"`
+	Year              *int     `json:"year,omitempty"`
+	Quarter           *int     `json:"quarter,omitempty"`
+	Scope             string   `json:"scope,omitempty"`
+	Category          string   `json:"category,omitempty"`
+	Categories        []string `json:"categories,omitempty"`
+	Tag               string   `json:"tag,omitempty"`
+	Tags              []string `json:"tags,omitempty"`
+	Untagged          bool     `json:"untagged,omitempty"`
+	ExcludeCategories []string `json:"exclude_categories,omitempty"`
+	ExcludeTags       []string `json:"exclude_tags,omitempty"`
+	ExcludeUntagged   bool     `json:"exclude_untagged,omitempty"`
+	InvolvedOnly      bool     `json:"involved_only,omitempty"`
+	SharedOnly        bool     `json:"shared_only,omitempty"`
+	IncludeByPayee    bool     `json:"include_by_payee,omitempty"`
 }
 
 func formatMCPCategorySpendingWithDeltas(rows []CategorySpendingDTO, curr string) []map[string]any {
@@ -1127,7 +1133,10 @@ func aggregateMCPByPayee(
 
 	hiddenExpenseCount := 0
 	filterCategories := ledger.NormalizeSpendingCategoryFilters(opts.FilterCategories, opts.FilterCategory)
+	excludeCategories := ledger.NormalizeSpendingCategoryFilters(opts.ExcludeCategories, "")
 	filterTags := ledger.NormalizeSpendingTagFilters(opts.FilterTags, opts.FilterTag)
+	excludeTags := ledger.NormalizeSpendingTagFilters(opts.ExcludeTags, "")
+	hasCatFilter := len(filterCategories) > 0 || len(excludeCategories) > 0
 	for _, exp := range exps {
 		if exp.DeletedAt.Valid || !opts.Period.MatchesDate(exp.ExpenseDate) {
 			continue
@@ -1139,8 +1148,8 @@ func aggregateMCPByPayee(
 		if !ok {
 			continue
 		}
-		if !ledger.MatchesSpendingTagFilters(contrib.tags, filterTags, opts.FilterUntagged) ||
-			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, filterTags, opts.FilterUntagged, excludeTags, opts.ExcludeUntagged) ||
+			!ledger.MatchesAnySpendingCategorySliceWithExcludes(contrib.alloc, filterCategories, excludeCategories) {
 			continue
 		}
 		if !expVisibleByID[exp.ID] {
@@ -1149,8 +1158,8 @@ func aggregateMCPByPayee(
 		}
 
 		matchedMinor := contrib.amountMinor
-		if len(filterCategories) > 0 {
-			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, filterCategories)
+		if hasCatFilter {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmountWithExcludes(contrib.alloc, filterCategories, excludeCategories)
 		}
 		mKey, mDisplay, mFromPayee := resolveMerchantIdentity(exp.Payee, exp.Description)
 		entry := ensure(mKey)
@@ -1192,6 +1201,9 @@ func aggregateMCPByPayee(
 		// Never read payee, description, category, tags, or items from an out-of-window or deleted parent.
 		parent, hasParent := expByID[r.ExpenseID]
 		parentVisible := hasParent && !parent.DeletedAt.Valid && expVisibleByID[r.ExpenseID]
+		if !parentVisible && (len(excludeCategories) > 0 || len(excludeTags) > 0 || opts.ExcludeUntagged) {
+			continue
+		}
 		if opts.ExcludePersonal && parentVisible && isPersonalSpendingExpense(parent, opts.OwedByExp[parent.ID]) {
 			continue
 		}
@@ -1205,14 +1217,14 @@ func aggregateMCPByPayee(
 		if !ok {
 			continue
 		}
-		if !ledger.MatchesSpendingTagFilters(contrib.tags, filterTags, opts.FilterUntagged) ||
-			!ledger.MatchesAnySpendingCategorySlice(contrib.alloc, filterCategories) {
+		if !ledger.MatchesSpendingTagFiltersWithExcludes(contrib.tags, filterTags, opts.FilterUntagged, excludeTags, opts.ExcludeUntagged) ||
+			!ledger.MatchesAnySpendingCategorySliceWithExcludes(contrib.alloc, filterCategories, excludeCategories) {
 			continue
 		}
 
 		matchedMinor := contrib.amountMinor
-		if len(filterCategories) > 0 {
-			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(contrib.alloc, filterCategories)
+		if hasCatFilter {
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmountWithExcludes(contrib.alloc, filterCategories, excludeCategories)
 		}
 		var mKey, mDisplay string
 		var mFromPayee bool
@@ -1319,6 +1331,14 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 	if err != nil {
 		return mcpErrorResult("validation_error", err.Error(), nil)
 	}
+	excludeCategories, err := validateSpendingCategoryFilters(in.ExcludeCategories, "")
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
+	excludeTags, err := validateSpendingTagFilters(in.ExcludeTags, "")
+	if err != nil {
+		return mcpErrorResult("validation_error", err.Error(), nil)
+	}
 
 	var payload map[string]any
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -1367,6 +1387,9 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			FilterCategories:   filterCategories,
 			FilterTags:         filterTags,
 			FilterUntagged:     in.Untagged,
+			ExcludeCategories:  excludeCategories,
+			ExcludeTags:        excludeTags,
+			ExcludeUntagged:    in.ExcludeUntagged,
 			ExcludePersonal:    in.SharedOnly,
 			IncludeItems:       false,
 			IncludeTrends:      true,
@@ -1419,13 +1442,22 @@ func (s *server) mcpGetSpendingSummary(ctx context.Context, _ *mcp.CallToolReque
 			"by_tag":                      formatMCPTagSpending(sum.ByTag, curr),
 			"trends":                      formatMCPTrendBuckets(sum.Trends, curr),
 			"history_limit_applied":       false,
-			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategories, sum.ActiveTags, sum.ActiveUntagged, sum.InvolvedOnly, sum.SharedOnly),
+			"url":                         mcpSpendingSummaryURL(s.publicURL, group.ID, period, scope, sum.ActiveCategories, sum.ActiveTags, sum.ExcludedCategories, sum.ExcludedTags, sum.ActiveUntagged, sum.ExcludedUntagged, sum.InvolvedOnly, sum.SharedOnly),
 		}
 		if len(sum.ActiveCategories) > 0 {
 			payload["active_categories"] = sum.ActiveCategories
 		}
 		if len(sum.ActiveTags) > 0 {
 			payload["active_tags"] = sum.ActiveTags
+		}
+		if len(sum.ExcludedCategories) > 0 {
+			payload["excluded_categories"] = sum.ExcludedCategories
+		}
+		if len(sum.ExcludedTags) > 0 {
+			payload["excluded_tags"] = sum.ExcludedTags
+		}
+		if sum.ExcludedUntagged {
+			payload["excluded_untagged"] = true
 		}
 		if sum.RollingDays > 0 {
 			payload["rolling_days"] = sum.RollingDays

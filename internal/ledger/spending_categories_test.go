@@ -136,3 +136,52 @@ func TestResolveActiveSpendingCategories(t *testing.T) {
 		t.Fatalf("multi filter mismatch: got (%v, %q)", all, single)
 	}
 }
+
+func TestSpendingCategoryExcludeHelpers(t *testing.T) {
+	alloc := map[string]int64{
+		"Groceries": 7000,
+		"Household": 3000,
+		"Travel":    0,
+	}
+
+	// Exclude-only on single categories
+	if MatchesSpendingCategoryFilterWithExcludes("Household", nil, []string{"household"}) {
+		t.Fatal("excluded category should return false")
+	}
+	if !MatchesSpendingCategoryFilterWithExcludes("Groceries", nil, []string{"household"}) {
+		t.Fatal("non-excluded category should return true")
+	}
+	if MatchesSpendingCategoryFilterWithExcludes("", nil, []string{DefaultFallbackCategory}) {
+		t.Fatal("blank category should normalize to Other and be excluded")
+	}
+	// Exclude wins on overlap with include
+	if MatchesSpendingCategoryFilterWithExcludes("Groceries", []string{"Groceries"}, []string{"groceries"}) {
+		t.Fatal("exclude should win when category is in both include and exclude")
+	}
+
+	// Mixed-category slice matching & conservation
+	if !MatchesAnySpendingCategorySliceWithExcludes(alloc, nil, []string{"Household"}) {
+		t.Fatal("mixed receipt should match when Groceries slice remains")
+	}
+	if MatchesAnySpendingCategorySliceWithExcludes(alloc, nil, []string{"Groceries", "Household"}) {
+		t.Fatal("mixed receipt should not match when all non-zero slices are excluded")
+	}
+	if MatchesAnySpendingCategorySliceWithExcludes(alloc, []string{"Household"}, []string{"household"}) {
+		t.Fatal("include+exclude same category should not match")
+	}
+	if got := MatchedSpendingCategorySliceAmountWithExcludes(alloc, nil, []string{"Household"}); got != 7000 {
+		t.Fatalf("expected remaining Groceries slice 7000, got %d", got)
+	}
+	if got := MatchedSpendingCategorySliceAmountWithExcludes(alloc, []string{"Groceries", "Household"}, []string{"household"}); got != 7000 {
+		t.Fatalf("expected 7000 for include minus exclude, got %d", got)
+	}
+	if got := MatchedSpendingCategorySliceAmountWithExcludes(alloc, nil, nil); got != 0 {
+		t.Fatalf("expected 0 when no include/exclude filter set, got %d", got)
+	}
+	if got := MatchedSpendingCategoryDisplayWithExcludes(alloc, nil, []string{"Household"}, "Mixed"); got != "Groceries" {
+		t.Fatalf("expected display Groceries, got %q", got)
+	}
+	if got := MatchedSpendingCategoryDisplayWithExcludes(alloc, nil, nil, "Mixed"); got != "Mixed" {
+		t.Fatalf("expected fallback Mixed when unfiltered, got %q", got)
+	}
+}

@@ -376,8 +376,11 @@ export function useGroupBootstrap({
         let targetRollingTo: string | undefined;
         let targetScope: SpendingScope | undefined;
         let targetSpendingCategories: string[] | undefined;
+        let targetSpendingExcludeCategories: string[] | undefined;
         let targetSpendingTags: string[] | undefined;
+        let targetSpendingExcludeTags: string[] | undefined;
         let targetSpendingUntagged: boolean | undefined;
+        let targetSpendingExcludeUntagged: boolean | undefined;
         let targetInvolvedOnly: boolean | undefined;
         let targetSharedOnly: boolean | undefined;
         let targetLedgerView: LedgerViewMode | undefined;
@@ -449,10 +452,16 @@ export function useGroupBootstrap({
                 : undefined;
             targetSpendingCategories =
               currentRoute.tab === 'spending' ? (currentRoute.categories ?? []) : undefined;
+            targetSpendingExcludeCategories =
+              currentRoute.tab === 'spending' ? (currentRoute.excludeCategories ?? []) : undefined;
             targetSpendingTags =
               currentRoute.tab === 'spending' ? (currentRoute.tags ?? []) : undefined;
+            targetSpendingExcludeTags =
+              currentRoute.tab === 'spending' ? (currentRoute.excludeTags ?? []) : undefined;
             targetSpendingUntagged =
               currentRoute.tab === 'spending' ? Boolean(currentRoute.untagged) : undefined;
+            targetSpendingExcludeUntagged =
+              currentRoute.tab === 'spending' ? Boolean(currentRoute.excludeUntagged) : undefined;
             targetInvolvedOnly =
               currentRoute.tab === 'spending'
                 ? targetScope !== 'my_share' && Boolean(currentRoute.involvedOnly)
@@ -516,8 +525,11 @@ export function useGroupBootstrap({
           rollingTo: targetRollingTo,
           scope: targetScope,
           categories: targetSpendingCategories,
+          excludeCategories: targetSpendingExcludeCategories,
           tags: targetSpendingTags,
+          excludeTags: targetSpendingExcludeTags,
           untagged: targetSpendingUntagged,
+          excludeUntagged: targetSpendingExcludeUntagged,
           involvedOnly: targetInvolvedOnly,
           sharedOnly: targetSharedOnly,
         });

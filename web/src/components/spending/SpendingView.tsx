@@ -5,6 +5,8 @@ import {
   type SpendingPeriod,
   type SpendingRollingDays,
   type SpendingScope,
+  resolveDisplayExcludedCategories,
+  resolveDisplayExcludedTags,
   resolveDisplaySpendingCategories,
   resolveDisplaySpendingTags,
 } from '../../lib/spending';
@@ -52,11 +54,21 @@ interface SpendingViewProps {
   sharedOnly: boolean;
   onChangeSharedOnly: (next: boolean) => void;
   activeCategories: string[];
+  excludedCategories: string[];
   activeTags: string[];
+  excludedTags: string[];
   activeUntagged: boolean;
+  excludedUntagged: boolean;
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
   onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   onClearTagFilter: () => void;
   onClearFilters: () => void;
   onOpenExpense: (expenseId: string) => void;
@@ -96,11 +108,16 @@ export function SpendingView({
   sharedOnly,
   onChangeSharedOnly,
   activeCategories,
+  excludedCategories,
   activeTags,
+  excludedTags,
   activeUntagged,
+  excludedUntagged,
   onChangeCategories,
+  onUpdateCategoryFilters,
   onChangeTags,
   onSelectUntagged,
+  onUpdateTagFilters,
   onClearTagFilter,
   onClearFilters,
   onOpenExpense,
@@ -129,11 +146,13 @@ export function SpendingView({
     involvedOnly,
     sharedOnly,
     activeCategories,
+    excludedCategories,
     activeTags,
+    excludedTags,
     activeUntagged,
-    onChangeCategories,
-    onChangeTags,
-    onSelectUntagged,
+    excludedUntagged,
+    onUpdateCategoryFilters,
+    onUpdateTagFilters,
     onClearFilters,
     summary,
     loading,
@@ -449,15 +468,20 @@ export function SpendingView({
         onChangeInvolvedOnly={onChangeInvolvedOnly}
         displayedCategories={state.displayedCategories}
         activeCategories={activeCategories}
+        excludedCategories={excludedCategories}
         groupCategoryIcons={groupCategoryIcons}
         onChangeCategories={onChangeCategories}
+        onUpdateCategoryFilters={onUpdateCategoryFilters}
         showTagsFilterGroup={state.showTagsFilterGroup}
         displayedTags={state.displayedTags}
         activeTags={activeTags}
+        excludedTags={excludedTags}
         activeUntagged={activeUntagged}
+        excludedUntagged={excludedUntagged}
         showUntaggedChip={state.showUntaggedChip}
         onChangeTags={onChangeTags}
         onSelectUntagged={onSelectUntagged}
+        onUpdateTagFilters={onUpdateTagFilters}
         onClearTagFilter={onClearTagFilter}
         selectedDay={state.selectedDay}
         onClearDay={() => state.handleSelectDay('')}
@@ -494,8 +518,11 @@ export function SpendingView({
             (sharedOnly ? 1 : 0) +
             (state.effectiveInvolvedOnly ? 1 : 0) +
             activeCategories.length +
+            excludedCategories.length +
             activeTags.length +
+            excludedTags.length +
             (activeUntagged ? 1 : 0) +
+            (excludedUntagged ? 1 : 0) +
             (state.selectedDay ? 1 : 0) +
             (state.activeMerchantKey ? 1 : 0);
           const filterPart =
@@ -687,12 +714,23 @@ export function SpendingView({
               summary,
               state.summaryMatchesFilters,
             )}
+            excludedCategories={resolveDisplayExcludedCategories(
+              excludedCategories,
+              summary,
+              state.summaryMatchesFilters,
+            )}
             activeTags={resolveDisplaySpendingTags(
               activeTags,
               summary,
               state.summaryMatchesFilters,
             )}
+            excludedTags={resolveDisplayExcludedTags(
+              excludedTags,
+              summary,
+              state.summaryMatchesFilters,
+            )}
             activeUntagged={activeUntagged}
+            excludedUntagged={excludedUntagged}
             onClose={() => state.setExportDialogFormat(null)}
             onOpenSettings={onOpenSettings}
           />

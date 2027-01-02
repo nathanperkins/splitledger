@@ -245,7 +245,7 @@ func recordPriorCategoryDelta(agg map[string]*priorCatAggEntry, alloc map[string
 	}
 }
 
-func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map[string]*priorCatAggEntry, filterCategories []string) []SpendingCategoryMoverDTO {
+func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map[string]*priorCatAggEntry, filterCategories, excludeCategories []string) []SpendingCategoryMoverDTO {
 	seen := make(map[string]struct{}, len(catAgg)+len(priorCatAgg))
 	movers := make([]SpendingCategoryMoverDTO, 0)
 	addKey := func(lowKey string) {
@@ -265,7 +265,7 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 				category = pe.category
 			}
 		}
-		if len(filterCategories) > 0 && !ledger.MatchesSpendingCategoryFilter(category, filterCategories) {
+		if (len(filterCategories) > 0 || len(excludeCategories) > 0) && !ledger.MatchesSpendingCategoryFilterWithExcludes(category, filterCategories, excludeCategories) {
 			return
 		}
 		delta := currNet - priorNet
@@ -315,6 +315,9 @@ func computeSpendingTrendsFromRows(
 	filterCategories []string,
 	filterTags []string,
 	filterUntagged bool,
+	excludeCategories []string,
+	excludeTags []string,
+	excludeUntagged bool,
 	involvement *spendingInvolvementFilter,
 	sharedOnly bool,
 ) SpendingTrendsDTO {
@@ -350,8 +353,10 @@ func computeSpendingTrendsFromRows(
 		}
 	}
 	normFilters := ledger.NormalizeSpendingCategoryFilters(filterCategories, "")
+	normExcludeCats := ledger.NormalizeSpendingCategoryFilters(excludeCategories, "")
 	normTags := ledger.NormalizeSpendingTagFilters(filterTags, "")
-	hasCatFilter := len(normFilters) > 0
+	normExcludeTags := ledger.NormalizeSpendingTagFilters(excludeTags, "")
+	hasCatFilter := len(normFilters) > 0 || len(normExcludeCats) > 0
 
 	expByID := make(map[string]sqlc.Expense, len(exps))
 	for _, exp := range exps {
@@ -374,11 +379,12 @@ func computeSpendingTrendsFromRows(
 		if hasCatFilter {
 			recordObserved(alloc)
 		}
-		if !ledger.MatchesAnySpendingCategorySlice(alloc, normFilters) || !ledger.MatchesSpendingTagFilters(parseTagsJSON(exp.TagsJson), normTags, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(alloc, normFilters, normExcludeCats) ||
+			!ledger.MatchesSpendingTagFiltersWithExcludes(parseTagsJSON(exp.TagsJson), normTags, filterUntagged, normExcludeTags, excludeUntagged) {
 			continue
 		}
 		if hasCatFilter {
-			pt.GrossSpendMinor += ledger.MatchedSpendingCategorySliceAmount(alloc, normFilters)
+			pt.GrossSpendMinor += ledger.MatchedSpendingCategorySliceAmountWithExcludes(alloc, normFilters, normExcludeCats)
 		} else {
 			pt.GrossSpendMinor += exp.AmountMinor
 		}
@@ -421,12 +427,13 @@ func computeSpendingTrendsFromRows(
 		if hasCatFilter {
 			recordObserved(rAlloc)
 		}
-		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, normFilters) || !ledger.MatchesSpendingTagFilters(tags, normTags, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySliceWithExcludes(rAlloc, normFilters, normExcludeCats) ||
+			!ledger.MatchesSpendingTagFiltersWithExcludes(tags, normTags, filterUntagged, normExcludeTags, excludeUntagged) {
 			continue
 		}
 		matchedMinor := r.AmountMinor
 		if hasCatFilter {
-			matchedMinor = ledger.MatchedSpendingCategorySliceAmount(rAlloc, normFilters)
+			matchedMinor = ledger.MatchedSpendingCategorySliceAmountWithExcludes(rAlloc, normFilters, normExcludeCats)
 		}
 		if r.Status == string(ledger.RefundConfirmed) {
 			pt.ConfirmedRefundsMinor += matchedMinor
@@ -437,6 +444,8 @@ func computeSpendingTrendsFromRows(
 
 	activeCategories, activeCategory := ledger.ResolveActiveSpendingCategories(normFilters, groupCatCanonical, observedCanon)
 	activeTags, activeTag := ledger.ResolveActiveSpendingTags(normTags)
+	excludedCategories, _ := ledger.ResolveActiveSpendingCategories(normExcludeCats, groupCatCanonical, observedCanon)
+	excludedTags, _ := ledger.ResolveActiveSpendingTags(normExcludeTags)
 
 	sumNet := new(big.Int)
 	for i := range points {
@@ -466,6 +475,9 @@ func computeSpendingTrendsFromRows(
 		ActiveTag:            activeTag,
 		ActiveTags:           activeTags,
 		ActiveUntagged:       filterUntagged,
+		ExcludedCategories:   excludedCategories,
+		ExcludedTags:         excludedTags,
+		ExcludedUntagged:     excludeUntagged,
 		InvolvedOnly:         involvement != nil,
 		SharedOnly:           sharedOnly,
 		Points:               points,
@@ -496,6 +508,14 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 	if err != nil {
 		return nil, err
 	}
+	excludeCategories, err := validateSpendingCategoryFilters(in.ExcludeCategory, "")
+	if err != nil {
+		return nil, err
+	}
+	excludeTags, err := validateSpendingTagFilters(in.ExcludeTag, "")
+	if err != nil {
+		return nil, err
+	}
 
 	var trends SpendingTrendsDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -514,6 +534,9 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 			filterCategories,
 			filterTags,
 			in.Untagged,
+			excludeCategories,
+			excludeTags,
+			in.ExcludeUntagged,
 			involvement,
 			in.SharedOnly,
 		)
