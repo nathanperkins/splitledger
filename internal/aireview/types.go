@@ -213,12 +213,12 @@ func SelectContextExpenses(all []ContextExpense, proposed ProposedExpense, exclu
 	propTokens := tokenizeMerchantText(proposed.Payee, proposed.Description)
 
 	type candidate struct {
-		exp      ContextExpense
-		bucket   int
-		dayDiff  int
-		overlap  float64
-		dateKey  string
-		origIdx  int
+		exp     ContextExpense
+		bucket  int
+		dayDiff int
+		overlap float64
+		dateKey string
+		origIdx int
 	}
 
 	cands := make([]candidate, 0, len(all))
