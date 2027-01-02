@@ -35,6 +35,8 @@ interface PendingMoveTransition {
 
 interface UseSpendingCardLayoutOptions {
   onResetLayout?: () => void;
+  matchingExpanded?: boolean;
+  onToggleMatchingExpanded?: () => void;
 }
 
 export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
@@ -54,6 +56,8 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
   const elementDragTokenRef = useRef<WeakMap<HTMLElement, number>>(new WeakMap());
   const onResetLayoutRef = useRef(options?.onResetLayout);
   onResetLayoutRef.current = options?.onResetLayout;
+  const onToggleMatchingExpandedRef = useRef(options?.onToggleMatchingExpanded);
+  onToggleMatchingExpandedRef.current = options?.onToggleMatchingExpanded;
 
   const isCustomLayout = isCustomSpendingLayout(prefs);
 
@@ -111,7 +115,7 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
     if (btn) {
       btn.focus({ preventScroll: true });
     }
-  }, [prefs.collapsed]);
+  }, [prefs.collapsed, options?.matchingExpanded]);
 
   useLayoutEffect(() => {
     if (!pendingResetFocusRef.current || isCustomLayout) {
@@ -189,6 +193,11 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
   }, []);
 
   const handleToggleCollapsed = useCallback((cardId: SpendingCardId) => {
+    if (cardId === 'matching' && onToggleMatchingExpandedRef.current) {
+      pendingCollapseFocusRef.current = cardId;
+      onToggleMatchingExpandedRef.current();
+      return;
+    }
     const prev = prefsRef.current;
     const next: SpendingLayoutPrefs = {
       order: prev.order,

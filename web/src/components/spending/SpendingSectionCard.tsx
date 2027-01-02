@@ -9,7 +9,6 @@ interface SpendingSectionCardProps {
   customizing: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
-  showCollapseToggle?: boolean;
   staleClass?: string;
   staleBusy?: boolean;
   onToggleCollapsed: (cardId: SpendingCardId) => void;
@@ -35,7 +34,7 @@ function GripIcon() {
   );
 }
 
-function ChevronDownIcon() {
+export function ChevronDownIcon() {
   return (
     <svg
       className="spending-collapse-chevron"
@@ -100,7 +99,6 @@ export function SpendingSectionCard({
   customizing,
   canMoveUp,
   canMoveDown,
-  showCollapseToggle = true,
   staleClass = '',
   staleBusy,
   onToggleCollapsed,
@@ -108,9 +106,9 @@ export function SpendingSectionCard({
   onStartPointerDrag,
   renderContent,
 }: SpendingSectionCardProps) {
+  const titleId = useId();
   const bodyId = useId();
-  const isCollapsed = showCollapseToggle && collapsed;
-  const showControls = customizing || showCollapseToggle;
+  const isCollapsed = collapsed;
 
   const dragHandle = customizing ? (
     <button
@@ -151,7 +149,7 @@ export function SpendingSectionCard({
     </>
   ) : null;
 
-  const collapseButton = showCollapseToggle ? (
+  const collapseButton = (
     <button
       type="button"
       className="spending-collapse-btn"
@@ -164,15 +162,15 @@ export function SpendingSectionCard({
     >
       <ChevronDownIcon />
     </button>
-  ) : null;
+  );
 
-  const layoutControls = showControls ? (
+  const layoutControls = (
     <div className="spending-layout-controls">
       {dragHandle}
       {moveButtons}
       {collapseButton}
     </div>
-  ) : null;
+  );
 
   return (
     <div
@@ -181,19 +179,21 @@ export function SpendingSectionCard({
       aria-busy={staleBusy}
     >
       {isCollapsed ? (
-        <div className="card spending-section-collapsed">
+        <article className="card spending-section-collapsed" aria-labelledby={titleId}>
           <div className="spending-section-collapsed-leading">
             <div className="spending-section-collapsed-text">
-              <h3 className="spending-section-collapsed-title">{title}</h3>
+              <h3 id={titleId} className="spending-section-collapsed-title">
+                {title}
+              </h3>
               {summaryHint && (
                 <span className="spending-section-collapsed-hint tabular">{summaryHint}</span>
               )}
             </div>
           </div>
           {layoutControls}
-        </div>
+        </article>
       ) : (
-        <div id={showCollapseToggle ? bodyId : undefined} className="spending-section-body">
+        <div id={bodyId} className="spending-section-body">
           {renderContent(layoutControls)}
         </div>
       )}
