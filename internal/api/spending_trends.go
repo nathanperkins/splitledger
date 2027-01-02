@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -70,6 +69,19 @@ func makeTrendBuckets(period ResolvedSpendingPeriod, trendMonths int, minYear, m
 			monthKeys[i] = fmt.Sprintf("%04d-%02d", period.Year, i+1)
 		}
 		addMonthBuckets(monthKeys, false, "")
+
+	case SpendingPeriodRolling:
+		ranges := ledger.BuildRollingTrendRanges(period.FromDate, period.ToDate, period.RollingDays)
+		buckets = make([]SpendingTrendBucketDTO, len(ranges))
+		for i, r := range ranges {
+			buckets[i] = SpendingTrendBucketDTO{
+				Key:         r.Key,
+				Label:       r.Label,
+				FullLabel:   r.FullLabel,
+				Granularity: "range",
+			}
+			byKey[r.Key] = &buckets[i]
+		}
 
 	case SpendingPeriodAllTime:
 		if minYear <= 0 {
@@ -147,12 +159,25 @@ type priorCatAggEntry struct {
 
 func resolvePriorSpendingPeriod(p ResolvedSpendingPeriod) (ResolvedSpendingPeriod, bool) {
 	switch p.Period {
+	case SpendingPeriodRolling:
+		priorFrom, priorTo, ok := ledger.ResolvePriorRollingDateBounds(p.RollingDays, p.FromDate)
+		if !ok {
+			return ResolvedSpendingPeriod{}, false
+		}
+		return ResolvedSpendingPeriod{
+			Period:      SpendingPeriodRolling,
+			Key:         fmt.Sprintf("rolling-%dd-%s", p.RollingDays, priorTo),
+			Label:       fmt.Sprintf("Prior %d days (%s)", p.RollingDays, ledger.FormatRollingDateRange(priorFrom, priorTo)),
+			FromDate:    priorFrom,
+			ToDate:      priorTo,
+			RollingDays: p.RollingDays,
+		}, true
 	case SpendingPeriodMonth:
 		t := time.Date(p.Year, time.Month(p.Month), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
 		if t.Year() < 1 {
 			return ResolvedSpendingPeriod{}, false
 		}
-		fromDate, toDate := monthDateBounds(t.Year(), int(t.Month()))
+		fromDate, toDate := ledger.MonthDateBounds(t.Year(), int(t.Month()))
 		return ResolvedSpendingPeriod{
 			Period:   SpendingPeriodMonth,
 			Key:      t.Format("2006-01"),
@@ -172,7 +197,7 @@ func resolvePriorSpendingPeriod(p ResolvedSpendingPeriod) (ResolvedSpendingPerio
 		if prevYear < 1 {
 			return ResolvedSpendingPeriod{}, false
 		}
-		fromDate, toDate := quarterDateBounds(prevYear, prevQuarter)
+		fromDate, toDate := ledger.QuarterDateBounds(prevYear, prevQuarter)
 		return ResolvedSpendingPeriod{
 			Period:   SpendingPeriodQuarter,
 			Key:      fmt.Sprintf("%04d-Q%d", prevYear, prevQuarter),
@@ -199,48 +224,6 @@ func resolvePriorSpendingPeriod(p ResolvedSpendingPeriod) (ResolvedSpendingPerio
 	default:
 		return ResolvedSpendingPeriod{}, false
 	}
-}
-
-func roundHalfAwayFromZeroBigDiv(numerator *big.Int, denominator int64) int64 {
-	if numerator == nil || denominator <= 0 {
-		return 0
-	}
-	neg := numerator.Sign() < 0
-	num := new(big.Int).Abs(numerator)
-	den := big.NewInt(denominator)
-	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
-	if new(big.Int).Lsh(r, 1).Cmp(den) >= 0 {
-		q.Add(q, big.NewInt(1))
-	}
-	if neg {
-		q.Neg(q)
-	}
-	return q.Int64()
-}
-
-func roundHalfAwayFromZeroMulDiv(a, b, denominator int64) int64 {
-	if denominator <= 0 {
-		return 0
-	}
-	prod := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
-	return roundHalfAwayFromZeroBigDiv(prod, denominator)
-}
-
-func computeDeltaPct(delta, prior int64) *float64 {
-	if prior <= 0 {
-		return nil
-	}
-	pct := math.Round((float64(delta)/float64(prior))*1000) / 10
-	if pct == 0 {
-		pct = 0
-	}
-	return &pct
-}
-
-func cmpAbsInt64Desc(a, b int64) int {
-	absA := new(big.Int).Abs(big.NewInt(a))
-	absB := new(big.Int).Abs(big.NewInt(b))
-	return absB.Cmp(absA)
 }
 
 func recordPriorCategoryDelta(agg map[string]*priorCatAggEntry, alloc map[string]int64, isRefund bool) {
@@ -294,7 +277,7 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 			CurrentNetMinor: currNet,
 			PriorNetMinor:   priorNet,
 			DeltaMinor:      delta,
-			DeltaPct:        computeDeltaPct(delta, priorNet),
+			DeltaPct:        ledger.ComputeDeltaPct(delta, priorNet),
 		})
 	}
 	for k := range catAgg {
@@ -307,7 +290,7 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 		return nil
 	}
 	slices.SortFunc(movers, func(a, b SpendingCategoryMoverDTO) int {
-		if cmp := cmpAbsInt64Desc(a.DeltaMinor, b.DeltaMinor); cmp != 0 {
+		if cmp := ledger.CmpAbsInt64Desc(a.DeltaMinor, b.DeltaMinor); cmp != 0 {
 			return cmp
 		}
 		if cmp := strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category)); cmp != 0 {
@@ -463,7 +446,7 @@ func computeSpendingTrendsFromRows(
 
 	var avgNet int64
 	if len(points) > 0 {
-		avgNet = roundHalfAwayFromZeroBigDiv(sumNet, int64(len(points)))
+		avgNet = ledger.RoundHalfAwayFromZeroBigDiv(sumNet, int64(len(points)))
 	}
 
 	var deltaMinor *int64
@@ -471,7 +454,7 @@ func computeSpendingTrendsFromRows(
 	if len(points) >= 2 {
 		delta := points[len(points)-1].NetSpendMinor - points[len(points)-2].NetSpendMinor
 		deltaMinor = &delta
-		deltaPct = computeDeltaPct(delta, points[len(points)-2].NetSpendMinor)
+		deltaPct = ledger.ComputeDeltaPct(delta, points[len(points)-2].NetSpendMinor)
 	}
 
 	return SpendingTrendsDTO{

@@ -9,10 +9,12 @@ import {
   formatEventDateTime,
   formatEventTimeRange,
   formatQuarterMonthsRange,
+  formatRollingDateRange,
   formatShortDate,
   formatYearQuarter,
   getDateBadgeParts,
   isTimestampString,
+  shiftPlainDate,
   shiftYear,
   shiftYearQuarter,
   todayPlainDate,
@@ -322,6 +324,22 @@ describe('dates year-aware short formatting and badge parts', () => {
       } finally {
         globalWithTemporal.Temporal = savedTemporal;
       }
+    });
+  });
+
+  describe('shiftPlainDate and formatRollingDateRange', () => {
+    it('shifts calendar dates across month, year, and leap-year boundaries without DST drift', () => {
+      assert.equal(shiftPlainDate('2027-01-02', -29), '2026-12-04');
+      assert.equal(shiftPlainDate('2024-03-01', -1), '2024-02-29');
+      assert.equal(shiftPlainDate('2025-03-01', -1), '2025-02-28');
+      assert.equal(shiftPlainDate('2026-12-04', 29), '2027-01-02');
+      assert.equal(shiftPlainDate('2026-02-30', -5), '2026-02-30');
+    });
+
+    it('formats same-year, cross-year, and single-day rolling ranges', () => {
+      assert.equal(formatRollingDateRange('2026-11-04', '2026-12-03'), 'Nov 4 – Dec 3, 2026');
+      assert.equal(formatRollingDateRange('2026-12-04', '2027-01-02'), 'Dec 4, 2026 – Jan 2, 2027');
+      assert.equal(formatRollingDateRange('2027-01-02', '2027-01-02'), 'Jan 2, 2027');
     });
   });
 });

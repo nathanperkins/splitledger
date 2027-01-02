@@ -118,9 +118,21 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         )
         assert setup, "Expected active group id"
 
-        # Navigate directly to Spending tab for this group.
+        # Navigate directly to Spending tab (defaults to Rolling 30 days).
         page.goto(f"{base_url}/groups/{setup}/spending", wait_until="networkidle")
         expect(page.get_by_role("button", name="Budgets")).to_be_visible(timeout=10_000)
+
+        # Opening Budgets from the default Rolling 30-day view loads and enables inputs.
+        page.get_by_role("button", name="Budgets").click()
+        rolling_dlg = page.locator("dialog[open]")
+        expect(rolling_dlg.get_by_text("Monthly Budgets")).to_be_visible()
+        expect(rolling_dlg.get_by_label("Overall monthly budget (USD)")).to_be_enabled(timeout=10_000)
+        rolling_dlg.get_by_role("button", name="Cancel").click()
+        expect(rolling_dlg).to_have_count(0)
+
+        # Switch to Monthly to verify the Monthly Budgets card appears after saving.
+        page.get_by_role("button", name="Monthly", exact=True).click()
+        expect(page.get_by_role("heading", name="Monthly Net Spending")).to_be_visible()
 
         # Zero UI clutter when no budgets are configured yet.
         expect(page.get_by_role("region", name="Monthly budgets")).to_have_count(0)

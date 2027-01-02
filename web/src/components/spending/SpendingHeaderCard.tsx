@@ -2,7 +2,9 @@ import { type RefObject, useId } from 'react';
 import type { SpendingSummaryDTO } from '../../api/client';
 import {
   SPENDING_PERIOD_OPTIONS,
+  SPENDING_ROLLING_DAY_OPTIONS,
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
 } from '../../lib/spending';
 import { SpendingExportMenu } from './SpendingExportMenu';
@@ -42,6 +44,9 @@ interface SpendingHeaderCardProps {
   summaryMatchesFilters: boolean;
   period: SpendingPeriod;
   onChangePeriod: (next: SpendingPeriod) => void;
+  rollingDays: SpendingRollingDays;
+  onChangeRollingDays: (next: SpendingRollingDays) => void;
+  canStepNextPeriod: boolean;
   periodLabel: string;
   periodSubLabel: string;
   onPrevPeriod: () => void;
@@ -93,6 +98,9 @@ export function SpendingHeaderCard({
   summaryMatchesFilters,
   period,
   onChangePeriod,
+  rollingDays,
+  onChangeRollingDays,
+  canStepNextPeriod,
   periodLabel,
   periodSubLabel,
   onPrevPeriod,
@@ -147,6 +155,8 @@ export function SpendingHeaderCard({
       </div>
     );
   }
+
+  const periodNoun = period === 'rolling' ? 'rolling period' : period;
 
   return (
     <div className="card spending-header-card stack-sm">
@@ -238,27 +248,49 @@ export function SpendingHeaderCard({
               </div>
             </div>
           ) : (
-            <div className="month-picker" role="group" aria-label={`Select ${period}`}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Previous ${period}`}
-                onClick={onPrevPeriod}
-              >
-                ‹
-              </button>
-              <div className="month-picker-label">
-                <strong>{periodLabel}</strong>
-                <span className="mono muted">{periodSubLabel}</span>
+            <div className={period === 'rolling' ? 'spending-rolling-controls' : undefined}>
+              {period === 'rolling' && (
+                <div
+                  className="spending-segmented spending-rolling-toggle"
+                  role="group"
+                  aria-label="Rolling window length"
+                >
+                  {SPENDING_ROLLING_DAY_OPTIONS.map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      className="spending-segmented-btn"
+                      aria-pressed={rollingDays === days}
+                      onClick={() => onChangeRollingDays(days)}
+                    >
+                      {days}d
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="month-picker" role="group" aria-label={`Select ${periodNoun}`}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Previous ${periodNoun}`}
+                  onClick={onPrevPeriod}
+                >
+                  ‹
+                </button>
+                <div className="month-picker-label">
+                  <strong>{periodLabel}</strong>
+                  <span className="mono muted">{periodSubLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`Next ${periodNoun}`}
+                  disabled={!canStepNextPeriod}
+                  onClick={onNextPeriod}
+                >
+                  ›
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label={`Next ${period}`}
-                onClick={onNextPeriod}
-              >
-                ›
-              </button>
             </div>
           )}
         </div>

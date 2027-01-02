@@ -4482,6 +4482,8 @@ export interface components {
             involved_only: boolean;
             period: string;
             period_label: string;
+            /** Format: int64 */
+            rolling_days?: number;
             scope: string;
             shared_only: boolean;
             tag?: string;
@@ -4690,10 +4692,15 @@ export interface components {
             net_spend_minor: number;
             /** Format: int64 */
             pending_refunds_minor: number;
-            /** @description Active period granularity: month, quarter, year, or all_time */
+            /** @description Active period granularity: rolling, month, quarter, year, or all_time */
             period?: string;
-            /** @description Human-readable label for the active period (e.g. December 2026, Q4 2026, 2026, All Time) */
+            /** @description Human-readable label for the active period (e.g. Rolling 30 days (Dec 4, 2026 – Jan 2, 2027), December 2026, Q4 2026, 2026, All Time) */
             period_label?: string;
+            /**
+             * Format: int64
+             * @description Rolling window length in days (30, 90, or 365) when period=rolling
+             */
+            rolling_days?: number;
             /** @description Active scope: group or my_share */
             scope?: string;
             shared_only?: boolean;
@@ -4705,7 +4712,7 @@ export interface components {
             top_merchants?: components["schemas"]["SpendingMerchantDTO"][] | null;
             /** @description Chronological trend buckets matching the active period, scope, and filters */
             trends?: components["schemas"]["SpendingTrendBucketDTO"][] | null;
-            /** @description Notable highlights for quarter, year, or all_time periods (omitted for month, multi-month sets, or when empty) */
+            /** @description Notable highlights for quarter, year, all_time, or rolling >= 90 days (omitted for month, rolling 30d, multi-month sets, or when empty) */
             wrapped?: components["schemas"]["SpendingWrappedDTO"];
         };
         SpendingTagOverviewDTO: {
@@ -4767,17 +4774,17 @@ export interface components {
             };
             /** Format: int64 */
             confirmed_refunds_minor: number;
-            /** @description Accessible full label (e.g. December 2026 or 2026) */
+            /** @description Accessible full label (e.g. December 2026, 2026, or Dec 4 – Dec 8, 2026) */
             full_label: string;
             /** @enum {string} */
-            granularity: "month" | "year";
+            granularity: "month" | "year" | "range";
             /** Format: int64 */
             gross_spend_minor: number;
             /** @description True when this bucket corresponds to the currently selected period */
             is_active?: boolean;
-            /** @description Bucket key: YYYY-MM for monthly buckets or YYYY for yearly buckets */
+            /** @description Bucket key: YYYY-MM for monthly, YYYY for yearly, or YYYY-MM-DD_YYYY-MM-DD for rolling range buckets */
             key: string;
-            /** @description Short display label (e.g. Oct, Nov, Dec, Jan, or 2026) */
+            /** @description Short display label (e.g. Oct, Nov, Dec, 2026, or Dec 4) */
             label: string;
             /** Format: int64 */
             net_spend_minor: number;
@@ -8686,7 +8693,7 @@ export interface operations {
     "get-group-spending": {
         parameters: {
             query?: {
-                /** @description Period granularity: month (default), quarter, year, or all_time */
+                /** @description Period granularity: rolling, month (default), quarter, year, or all_time */
                 period?: string;
                 /** @description Month formatted as YYYY-MM (used when period=month; defaults to current UTC month) */
                 month?: string;
@@ -8694,6 +8701,10 @@ export interface operations {
                 quarter?: string;
                 /** @description Year formatted as YYYY (used when period=year; defaults to current UTC year) */
                 year?: string;
+                /** @description Rolling window length in days when period=rolling: 30 (default), 90, or 365 */
+                days?: string;
+                /** @description Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date) */
+                to?: string;
                 /** @description Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits) */
                 scope?: string;
                 /** @description Trailing months to include in trends when period=month (1-12, default 3) */
@@ -8745,14 +8756,18 @@ export interface operations {
             query?: {
                 /** @description Export format (defaults to csv) */
                 format?: "csv" | "json";
-                /** @description Period granularity: month (default), quarter, year, or all_time */
-                period?: string;
+                /** @description Period granularity: rolling, month (default), quarter, year, or all_time */
+                period?: "rolling" | "month" | "quarter" | "year" | "all_time";
                 /** @description Month formatted as YYYY-MM (used when period=month) */
                 month?: string;
                 /** @description Quarter formatted as YYYY-Q1 through YYYY-Q4 (used when period=quarter) */
                 quarter?: string;
                 /** @description Year formatted as YYYY (used when period=year) */
                 year?: string;
+                /** @description Rolling window length in days when period=rolling: 30 (default), 90, or 365 */
+                days?: 30 | 90 | 365;
+                /** @description Inclusive end date YYYY-MM-DD when period=rolling (defaults to current UTC date) */
+                to?: string;
                 /** @description Spending scope: group (default) or my_share */
                 scope?: string;
                 /** @description Optional exact category filter (case-insensitive) */

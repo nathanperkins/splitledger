@@ -75,9 +75,11 @@ export const spendingApi = {
     groupId: string,
     month: string,
     params: {
-      period?: 'month' | 'quarter' | 'year' | 'all_time';
+      period?: 'rolling' | 'month' | 'quarter' | 'year' | 'all_time';
       quarter?: string;
       year?: string;
+      days?: 30 | 90 | 365;
+      to?: string;
       scope?: 'group' | 'my_share';
       trendMonths?: number;
       category?: string;
@@ -96,7 +98,14 @@ export const spendingApi = {
     if (period !== 'month') {
       qs.set('period', period);
     }
-    if (period === 'month' && month) {
+    if (period === 'rolling') {
+      if (params.days) {
+        qs.set('days', String(params.days));
+      }
+      if (params.to?.trim()) {
+        qs.set('to', params.to.trim());
+      }
+    } else if (period === 'month' && month) {
       qs.set('month', month);
     } else if (period === 'quarter' && params.quarter) {
       qs.set('quarter', params.quarter);
@@ -216,7 +225,14 @@ export const spendingApi = {
     const qs = new URLSearchParams();
     qs.set('format', format);
     qs.set('period', filters.period);
-    if (filters.period === 'month' && filters.month?.trim()) {
+    if (filters.period === 'rolling') {
+      if (filters.days) {
+        qs.set('days', String(filters.days));
+      }
+      if (filters.to?.trim()) {
+        qs.set('to', filters.to.trim());
+      }
+    } else if (filters.period === 'month' && filters.month?.trim()) {
       qs.set('month', filters.month.trim());
     } else if (filters.period === 'quarter' && filters.quarter?.trim()) {
       qs.set('quarter', filters.quarter.trim());

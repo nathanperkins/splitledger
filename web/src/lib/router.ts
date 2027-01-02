@@ -5,9 +5,12 @@ import {
   type LedgerDateRange,
 } from './ledgerDateRange.ts';
 import {
+  DEFAULT_SPENDING_ROLLING_DAYS,
   normalizeSpendingCategories,
   normalizeSpendingTags,
+  parseValidSpendingRollingDays,
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
 } from './spending.ts';
 
@@ -26,6 +29,8 @@ export type AppRoute =
       month?: string;
       quarter?: string;
       year?: string;
+      rollingDays?: SpendingRollingDays;
+      rollingTo?: string;
       scope?: SpendingScope;
       categories?: string[];
       tags?: string[];
@@ -99,7 +104,13 @@ export function parseValidSpendingPeriod(
     return undefined;
   }
   const norm = raw.trim().toLowerCase();
-  if (norm === 'month' || norm === 'quarter' || norm === 'year' || norm === 'all_time') {
+  if (
+    norm === 'rolling' ||
+    norm === 'month' ||
+    norm === 'quarter' ||
+    norm === 'year' ||
+    norm === 'all_time'
+  ) {
     return norm;
   }
   return undefined;
@@ -256,13 +267,27 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           };
         }
         const parsedPeriod = parseValidSpendingPeriod(params.get('period'));
-        const period = parsedPeriod && parsedPeriod !== 'month' ? parsedPeriod : undefined;
-        const effectivePeriod: SpendingPeriod = period ?? 'month';
-        const month =
-          effectivePeriod === 'month' ? parseValidYearMonth(params.get('month')) : undefined;
-        const quarter =
-          effectivePeriod === 'quarter' ? parseValidYearQuarter(params.get('quarter')) : undefined;
-        const year = effectivePeriod === 'year' ? parseValidYear(params.get('year')) : undefined;
+        const rawMonth = parseValidYearMonth(params.get('month'));
+        const rawQuarter = parseValidYearQuarter(params.get('quarter'));
+        const rawYear = parseValidYear(params.get('year'));
+        const inferredPeriod: SpendingPeriod | undefined =
+          parsedPeriod ??
+          (rawMonth ? 'month' : rawQuarter ? 'quarter' : rawYear ? 'year' : undefined);
+        const period = inferredPeriod && inferredPeriod !== 'rolling' ? inferredPeriod : undefined;
+        const effectivePeriod: SpendingPeriod = period ?? 'rolling';
+        const month = effectivePeriod === 'month' ? rawMonth : undefined;
+        const quarter = effectivePeriod === 'quarter' ? rawQuarter : undefined;
+        const year = effectivePeriod === 'year' ? rawYear : undefined;
+        const parsedRollingDays =
+          effectivePeriod === 'rolling'
+            ? parseValidSpendingRollingDays(params.get('days'))
+            : undefined;
+        const rollingDays =
+          parsedRollingDays && parsedRollingDays !== DEFAULT_SPENDING_ROLLING_DAYS
+            ? parsedRollingDays
+            : undefined;
+        const rollingTo =
+          effectivePeriod === 'rolling' ? parseValidISODate(params.get('to')) : undefined;
         const categories = normalizeSpendingCategories(params.getAll('category'));
         const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
@@ -273,6 +298,8 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(month ? { month } : {}),
           ...(quarter ? { quarter } : {}),
           ...(year ? { year } : {}),
+          ...(rollingDays ? { rollingDays } : {}),
+          ...(rollingTo ? { rollingTo } : {}),
           ...(scope ? { scope } : {}),
           ...(categories.length > 0 ? { categories } : {}),
           ...(tags.length > 0 ? { tags } : {}),
@@ -352,24 +379,36 @@ export function buildRoutePath(route: AppRoute): string {
       }
       if (route.tab === 'spending') {
         const qs = new URLSearchParams();
-        const effectivePeriod: SpendingPeriod = route.period ?? 'month';
-        if (effectivePeriod !== 'month') {
+        const effectivePeriod: SpendingPeriod = route.period ?? 'rolling';
+        if (effectivePeriod === 'rolling') {
+          const days = route.rollingDays ?? DEFAULT_SPENDING_ROLLING_DAYS;
+          const validTo = parseValidISODate(route.rollingTo);
+          if (days !== DEFAULT_SPENDING_ROLLING_DAYS || validTo) {
+            qs.set('period', 'rolling');
+          }
+          if (days !== DEFAULT_SPENDING_ROLLING_DAYS) {
+            qs.set('days', String(days));
+          }
+          if (validTo) {
+            qs.set('to', validTo);
+          }
+        } else {
           qs.set('period', effectivePeriod);
-        }
-        if (effectivePeriod === 'month') {
-          const validMonth = parseValidYearMonth(route.month);
-          if (validMonth) {
-            qs.set('month', validMonth);
-          }
-        } else if (effectivePeriod === 'quarter') {
-          const validQuarter = parseValidYearQuarter(route.quarter);
-          if (validQuarter) {
-            qs.set('quarter', validQuarter);
-          }
-        } else if (effectivePeriod === 'year') {
-          const validYear = parseValidYear(route.year);
-          if (validYear) {
-            qs.set('year', validYear);
+          if (effectivePeriod === 'month') {
+            const validMonth = parseValidYearMonth(route.month);
+            if (validMonth) {
+              qs.set('month', validMonth);
+            }
+          } else if (effectivePeriod === 'quarter') {
+            const validQuarter = parseValidYearQuarter(route.quarter);
+            if (validQuarter) {
+              qs.set('quarter', validQuarter);
+            }
+          } else if (effectivePeriod === 'year') {
+            const validYear = parseValidYear(route.year);
+            if (validYear) {
+              qs.set('year', validYear);
+            }
           }
         }
         if (route.scope === 'my_share') {

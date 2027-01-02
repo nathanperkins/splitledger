@@ -43,6 +43,7 @@ type spendingAggregator struct {
 
 	trendBuckets []SpendingTrendBucketDTO
 	trendByKey   map[string]*SpendingTrendBucketDTO
+	trendRanges  []ledger.RollingTrendRange
 	trendCatAgg  map[string]map[string]*priorCatAggEntry
 
 	includeDailyNet bool
@@ -170,6 +171,9 @@ func newSpendingAggregator(
 
 	if opts.IncludeTrends {
 		agg.trendBuckets, agg.trendByKey = makeTrendBuckets(opts.Period, opts.TrendMonths, agg.minActiveYear, agg.maxActiveYear, agg.activeYears, now)
+		if opts.Period.Period == SpendingPeriodRolling {
+			agg.trendRanges = ledger.BuildRollingTrendRanges(opts.Period.FromDate, opts.Period.ToDate, opts.Period.RollingDays)
+		}
 		agg.trendCatAgg = make(map[string]map[string]*priorCatAggEntry, len(agg.trendBuckets))
 	}
 
@@ -181,7 +185,8 @@ func newSpendingAggregator(
 	agg.includeWrapped = len(opts.MonthSet) == 0 &&
 		(opts.Period.Period == SpendingPeriodQuarter ||
 			opts.Period.Period == SpendingPeriodYear ||
-			opts.Period.Period == SpendingPeriodAllTime)
+			opts.Period.Period == SpendingPeriodAllTime ||
+			(opts.Period.Period == SpendingPeriodRolling && opts.Period.RollingDays >= 90))
 	if agg.includeWrapped {
 		agg.wrappedMonthNet = make(map[string]int64)
 		if !opts.SkipWrappedMembers && len(opts.OwedByExp) > 0 {
@@ -356,6 +361,28 @@ func (agg *spendingAggregator) matchesRowDate(isoDate string) bool {
 	return agg.opts.Period.MatchesDate(isoDate)
 }
 
+func (agg *spendingAggregator) trendBucketForDate(isoDate string) *SpendingTrendBucketDTO {
+	if !agg.opts.IncludeTrends {
+		return nil
+	}
+	if agg.opts.Period.Period == SpendingPeriodRolling {
+		if len(isoDate) < 10 || isoDate[4] != '-' || isoDate[7] != '-' {
+			return nil
+		}
+		d := isoDate[:10]
+		for _, r := range agg.trendRanges {
+			if d >= r.FromDate && d <= r.ToDate {
+				return agg.trendByKey[r.Key]
+			}
+		}
+		return nil
+	}
+	if bk, ok := trendBucketKeyForDate(agg.opts.Period.Period, isoDate); ok {
+		return agg.trendByKey[bk]
+	}
+	return nil
+}
+
 func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 	if agg.opts.IncludeTrends {
 		for i := range agg.trendBuckets {
@@ -461,7 +488,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		var dailyAvg, projected int64
 		if netSpend > 0 {
 			dailyAvg = roundHalfAwayFromZeroDiv(netSpend, int64(daysElapsed))
-			projected = roundHalfAwayFromZeroMulDiv(netSpend, int64(daysInMonth), int64(daysElapsed))
+			projected = ledger.RoundHalfAwayFromZeroMulDiv(netSpend, int64(daysInMonth), int64(daysElapsed))
 		}
 		var rollingMonths int
 		var rollingAvg, deltaVsAvg int64
@@ -476,7 +503,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 				rollingSum.Add(rollingSum, big.NewInt(agg.paceWindowNet[ym]))
 			}
 			if rollingMonths > 0 {
-				rollingAvg = roundHalfAwayFromZeroBigDiv(rollingSum, int64(rollingMonths))
+				rollingAvg = ledger.RoundHalfAwayFromZeroBigDiv(rollingSum, int64(rollingMonths))
 				deltaVsAvg = projected - rollingAvg
 			}
 		}
@@ -567,6 +594,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		PeriodLabel:           agg.opts.Period.Label,
 		FromDate:              agg.fromDate,
 		ToDate:                agg.toDate,
+		RollingDays:           agg.opts.Period.RollingDays,
 		Scope:                 string(agg.opts.Scope),
 		ActiveCategory:        activeCategory,
 		ActiveCategories:      activeCategories,

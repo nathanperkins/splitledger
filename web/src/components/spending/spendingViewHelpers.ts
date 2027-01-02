@@ -2,17 +2,24 @@ import type { CategorySpendingDTO, SpendingSummaryDTO, TagSpendingDTO } from '..
 import {
   formatDateWithYear,
   formatQuarterMonthsRange,
+  formatRollingDateRange,
   formatYearMonth,
   formatYearQuarter,
+  todayPlainDate,
 } from '../../lib/dates';
 import {
+  DEFAULT_SPENDING_ROLLING_DAYS,
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
+  buildRollingPeriodKey,
   resolveDisplaySpendingCategories,
   resolveDisplaySpendingTags,
+  resolveRollingWindowDates,
 } from '../../lib/spending';
 
 export const PERIOD_TITLES: Record<SpendingPeriod, string> = {
+  rolling: 'Rolling Net Spending',
   month: 'Monthly Net Spending',
   quarter: 'Quarterly Net Spending',
   year: 'Yearly Net Spending',
@@ -24,7 +31,13 @@ export function getActivePeriodKey(
   month: string,
   quarter: string,
   year: string,
+  rollingDays: SpendingRollingDays = DEFAULT_SPENDING_ROLLING_DAYS,
+  rollingEndDate: string = '',
 ): string {
+  if (period === 'rolling') {
+    const { toDate } = resolveRollingWindowDates(rollingDays, rollingEndDate || undefined);
+    return buildRollingPeriodKey(rollingDays, toDate);
+  }
   if (period === 'month') {
     return month;
   }
@@ -42,7 +55,13 @@ export function getPeriodHeadingLabel(
   month: string,
   quarter: string,
   year: string,
+  rollingDays: SpendingRollingDays = DEFAULT_SPENDING_ROLLING_DAYS,
+  rollingEndDate: string = '',
 ): string {
+  if (period === 'rolling') {
+    const isAtToday = !rollingEndDate || rollingEndDate >= todayPlainDate();
+    return isAtToday ? `Last ${rollingDays} days` : `Rolling ${rollingDays} days`;
+  }
   if (period === 'month') {
     return formatYearMonth(month);
   }
@@ -60,7 +79,16 @@ export function getPeriodSubLabel(
   month: string,
   quarter: string,
   summary: SpendingSummaryDTO | null,
+  rollingDays: SpendingRollingDays = DEFAULT_SPENDING_ROLLING_DAYS,
+  rollingEndDate: string = '',
 ): string {
+  if (period === 'rolling') {
+    const { fromDate, toDate } = resolveRollingWindowDates(
+      rollingDays,
+      rollingEndDate || undefined,
+    );
+    return formatRollingDateRange(fromDate, toDate);
+  }
   if (period === 'month') {
     return month;
   }
@@ -82,6 +110,7 @@ export function getPeriodSubtitle(
   period: SpendingPeriod,
   scope: SpendingScope,
   sharedOnly: boolean = false,
+  rollingDays: SpendingRollingDays = DEFAULT_SPENDING_ROLLING_DAYS,
 ): string {
   const lead =
     scope === 'my_share'
@@ -92,6 +121,8 @@ export function getPeriodSubtitle(
         ? 'Shared gross spend minus confirmed linked refunds (personal excluded)'
         : 'Gross spend minus confirmed linked refunds';
   switch (period) {
+    case 'rolling':
+      return `${lead} over a rolling ${rollingDays}-day window`;
     case 'month':
       return `${lead} by calendar month`;
     case 'quarter':

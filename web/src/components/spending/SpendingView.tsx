@@ -3,6 +3,7 @@ import type { SpendingSummaryDTO } from '../../api/client';
 import { formatMinor } from '../../lib/money';
 import {
   type SpendingPeriod,
+  type SpendingRollingDays,
   type SpendingScope,
   resolveDisplaySpendingCategories,
   resolveDisplaySpendingTags,
@@ -38,6 +39,10 @@ interface SpendingViewProps {
   onChangeQuarter: (nextQuarter: string) => void;
   year: string;
   onChangeYear: (nextYear: string) => void;
+  rollingDays: SpendingRollingDays;
+  onChangeRollingDays: (next: SpendingRollingDays) => void;
+  rollingEndDate: string;
+  onChangeRollingEndDate: (nextTo: string) => void;
   scope: SpendingScope;
   onChangeScope: (nextScope: SpendingScope) => void;
   onDrillDownMonth: (targetMonth: string) => void;
@@ -78,6 +83,10 @@ export function SpendingView({
   onChangeQuarter,
   year,
   onChangeYear,
+  rollingDays,
+  onChangeRollingDays,
+  rollingEndDate,
+  onChangeRollingEndDate,
   scope,
   onChangeScope,
   onDrillDownMonth,
@@ -113,6 +122,9 @@ export function SpendingView({
     onChangeQuarter,
     year,
     onChangeYear,
+    rollingDays,
+    rollingEndDate,
+    onChangeRollingEndDate,
     scope,
     involvedOnly,
     sharedOnly,
@@ -136,7 +148,7 @@ export function SpendingView({
   });
 
   const headingTitle = PERIOD_TITLES[period];
-  const headingSubtitle = getPeriodSubtitle(period, scope, sharedOnly);
+  const headingSubtitle = getPeriodSubtitle(period, scope, sharedOnly, rollingDays);
 
   const staleClass = `spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`;
   const staleBusy = state.isStaleSummary ? true : undefined;
@@ -207,7 +219,10 @@ export function SpendingView({
     state.showSummarySections &&
     summary &&
     state.summaryMatchesPeriod &&
-    (period === 'quarter' || period === 'year' || period === 'all_time') &&
+    (period === 'quarter' ||
+      period === 'year' ||
+      period === 'all_time' ||
+      (period === 'rolling' && rollingDays >= 90)) &&
     summary.wrapped
   ) {
     const wrapped = summary.wrapped;
@@ -455,6 +470,9 @@ export function SpendingView({
         summaryMatchesFilters={state.summaryMatchesFilters}
         period={period}
         onChangePeriod={onChangePeriod}
+        rollingDays={rollingDays}
+        onChangeRollingDays={onChangeRollingDays}
+        canStepNextPeriod={state.canStepNextPeriod}
         periodLabel={state.periodLabel}
         periodSubLabel={state.periodSubLabel}
         onPrevPeriod={state.handlePrevPeriod}
@@ -657,6 +675,8 @@ export function SpendingView({
             month={month}
             quarter={quarter}
             year={year}
+            rollingDays={rollingDays}
+            rollingTo={state.effectiveRollingTo}
             fromDate={state.summaryMatchesFilters ? summary?.from_date : undefined}
             toDate={state.summaryMatchesFilters ? summary?.to_date : undefined}
             scope={scope}

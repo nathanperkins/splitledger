@@ -84,6 +84,13 @@
   padding-inline: 0.5rem;
 }
 
+.spending-rolling-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 @media (pointer: coarse) {
   .spending-segmented-btn {
     min-block-size: 2.75rem;
@@ -455,7 +462,11 @@
   row-gap: 0.35rem;
 }
 
-.spending-trend-col:hover {
+.spending-trend-col.is-static {
+  cursor: default;
+}
+
+.spending-trend-col:not(.is-static):hover {
   background-color: var(--color-surface-subtle);
   border-color: var(--color-border);
 }
@@ -529,7 +540,7 @@
   border-block-end: 0;
 }
 
-.spending-trend-col:hover .spending-trend-bar-pos {
+.spending-trend-col:not(.is-static):hover .spending-trend-bar-pos {
   background-color: var(--color-accent);
   opacity: 0.85;
 }

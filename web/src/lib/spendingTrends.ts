@@ -285,7 +285,7 @@ export interface TrendBucketLike {
   key: string;
   label: string;
   full_label: string;
-  granularity: 'month' | 'year';
+  granularity: 'month' | 'year' | 'range';
   gross_spend_minor: number;
   confirmed_refunds_minor: number;
   net_spend_minor: number;
@@ -297,7 +297,7 @@ export interface TrendBucketsSummary {
   averageNetSpendMinor: number;
   deltaVsPriorMinor: number | null;
   deltaVsPriorPct: number | null;
-  comparisonUnit: 'month' | 'year';
+  comparisonUnit: 'month' | 'year' | 'range';
 }
 
 export function computeTrendBucketsSummary(
@@ -333,13 +333,14 @@ export function formatTrendBucketDelta(
   deltaMinor: number | null | undefined,
   deltaPct: number | null | undefined,
   currency = 'USD',
-  unit: 'month' | 'year' = 'month',
+  unit: 'month' | 'year' | 'range' = 'month',
 ): TrendDeltaDisplay | null {
   if (deltaMinor === null || deltaMinor === undefined || !Number.isFinite(deltaMinor)) {
     return null;
   }
   const rounded = Math.trunc(deltaMinor);
-  const unitLabel = unit === 'year' ? 'prior year' : 'prior month';
+  const unitLabel =
+    unit === 'year' ? 'prior year' : unit === 'range' ? 'prior interval' : 'prior month';
   if (rounded === 0) {
     return {
       direction: 'flat',

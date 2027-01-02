@@ -436,7 +436,7 @@ func TestSpendingSlices_UnitMerchantEdgesAndRounding(t *testing.T) {
 		},
 	}
 
-	period, err := parseSpendingPeriod("month", "2026-12", "", "", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	period, err := parseSpendingPeriod("month", "2026-12", "", "", "", "", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("parse period: %v", err)
 	}

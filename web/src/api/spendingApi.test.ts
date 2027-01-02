@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { appendCategoryQueryParams, appendTagQueryParams } from './spendingApi.ts';
+import { appendCategoryQueryParams, appendTagQueryParams, spendingApi } from './spendingApi.ts';
 
 describe('appendCategoryQueryParams', () => {
   it('appends deduplicated categories and preserves literal commas', () => {
@@ -60,5 +60,82 @@ describe('appendTagQueryParams', () => {
     const qs = new URLSearchParams();
     appendTagQueryParams(qs, ['   '], '');
     assert.equal(qs.toString(), '');
+  });
+});
+
+describe('spendingApi rolling params', () => {
+  it('sends period=rolling, days, and to for getSpending and downloadSpendingExport', async () => {
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      if (url.includes('/export')) {
+        return new Response('ok', {
+          status: 200,
+          headers: { 'content-disposition': 'attachment; filename="r.csv"' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          group_id: 'g1',
+          month: 'rolling-90d-2027-01-02',
+          available_categories: [],
+          available_tags: [],
+          gross_spend_minor: 0,
+          confirmed_refunds_minor: 0,
+          net_spend_minor: 0,
+          pending_refunds_minor: 0,
+          by_category: [],
+          by_tag: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const origDocument = (globalThis as { document?: unknown }).document;
+    const origWindow = (globalThis as { window?: unknown }).window;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    (globalThis as { document?: unknown }).document = {
+      body: { append: () => {}, appendChild: () => {}, removeChild: () => {} },
+      createElement: () => ({
+        click: () => {},
+        remove: () => {},
+        style: {},
+        href: '',
+        download: '',
+      }),
+    };
+    (globalThis as { window?: unknown }).window = { setTimeout: () => 0 };
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      await spendingApi.getSpending('g1', '2027-01', {
+        period: 'rolling',
+        days: 90,
+        to: '2027-01-02',
+      });
+      await spendingApi.downloadSpendingExport('g1', 'csv', {
+        period: 'rolling',
+        days: 30,
+        to: '2027-01-02',
+        scope: 'group',
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as { document?: unknown }).document = origDocument;
+      (globalThis as { window?: unknown }).window = origWindow;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+
+    assert.equal(calls[0], '/api/groups/g1/spending?period=rolling&days=90&to=2027-01-02');
+    assert.equal(
+      calls[1],
+      '/api/groups/g1/spending/export?format=csv&period=rolling&days=30&to=2027-01-02&scope=group',
+    );
   });
 });

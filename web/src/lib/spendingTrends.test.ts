@@ -310,4 +310,41 @@ describe('spendingTrends helpers', () => {
       null,
     );
   });
+
+  it('formats range granularity deltas against prior interval', () => {
+    const summary = computeTrendBucketsSummary([
+      {
+        key: '2026-12-04_2026-12-08',
+        label: 'Dec 4',
+        full_label: 'Dec 4 – Dec 8, 2026',
+        granularity: 'range',
+        gross_spend_minor: 2000,
+        confirmed_refunds_minor: 0,
+        net_spend_minor: 2000,
+        pending_refunds_minor: 0,
+      },
+      {
+        key: '2026-12-09_2026-12-13',
+        label: 'Dec 9',
+        full_label: 'Dec 9 – Dec 13, 2026',
+        granularity: 'range',
+        gross_spend_minor: 3000,
+        confirmed_refunds_minor: 0,
+        net_spend_minor: 3000,
+        pending_refunds_minor: 0,
+      },
+    ]);
+    assert.equal(summary?.comparisonUnit, 'range');
+    const delta = formatTrendBucketDelta(
+      summary?.deltaVsPriorMinor,
+      summary?.deltaVsPriorPct,
+      'USD',
+      summary?.comparisonUnit,
+    );
+    assert.equal(delta?.label, '+$10.00 (+50.0%) vs prior interval');
+    assert.equal(
+      formatTrendBucketDelta(0, 0, 'USD', 'range')?.label,
+      'No change vs prior interval',
+    );
+  });
 });

@@ -115,7 +115,7 @@ func mcpMonthSetSummary(
 	period := ResolvedSpendingPeriod{Period: SpendingPeriodMonth, Key: monthLabel, Label: monthLabel}
 	if len(monthSet) == 1 {
 		for ym := range monthSet {
-			if p, err := parseSpendingPeriod(string(SpendingPeriodMonth), ym, "", "", time.Now().UTC()); err == nil {
+			if p, err := parseSpendingPeriod(string(SpendingPeriodMonth), ym, "", "", "", "", time.Now().UTC()); err == nil {
 				p.Key = monthLabel
 				period = p
 			}
@@ -351,9 +351,10 @@ func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (Res
 		periodNorm = string(SpendingPeriodMonth)
 	}
 	rawMonth := strings.TrimSpace(in.Month)
+	rawToDate := strings.TrimSpace(in.ToDate)
 	p := SpendingPeriod(periodNorm)
-	if p != SpendingPeriodMonth && p != SpendingPeriodQuarter && p != SpendingPeriodYear && p != SpendingPeriodAllTime {
-		return ResolvedSpendingPeriod{}, fmt.Errorf("invalid period %q: expected month, quarter, year, or all_time", in.Period)
+	if p != SpendingPeriodRolling && p != SpendingPeriodMonth && p != SpendingPeriodQuarter && p != SpendingPeriodYear && p != SpendingPeriodAllTime {
+		return ResolvedSpendingPeriod{}, fmt.Errorf("invalid period %q: expected rolling, month, quarter, year, or all_time", in.Period)
 	}
 	if p != SpendingPeriodMonth && rawMonth != "" {
 		return ResolvedSpendingPeriod{}, errors.New("month is only valid when period is \"month\"")
@@ -364,14 +365,25 @@ func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (Res
 	if p != SpendingPeriodQuarter && p != SpendingPeriodYear && in.Year != nil {
 		return ResolvedSpendingPeriod{}, errors.New("year is only valid when period is \"quarter\" or \"year\"")
 	}
+	if p != SpendingPeriodRolling && in.Days != nil {
+		return ResolvedSpendingPeriod{}, errors.New("days is only valid when period is \"rolling\"")
+	}
+	if p != SpendingPeriodRolling && rawToDate != "" {
+		return ResolvedSpendingPeriod{}, errors.New("to_date is only valid when period is \"rolling\"")
+	}
 	if in.Quarter != nil && (*in.Quarter < 1 || *in.Quarter > 4) {
 		return ResolvedSpendingPeriod{}, errors.New("quarter must be between 1 and 4")
 	}
 	if in.Year != nil && (*in.Year < 1 || *in.Year > 9999) {
 		return ResolvedSpendingPeriod{}, errors.New("year must be between 1 and 9999")
 	}
-	var rawQuarter, rawYear string
-	if p == SpendingPeriodQuarter && (in.Year != nil || in.Quarter != nil) {
+	var rawQuarter, rawYear, rawDays string
+	if p == SpendingPeriodRolling && in.Days != nil {
+		if !ledger.IsValidRollingDays(*in.Days) {
+			return ResolvedSpendingPeriod{}, errors.New("days must be 30, 90, or 365")
+		}
+		rawDays = fmt.Sprintf("%d", *in.Days)
+	} else if p == SpendingPeriodQuarter && (in.Year != nil || in.Quarter != nil) {
 		y, q := now.UTC().Year(), (int(now.UTC().Month())-1)/3+1
 		if in.Year != nil {
 			y = *in.Year
@@ -383,7 +395,7 @@ func resolveMCPSpendingPeriod(in mcpGetSpendingSummaryInput, now time.Time) (Res
 	} else if p == SpendingPeriodYear && in.Year != nil {
 		rawYear = fmt.Sprintf("%04d", *in.Year)
 	}
-	return parseSpendingPeriod(periodNorm, rawMonth, rawQuarter, rawYear, now)
+	return parseSpendingPeriod(periodNorm, rawMonth, rawQuarter, rawYear, rawDays, rawToDate, now)
 }
 
 func mcpSpendingURL(publicURL, groupID, month string, categories, tags []string, involvedOnly, untagged, sharedOnly bool) string {
@@ -403,6 +415,14 @@ func mcpSpendingSummaryURL(
 	base := publicURL + "/groups/" + url.PathEscape(groupID) + "/spending"
 	qs := url.Values{}
 	switch p.Period {
+	case SpendingPeriodRolling:
+		qs.Set("period", string(SpendingPeriodRolling))
+		if p.RollingDays > 0 {
+			qs.Set("days", fmt.Sprintf("%d", p.RollingDays))
+		}
+		if p.ToDate != "" {
+			qs.Set("to", p.ToDate)
+		}
 	case SpendingPeriodQuarter:
 		qs.Set("period", string(SpendingPeriodQuarter))
 		if p.Key != "" {

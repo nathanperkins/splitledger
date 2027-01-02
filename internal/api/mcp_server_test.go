@@ -1450,7 +1450,7 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 	assertEnum(propOf(byName["search_expenses"].Schema, "refund_status"), "search_expenses.refund_status", []string{"pending", "confirmed"})
 	assertEnum(propOf(byName["search_expenses"].Schema, "split_mode"), "search_expenses.split_mode", []string{"shared", "personal", "equal", "exact", "percent", "shares", "itemized"})
 	assertEnum(propOf(byName["list_activity_events"].Schema, "category"), "list_activity_events.category", []string{"expenses", "refunds", "settlements", "comments", "recurring", "group", "other"})
-	assertEnum(propOf(byName["get_spending_summary"].Schema, "period"), "get_spending_summary.period", []string{"month", "quarter", "year", "all_time"})
+	assertEnum(propOf(byName["get_spending_summary"].Schema, "period"), "get_spending_summary.period", []string{"rolling", "month", "quarter", "year", "all_time"})
 	assertEnum(propOf(byName["get_spending_summary"].Schema, "scope"), "get_spending_summary.scope", []string{"group", "my_share"})
 	quarterProp := propOf(byName["get_spending_summary"].Schema, "quarter")
 	if quarterProp["minimum"] != float64(1) || quarterProp["maximum"] != float64(4) {

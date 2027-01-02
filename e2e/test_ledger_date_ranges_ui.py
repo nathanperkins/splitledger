@@ -171,7 +171,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
 
             # View in Spending navigates to Spending on that exact month.
             active_bar.get_by_role("button", name="View in Spending →").click()
-            expect(page).to_have_url(re.compile(r"/spending\?month=2026-11$"))
+            expect(page).to_have_url(re.compile(r"/spending\?period=month&month=2026-11$"))
 
             # Back to Ledger keeps the month filter, Clear restores By cycle.
             page.get_by_role("tab", name="Ledger").click()

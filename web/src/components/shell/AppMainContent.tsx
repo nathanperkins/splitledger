@@ -7,7 +7,9 @@ import type {
   RecurringRuleDTO,
   UserDTO,
 } from '../../api/client';
+import { todayPlainDate } from '../../lib/dates';
 import type { LedgerDateRange } from '../../lib/ledgerDateRange';
+import { buildRollingPeriodKey } from '../../lib/spending';
 import { resolveTextSuggestions } from '../../lib/textSuggestions';
 import { BalanceCard, defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { LedgerFeed } from '../ledger/LedgerFeed';
@@ -487,6 +489,10 @@ export function AppMainContent({
                   onChangeQuarter={spendingNav.handleChangeSpendingQuarter}
                   year={spendingNav.spendingYear}
                   onChangeYear={spendingNav.handleChangeSpendingYear}
+                  rollingDays={spendingNav.spendingRollingDays}
+                  onChangeRollingDays={spendingNav.handleChangeSpendingRollingDays}
+                  rollingEndDate={spendingNav.spendingRollingEndDate}
+                  onChangeRollingEndDate={spendingNav.handleChangeSpendingRollingEndDate}
                   scope={spendingNav.spendingScope}
                   onChangeScope={spendingNav.handleChangeSpendingScope}
                   onDrillDownMonth={spendingNav.handleDrillDownSpendingMonth}
@@ -512,11 +518,16 @@ export function AppMainContent({
                     (spending.scope || 'group') === spendingNav.spendingScope &&
                     (spendingNav.spendingPeriod === 'all_time' ||
                       spending.month ===
-                        (spendingNav.spendingPeriod === 'month'
-                          ? spendingNav.spendingMonth
-                          : spendingNav.spendingPeriod === 'quarter'
-                            ? spendingNav.spendingQuarter
-                            : spendingNav.spendingYear)) &&
+                        (spendingNav.spendingPeriod === 'rolling'
+                          ? buildRollingPeriodKey(
+                              spendingNav.spendingRollingDays,
+                              spendingNav.spendingRollingEndDate || todayPlainDate(),
+                            )
+                          : spendingNav.spendingPeriod === 'month'
+                            ? spendingNav.spendingMonth
+                            : spendingNav.spendingPeriod === 'quarter'
+                              ? spendingNav.spendingQuarter
+                              : spendingNav.spendingYear)) &&
                     Boolean(spending.involved_only) ===
                       (spendingNav.spendingScope === 'group'
                         ? spendingNav.spendingInvolvedOnly

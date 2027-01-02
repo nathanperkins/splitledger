@@ -8,7 +8,7 @@ import {
   type MaintenanceState,
   type UserDTO,
 } from '../../api/client';
-import { currentYear, currentYearMonth, currentYearQuarter } from '../../lib/dates';
+import { currentYear, currentYearMonth, currentYearQuarter, todayPlainDate } from '../../lib/dates';
 import { clearAllExpenseDrafts } from '../../lib/expenseDraft';
 import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
 import {
@@ -35,7 +35,12 @@ import {
   type AppRoute,
   type LedgerViewMode,
 } from '../../lib/router';
-import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
+import {
+  DEFAULT_SPENDING_ROLLING_DAYS,
+  type SpendingPeriod,
+  type SpendingRollingDays,
+  type SpendingScope,
+} from '../../lib/spending';
 import { computeBackLabel, type ActiveTab, type AuthState, type NavigateFn } from './shellHelpers';
 import type { SpendingRoutePatch } from './useSpendingNavigation';
 
@@ -367,6 +372,8 @@ export function useGroupBootstrap({
         let targetMonth: string | undefined;
         let targetQuarter: string | undefined;
         let targetYear: string | undefined;
+        let targetRollingDays: SpendingRollingDays | undefined;
+        let targetRollingTo: string | undefined;
         let targetScope: SpendingScope | undefined;
         let targetSpendingCategories: string[] | undefined;
         let targetSpendingTags: string[] | undefined;
@@ -413,7 +420,7 @@ export function useGroupBootstrap({
           } else if (currentRoute.kind === 'tab') {
             targetTab = currentRoute.tab;
             targetPeriod =
-              currentRoute.tab === 'spending' ? (currentRoute.period ?? 'month') : undefined;
+              currentRoute.tab === 'spending' ? (currentRoute.period ?? 'rolling') : undefined;
             targetMonth =
               currentRoute.tab === 'spending'
                 ? (currentRoute.month ?? currentYearMonth())
@@ -424,6 +431,16 @@ export function useGroupBootstrap({
                 : undefined;
             targetYear =
               currentRoute.tab === 'spending' ? (currentRoute.year ?? currentYear()) : undefined;
+            targetRollingDays =
+              currentRoute.tab === 'spending'
+                ? (currentRoute.rollingDays ?? DEFAULT_SPENDING_ROLLING_DAYS)
+                : undefined;
+            targetRollingTo =
+              currentRoute.tab === 'spending'
+                ? currentRoute.rollingTo && currentRoute.rollingTo < todayPlainDate()
+                  ? currentRoute.rollingTo
+                  : ''
+                : undefined;
             targetScope =
               currentRoute.tab === 'spending'
                 ? currentRoute.scope === 'my_share'
@@ -447,7 +464,10 @@ export function useGroupBootstrap({
               currentRoute.tab === 'ledger'
                 ? (currentRoute.ledgerDateRange ?? ALL_LEDGER_DATE_RANGE)
                 : undefined;
-            canonicalRoute = currentRoute;
+            canonicalRoute =
+              currentRoute.tab === 'spending' && currentRoute.rollingTo && !targetRollingTo
+                ? { ...currentRoute, rollingTo: undefined }
+                : currentRoute;
           } else if (currentRoute.kind === 'expense') {
             targetTab = 'ledger';
             targetExpenseId = currentRoute.expenseId;
@@ -492,6 +512,8 @@ export function useGroupBootstrap({
           month: targetMonth,
           quarter: targetQuarter,
           year: targetYear,
+          rollingDays: targetRollingDays,
+          rollingTo: targetRollingTo,
           scope: targetScope,
           categories: targetSpendingCategories,
           tags: targetSpendingTags,
