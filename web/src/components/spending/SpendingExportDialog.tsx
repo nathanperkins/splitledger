@@ -192,7 +192,9 @@ export function SpendingExportDialog({
           )}
           {excludedCategories.length > 0 && (
             <div className="export-summary-row">
-              <dt>{excludedCategories.length === 1 ? 'Excluded category' : 'Excluded categories'}</dt>
+              <dt>
+                {excludedCategories.length === 1 ? 'Excluded category' : 'Excluded categories'}
+              </dt>
               <dd>{excludedCategories.join(', ')}</dd>
             </div>
           )}

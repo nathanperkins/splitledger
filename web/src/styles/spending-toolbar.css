@@ -195,7 +195,7 @@
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-muted);
   cursor: pointer;
   opacity: 0.62;
   transition:

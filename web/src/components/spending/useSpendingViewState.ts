@@ -530,9 +530,7 @@ export function useSpendingViewState({
       pendingScrollToMatchingRef.current = true;
     }
     const includedTags = toggleSpendingTag(activeTags, item.tag);
-    const nextExcludedTags = isSelected
-      ? excludedTags
-      : removeSpendingTag(excludedTags, item.tag);
+    const nextExcludedTags = isSelected ? excludedTags : removeSpendingTag(excludedTags, item.tag);
     onUpdateTagFilters({
       includedTags,
       includedUntagged: activeUntagged,
