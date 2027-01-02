@@ -262,6 +262,12 @@ export function buildDiffRows(
       continue;
     }
     if (
+      (key === 'interval_count' || key === 'interval_unit') &&
+      (nonEmptyString(before.frequency) || nonEmptyString(after.frequency))
+    ) {
+      continue;
+    }
+    if (
       key === 'paid_by_user_id' &&
       (nonEmptyString(before.paid_by_name) || nonEmptyString(after.paid_by_name))
     ) {

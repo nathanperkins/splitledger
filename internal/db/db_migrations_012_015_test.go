@@ -103,14 +103,25 @@ func TestMigration010To012UpgradeAddsFrequencyAndPreservesFKs(t *testing.T) {
 		t.Fatalf("existing recurring_rule frequency = %q, want monthly", freq)
 	}
 
-	for _, bad := range []string{"daily", "custom", "", "annual"} {
+	for _, bad := range []string{"daily", "biweekly", "quarterly", "", "annual"} {
 		if _, err := upgraded.ExecContext(ctx, `UPDATE recurring_rules SET frequency = ? WHERE id = 'rr_existing'`, bad); err == nil {
 			t.Fatalf("expected CHECK constraint failure for frequency = %q", bad)
 		}
 	}
-	for _, valid := range []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"} {
-		if _, err := upgraded.ExecContext(ctx, `UPDATE recurring_rules SET frequency = ? WHERE id = 'rr_existing'`, valid); err != nil {
-			t.Fatalf("expected valid frequency %q update to succeed: %v", valid, err)
+	for _, valid := range []struct {
+		freq  string
+		count int
+		unit  string
+	}{
+		{"weekly", 1, "weeks"},
+		{"custom", 2, "weeks"},
+		{"monthly", 1, "months"},
+		{"custom", 3, "months"},
+		{"custom", 6, "months"},
+		{"yearly", 1, "years"},
+	} {
+		if _, err := upgraded.ExecContext(ctx, `UPDATE recurring_rules SET frequency = ?, interval_count = ?, interval_unit = ? WHERE id = 'rr_existing'`, valid.freq, valid.count, valid.unit); err != nil {
+			t.Fatalf("expected valid cadence %+v update to succeed: %v", valid, err)
 		}
 	}
 

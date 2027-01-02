@@ -48,12 +48,24 @@ Feature: Venmo Settlements, Recurring Bills, Tag Net Spending, Export, and Web P
     And "Sam" checks due recurring bills on "2026-11-20"
     When "Sam" confirms the suggested "PG&E" bill for "2026-11-18" adjusted to "$112.00"
     And "Alex" updates the recurring "PG&E" rule amount to "$105.00" and frequency to "quarterly"
-    Then the recurring "PG&E" rule has amount "$105.00" and frequency "quarterly" while the earlier "$96.00" and "$112.00" expenses remain unchanged
+    Then the recurring "PG&E" rule has amount "$105.00" and frequency "custom" while the earlier "$96.00" and "$112.00" expenses remain unchanged
+    And the recurring "PG&E" rule repeats every 3 "months"
     When "Alex" adds "PG&E" expense of "$88.00" tagged "utilities" in "2026-12"
     And "Alex" attaches expense "PG&E" dated "2026-12-10" to recurring rule "PG&E"
     Then viewing recurring rule "PG&E" shows 3 linked instances totaling "$296.00"
     When "Alex" detaches expense "PG&E" dated "2026-12-10" from recurring rule "PG&E"
     Then viewing recurring rule "PG&E" shows 2 linked instances totaling "$208.00"
+
+  @phase2 @api
+  Scenario: Custom 6-month recurring bills clamp month-end dates and 1-month custom canonicalizes to monthly
+    When "Alex" creates a custom recurring rule "Goose Insurance" for "$2458.68" every 6 "months" starting "2026-08-31"
+    Then the recurring "Goose Insurance" rule has frequency "custom" and repeats every 6 "months"
+    When "Sam" confirms the suggested "Goose Insurance" bill for "2026-08-31"
+    Then the rule's next_run_date advances to "2027-02-28"
+    When "Alex" skips the suggested "Goose Insurance" bill for "2027-02-28"
+    Then the rule's next_run_date advances to "2027-08-31"
+    When "Alex" creates a custom recurring rule "Canon Monthly" for "$15.00" every 1 "months" starting "2026-12-15"
+    Then the recurring "Canon Monthly" rule has frequency "monthly" and repeats every 1 "months"
 
   @phase2 @api
   Scenario: Monthly net spending subtracts confirmed refunds and avoids double-counting multi-tagged items

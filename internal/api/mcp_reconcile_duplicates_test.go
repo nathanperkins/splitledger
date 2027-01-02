@@ -240,6 +240,40 @@ func TestMCPCheckDuplicateExpensesReconciliationFeatures(t *testing.T) {
 	if int(sum["total"].(float64)) != 8 || int(sum["with_matches"].(float64)) != 5 || int(sum["without_matches"].(float64)) != 1 || int(sum["failed"].(float64)) != 2 {
 		t.Fatalf("unexpected summary: %+v", sum)
 	}
+
+	// Verify custom 6-month recurring hint exposes frequency, interval_count, and interval_unit.
+	gooseRuleID := mustCreateRecurringREST(t, h, h.alex.ID, groupID, map[string]any{
+		"payee":           "Goose Insurance",
+		"description":     "6-month policy",
+		"amount_minor":    245868,
+		"paid_by_user_id": h.alex.ID,
+		"frequency":       "custom",
+		"interval_count":  6,
+		"interval_unit":   "months",
+		"day_of_month":    time.Now().UTC().Day(),
+		"next_run_date":   today,
+	})
+	gooseRes, gooseBody := h.callTool(t, h.alexToken, "check_duplicate_expenses", map[string]any{
+		"group_id": groupID,
+		"candidates": []map[string]any{
+			{
+				"date":   today,
+				"amount": "2458.68",
+				"payee":  "Goose Insurance",
+			},
+		},
+	})
+	if gooseRes.IsError {
+		t.Fatalf("goose check_duplicate_expenses failed: %+v", gooseBody)
+	}
+	gooseHints, _ := gooseBody["results"].([]any)[0].(map[string]any)["recurring_hints"].([]any)
+	if len(gooseHints) != 1 {
+		t.Fatalf("expected 1 goose recurring hint, got %+v", gooseHints)
+	}
+	gh := gooseHints[0].(map[string]any)
+	if gh["rule_id"] != gooseRuleID || gh["frequency"] != "custom" || gh["interval_count"] != float64(6) || gh["interval_unit"] != "months" {
+		t.Fatalf("unexpected goose recurring hint: %+v", gh)
+	}
 }
 
 func TestMCPCheckDuplicateExpensesReconciliationPrivacy(t *testing.T) {

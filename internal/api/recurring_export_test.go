@@ -1083,13 +1083,13 @@ func TestRecurringLegacyExactCentsFallback(t *testing.T) {
 		PaidByUserID:    alex.ID,
 		SplitMode:       "exact",
 		SplitConfigJson: fmt.Sprintf(`{"exact_cents":{%q:300,%q:700}}`, alex.ID, sam.ID),
-		Frequency:       "monthly",
-		DayOfMonth:      1,
-		NextRunDate:     "2026-12-01",
-		Active:          1,
-		CreatedBy:       alex.ID,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		Frequency:       "monthly", IntervalCount: 1, IntervalUnit: "months",
+		DayOfMonth:  1,
+		NextRunDate: "2026-12-01",
+		Active:      1,
+		CreatedBy:   alex.ID,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	})
 	if err != nil {
 		t.Fatalf("seed legacy recurring rule: %v", err)

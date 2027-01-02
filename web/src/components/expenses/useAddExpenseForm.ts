@@ -17,7 +17,11 @@ import {
 } from '../../lib/money';
 import type { LocalExpenseDraft } from '../../lib/localDrafts';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
-import type { RecurringFrequency } from '../../lib/recurring';
+import {
+  normalizeRecurringCadence,
+  type RecurringFrequency,
+  type RecurringIntervalUnit,
+} from '../../lib/recurring';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import {
   buildDefaultSplitDraft,
@@ -175,10 +179,23 @@ export function useAddExpenseForm({
         ? createMetadataPairsFromRecord(prefill.metadata)
         : [],
   );
-  const [repeatMonthly, setRepeatMonthly] = useState(() => Boolean(queuedPayload?.repeat_monthly));
-  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>(
-    () => (queuedPayload?.recurring_frequency as RecurringFrequency | undefined) ?? 'monthly',
+  const initialQueuedCadence = normalizeRecurringCadence(
+    queuedPayload?.recurring_frequency,
+    queuedPayload?.recurring_interval_count,
+    queuedPayload?.recurring_interval_unit,
   );
+  const [repeatMonthly, setRepeatMonthly] = useState(() => Boolean(queuedPayload?.repeat_monthly));
+  const [repeatFrequency, setRepeatFrequency] = useState<RecurringFrequency>(() =>
+    queuedPayload?.recurring_frequency ? initialQueuedCadence.frequency : 'monthly',
+  );
+  const [repeatIntervalCount, setRepeatIntervalCount] = useState(() =>
+    initialQueuedCadence.frequency === 'custom' ? String(initialQueuedCadence.intervalCount) : '2',
+  );
+  const [repeatIntervalUnit, setRepeatIntervalUnit] = useState<RecurringIntervalUnit>(() =>
+    initialQueuedCadence.frequency === 'custom' ? initialQueuedCadence.intervalUnit : 'months',
+  );
+  const [repeatIntervalError, setRepeatIntervalError] = useState('');
+  const repeatIntervalCountRef = useRef<HTMLInputElement>(null);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(() =>
     Boolean(
       queuedSplitInit?.overrideSplit ||
@@ -195,6 +212,41 @@ export function useAddExpenseForm({
   const [missingNameError, setMissingNameError] = useState(false);
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [replaceState, setReplaceState] = useState<ReplaceState | null>(null);
+
+  const clearRepeatIntervalErr = () => {
+    if (repeatIntervalError) {
+      if (error === repeatIntervalError) {
+        setError('');
+      }
+      setRepeatIntervalError('');
+    }
+  };
+
+  const handleRepeatMonthlyChange = (checked: boolean) => {
+    setRepeatMonthly(checked);
+    if (!checked) {
+      clearRepeatIntervalErr();
+    }
+  };
+
+  const handleRepeatFrequencyChange = (nextFreq: RecurringFrequency) => {
+    if (nextFreq === 'custom' && repeatFrequency !== 'custom') {
+      setRepeatIntervalCount('2');
+      setRepeatIntervalUnit(repeatFrequency === 'weekly' ? 'weeks' : 'months');
+    }
+    clearRepeatIntervalErr();
+    setRepeatFrequency(nextFreq);
+  };
+
+  const handleRepeatIntervalCountChange = (value: string) => {
+    setRepeatIntervalCount(value);
+    clearRepeatIntervalErr();
+  };
+
+  const handleRepeatIntervalUnitChange = (unit: RecurringIntervalUnit) => {
+    setRepeatIntervalUnit(unit);
+    clearRepeatIntervalErr();
+  };
 
   const handleRestoreDraft = () => {
     if (!pendingDraft) {
@@ -220,7 +272,21 @@ export function useAddExpenseForm({
     setComment(pendingDraft.comment);
     setMetadataPairs(Array.isArray(pendingDraft.metadataPairs) ? pendingDraft.metadataPairs : []);
     setRepeatMonthly(Boolean(pendingDraft.repeatMonthly));
-    setRepeatFrequency(pendingDraft.repeatFrequency ?? 'monthly');
+    const draftCadence = normalizeRecurringCadence(
+      pendingDraft.repeatFrequency ?? 'monthly',
+      pendingDraft.repeatIntervalCount ? Number(pendingDraft.repeatIntervalCount) : undefined,
+      pendingDraft.repeatIntervalUnit,
+    );
+    setRepeatFrequency(draftCadence.frequency);
+    setRepeatIntervalCount(
+      draftCadence.frequency === 'custom'
+        ? (pendingDraft.repeatIntervalCount ?? String(draftCadence.intervalCount))
+        : '2',
+    );
+    setRepeatIntervalUnit(
+      draftCadence.frequency === 'custom' ? draftCadence.intervalUnit : 'months',
+    );
+    setRepeatIntervalError('');
     setMoreOptionsOpen(
       Boolean(
         pendingDraft.moreOptionsOpen ||
@@ -344,6 +410,8 @@ export function useAddExpenseForm({
       metadataPairs,
       repeatMonthly,
       repeatFrequency,
+      repeatIntervalCount,
+      repeatIntervalUnit,
     }),
   );
 
@@ -367,6 +435,8 @@ export function useAddExpenseForm({
     metadataPairs,
     repeatMonthly,
     repeatFrequency,
+    repeatIntervalCount,
+    repeatIntervalUnit,
   });
 
   useEffect(() => {
@@ -396,6 +466,8 @@ export function useAddExpenseForm({
       metadataPairs,
       repeatMonthly,
       repeatFrequency,
+      repeatIntervalCount,
+      repeatIntervalUnit,
       moreOptionsOpen,
     };
   } else {
@@ -497,6 +569,7 @@ export function useAddExpenseForm({
     setError('');
     if (nextCurrency !== groupCurrency) {
       setRepeatMonthly(false);
+      clearRepeatIntervalErr();
       if (splitDraft.mode === 'itemized') {
         setSplitDraft((prev) =>
           switchSplitDraftMode(prev, 'equal', group.members, { currency: groupCurrency }),
@@ -605,6 +678,8 @@ export function useAddExpenseForm({
     metadataPairs,
     repeatMonthly,
     repeatFrequency,
+    repeatIntervalCount,
+    repeatIntervalUnit,
   });
 
   return {
@@ -646,8 +721,18 @@ export function useAddExpenseForm({
     setMetadataPairs,
     repeatMonthly,
     setRepeatMonthly,
+    handleRepeatMonthlyChange,
     repeatFrequency,
     setRepeatFrequency,
+    repeatIntervalCount,
+    repeatIntervalUnit,
+    repeatIntervalError,
+    setRepeatIntervalError,
+    repeatIntervalCountRef,
+    pendingInvalidTargetRef,
+    handleRepeatFrequencyChange,
+    handleRepeatIntervalCountChange,
+    handleRepeatIntervalUnitChange,
     moreOptionsOpen,
     setMoreOptionsOpen,
     submitting,

@@ -580,16 +580,30 @@ body { padding: 8px; }
 
   function formatCadence(rule) {
     var rawFreq = typeof rule.frequency === 'string' ? rule.frequency.toLowerCase().trim() : 'monthly';
+    var count = Number(rule.interval_count) || 1;
+    var unit = typeof rule.interval_unit === 'string' ? rule.interval_unit.toLowerCase().trim() : '';
     var map = {
       weekly: 'Weekly',
       biweekly: 'Every 2 weeks',
       monthly: 'Monthly',
-      quarterly: 'Quarterly',
+      quarterly: 'Every 3 months',
       yearly: 'Yearly'
     };
-    var base = map[rawFreq] || (rawFreq.charAt(0).toUpperCase() + rawFreq.slice(1));
+    var base;
+    if (rawFreq === 'custom' && unit) {
+      if (count === 1 && unit === 'days') {
+        base = 'Daily';
+      } else if (count === 1) {
+        base = 'Every ' + unit.replace(/s$/, '');
+      } else {
+        base = 'Every ' + count + ' ' + unit;
+      }
+    } else {
+      base = map[rawFreq] || (rawFreq.charAt(0).toUpperCase() + rawFreq.slice(1));
+    }
     var dom = Number(rule.day_of_month);
-    if ((rawFreq === 'monthly' || rawFreq === 'quarterly') && dom >= 1 && dom <= 31) {
+    var anchored = unit ? (unit === 'months' || unit === 'years') : (rawFreq === 'monthly' || rawFreq === 'quarterly' || rawFreq === 'yearly');
+    if (anchored && dom >= 1 && dom <= 31) {
       return base + ' (day ' + dom + ')';
     }
     return base;

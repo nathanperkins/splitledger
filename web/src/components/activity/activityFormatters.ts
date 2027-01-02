@@ -149,6 +149,8 @@ export function formatHumanLabel(key: string): string {
     note: 'Note',
     method: 'Method',
     frequency: 'Frequency',
+    interval_count: 'Interval count',
+    interval_unit: 'Interval unit',
     day_of_month: 'Day of month',
     next_run_date: 'Next run',
     active: 'Active',
@@ -289,10 +291,12 @@ export function formatFieldValue(
     }
     if (key === 'day_of_month') {
       const freq = nonEmptyString(record.frequency) ?? 'monthly';
-      if (!isDayOfMonthAnchored(freq)) {
+      const count = typeof record.interval_count === 'number' ? record.interval_count : undefined;
+      const unit = nonEmptyString(record.interval_unit) ?? undefined;
+      if (!isDayOfMonthAnchored(freq, unit, count)) {
         return '—';
       }
-      const phrase = formatFrequencyPhrase(freq);
+      const phrase = formatFrequencyPhrase(freq, count, unit);
       return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} on the ${formatDayOrdinal(value)}`;
     }
     return formatNum(value);
@@ -312,7 +316,9 @@ export function formatFieldValue(
       return formatMethodLabel(trimmed);
     }
     if (key === 'frequency') {
-      return formatFrequencyBadge(trimmed);
+      const count = typeof record.interval_count === 'number' ? record.interval_count : undefined;
+      const unit = nonEmptyString(record.interval_unit) ?? undefined;
+      return formatFrequencyBadge(trimmed, count, unit);
     }
     if (key === 'mode' || key === 'split_mode' || key === 'default_split_mode') {
       return formatModeLabel(trimmed);

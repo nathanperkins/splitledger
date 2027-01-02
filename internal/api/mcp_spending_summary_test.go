@@ -57,13 +57,13 @@ func TestMCPGetSpendingSummary_PeriodsScopesFiltersAndPrivacy(t *testing.T) {
 		PaidByUserID:    h.alex.ID,
 		SplitMode:       "equal",
 		SplitConfigJson: `{}`,
-		Frequency:       "monthly",
-		DayOfMonth:      1,
-		NextRunDate:     now.AddDate(0, 0, 10).Format("2006-01-02"),
-		Active:          1,
-		CreatedBy:       h.alex.ID,
-		CreatedAt:       db.NowRFC3339(),
-		UpdatedAt:       db.NowRFC3339(),
+		Frequency:       "monthly", IntervalCount: 1, IntervalUnit: "months",
+		DayOfMonth:  1,
+		NextRunDate: now.AddDate(0, 0, 10).Format("2006-01-02"),
+		Active:      1,
+		CreatedBy:   h.alex.ID,
+		CreatedAt:   db.NowRFC3339(),
+		UpdatedAt:   db.NowRFC3339(),
 	})
 	if err != nil {
 		t.Fatalf("create recurring rule: %v", err)
@@ -507,13 +507,13 @@ func TestMCPGetSpendingSummary_ByPayeeWindowAndRefundPrivacy(t *testing.T) {
 		PaidByUserID:    h.alex.ID,
 		SplitMode:       "equal",
 		SplitConfigJson: `{}`,
-		Frequency:       "monthly",
-		DayOfMonth:      1,
-		NextRunDate:     now.AddDate(0, 0, 15).Format("2006-01-02"),
-		Active:          1,
-		CreatedBy:       h.alex.ID,
-		CreatedAt:       db.NowRFC3339(),
-		UpdatedAt:       db.NowRFC3339(),
+		Frequency:       "monthly", IntervalCount: 1, IntervalUnit: "months",
+		DayOfMonth:  1,
+		NextRunDate: now.AddDate(0, 0, 15).Format("2006-01-02"),
+		Active:      1,
+		CreatedBy:   h.alex.ID,
+		CreatedAt:   db.NowRFC3339(),
+		UpdatedAt:   db.NowRFC3339(),
 	})
 	if err != nil {
 		t.Fatalf("create recurring rule: %v", err)
@@ -853,7 +853,7 @@ func TestMCPListRecurringBills_UpcomingSchedule(t *testing.T) {
 	}
 
 	asOf := "2026-01-15"
-	seedRule := func(id, payee, cat, paidBy, freq string, dayOfMonth int64, nextRun string, amount int64, active int64) {
+	seedRule := func(id, payee, cat, paidBy, freq string, intervalCount int64, intervalUnit string, dayOfMonth int64, nextRun string, amount int64, active int64) {
 		_, err := h.queries.CreateRecurringRule(ctx, sqlc.CreateRecurringRuleParams{
 			ID:              id,
 			GroupID:         groupID,
@@ -866,13 +866,13 @@ func TestMCPListRecurringBills_UpcomingSchedule(t *testing.T) {
 			PaidByUserID:    paidBy,
 			SplitMode:       "equal",
 			SplitConfigJson: `{}`,
-			Frequency:       freq,
-			DayOfMonth:      dayOfMonth,
-			NextRunDate:     nextRun,
-			Active:          active,
-			CreatedBy:       h.alex.ID,
-			CreatedAt:       db.NowRFC3339(),
-			UpdatedAt:       db.NowRFC3339(),
+			Frequency:       freq, IntervalCount: intervalCount, IntervalUnit: intervalUnit,
+			DayOfMonth:  dayOfMonth,
+			NextRunDate: nextRun,
+			Active:      active,
+			CreatedBy:   h.alex.ID,
+			CreatedAt:   db.NowRFC3339(),
+			UpdatedAt:   db.NowRFC3339(),
 		})
 		if err != nil {
 			t.Fatalf("seed rule %s: %v", id, err)
@@ -880,19 +880,19 @@ func TestMCPListRecurringBills_UpcomingSchedule(t *testing.T) {
 	}
 
 	// asOf = 2026-01-15 -> end30 = 2026-02-14, end60 = 2026-03-16, end90 = 2026-04-15.
-	// Boundary rules + all 5 cadences + same-date tie-break + inactive exclusion:
-	seedRule("r_on_asof_b", "Alpha", "Housing", h.alex.ID, "yearly", 15, "2026-01-15", 5000, 1) // due on asOf (tie-break payee)
-	seedRule("r_on_asof_a", "Alpha", "Housing", h.alex.ID, "yearly", 15, "2026-01-15", 5000, 1) // due on asOf (tie-break rule_id)
-	seedRule("r_end30", "Day30", "Utilities", h.sam.ID, "yearly", 14, "2026-02-14", 3000, 1)    // exact +30 boundary
-	seedRule("r_end60", "Day60", "Utilities", h.sam.ID, "yearly", 16, "2026-03-16", 6000, 1)    // exact +60 boundary
-	seedRule("r_end90", "Day90", "Utilities", h.sam.ID, "yearly", 15, "2026-04-15", 9000, 1)    // exact +90 boundary
-	seedRule("r_end91", "Day91", "Utilities", h.sam.ID, "yearly", 16, "2026-04-16", 99999, 1)   // excluded (+91)
-	seedRule("r_rent", "Rent", "Housing", h.alex.ID, "monthly", 10, "2026-01-10", 100000, 1)    // overdue + 02-10, 03-10, 04-10
-	seedRule("r_clean", "Cleaning", "Home", h.sam.ID, "weekly", 20, "2026-01-20", 5000, 1)      // 4 in 30d, 8 in 60d, 13 in 90d
-	seedRule("r_box", "Box", "Groceries", h.sam.ID, "biweekly", 25, "2026-01-25", 8000, 1)      // 2 in 30d, 4 in 60d, 6 in 90d
-	seedRule("r_water", "Water", "Utilities", h.alex.ID, "quarterly", 31, "2026-02-28", 12000, 1)
-	seedRule("r_eom", "EOM", "Software", h.alex.ID, "monthly", 31, "2026-01-31", 1000, 1) // 01-31 -> 02-28 -> 03-31 anchor recovery
-	seedRule("r_inactive", "Stopped", "Health", h.alex.ID, "monthly", 1, "2026-01-16", 9999, 0)
+	// Boundary rules + preset and custom cadences + same-date tie-break + inactive exclusion:
+	seedRule("r_on_asof_b", "Alpha", "Housing", h.alex.ID, "yearly", 1, "years", 15, "2026-01-15", 5000, 1) // due on asOf (tie-break payee)
+	seedRule("r_on_asof_a", "Alpha", "Housing", h.alex.ID, "yearly", 1, "years", 15, "2026-01-15", 5000, 1) // due on asOf (tie-break rule_id)
+	seedRule("r_end30", "Day30", "Utilities", h.sam.ID, "yearly", 1, "years", 14, "2026-02-14", 3000, 1)    // exact +30 boundary
+	seedRule("r_end60", "Day60", "Utilities", h.sam.ID, "yearly", 1, "years", 16, "2026-03-16", 6000, 1)    // exact +60 boundary
+	seedRule("r_end90", "Day90", "Utilities", h.sam.ID, "yearly", 1, "years", 15, "2026-04-15", 9000, 1)    // exact +90 boundary
+	seedRule("r_end91", "Day91", "Utilities", h.sam.ID, "yearly", 1, "years", 16, "2026-04-16", 99999, 1)   // excluded (+91)
+	seedRule("r_rent", "Rent", "Housing", h.alex.ID, "monthly", 1, "months", 10, "2026-01-10", 100000, 1)   // overdue + 02-10, 03-10, 04-10
+	seedRule("r_clean", "Cleaning", "Home", h.sam.ID, "weekly", 1, "weeks", 20, "2026-01-20", 5000, 1)      // 4 in 30d, 8 in 60d, 13 in 90d
+	seedRule("r_box", "Box", "Groceries", h.sam.ID, "custom", 2, "weeks", 25, "2026-01-25", 8000, 1)        // 2 in 30d, 4 in 60d, 6 in 90d
+	seedRule("r_water", "Water", "Utilities", h.alex.ID, "custom", 3, "months", 31, "2026-02-28", 12000, 1)
+	seedRule("r_eom", "EOM", "Software", h.alex.ID, "monthly", 1, "months", 31, "2026-01-31", 1000, 1) // 01-31 -> 02-28 -> 03-31 anchor recovery
+	seedRule("r_inactive", "Stopped", "Health", h.alex.ID, "monthly", 1, "months", 1, "2026-01-16", 9999, 0)
 
 	res, body := h.callTool(t, h.alexToken, "list_recurring_bills", map[string]any{
 		"group_id": groupID,

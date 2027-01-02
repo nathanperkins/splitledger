@@ -135,17 +135,19 @@ type ExistingRefundMatch struct {
 
 // RecurringRuleForMatch describes an active recurring bill schedule template.
 type RecurringRuleForMatch struct {
-	RuleID       string
-	Payee        string
-	Description  string
-	AmountMinor  int64
-	Currency     string
-	Frequency    string
-	DayOfMonth   int
-	NextRunDate  string
-	PaidByUserID string
-	PaidByName   string
-	Active       bool
+	RuleID        string
+	Payee         string
+	Description   string
+	AmountMinor   int64
+	Currency      string
+	Frequency     string
+	IntervalCount int
+	IntervalUnit  string
+	DayOfMonth    int
+	NextRunDate   string
+	PaidByUserID  string
+	PaidByName    string
+	Active        bool
 }
 
 // RecurringRuleHint represents a matching active recurring bill rule for a debit candidate.
@@ -156,6 +158,8 @@ type RecurringRuleHint struct {
 	AmountMinor     int64
 	Currency        string
 	Frequency       string
+	IntervalCount   int
+	IntervalUnit    string
 	DayOfMonth      int
 	NextRunDate     string
 	PaidByUserID    string
@@ -432,13 +436,23 @@ func MatchRecurringRuleHints(cand ReconcileCandidate, rules []RecurringRuleForMa
 		if isExactAmt {
 			reason = recurringHintReasonExact
 		}
+		cad, cadErr := ResolveRecurringCadence(r.Frequency, r.IntervalCount, r.IntervalUnit)
+		if cadErr != nil {
+			cad = RecurringCadence{
+				Frequency:     RecurringFrequencyMonthly,
+				IntervalCount: 1,
+				IntervalUnit:  RecurringIntervalUnitMonths,
+			}
+		}
 		hints = append(hints, RecurringRuleHint{
 			RuleID:          r.RuleID,
 			Payee:           r.Payee,
 			Description:     r.Description,
 			AmountMinor:     r.AmountMinor,
 			Currency:        ruleCurr,
-			Frequency:       r.Frequency,
+			Frequency:       cad.Frequency,
+			IntervalCount:   cad.IntervalCount,
+			IntervalUnit:    cad.IntervalUnit,
 			DayOfMonth:      r.DayOfMonth,
 			NextRunDate:     r.NextRunDate,
 			PaidByUserID:    r.PaidByUserID,
@@ -484,6 +498,18 @@ func MatchRecurringRuleHints(cand ReconcileCandidate, rules []RecurringRuleForMa
 	return hints
 }
 
+func clampedAnchorDay(year int, month time.Month, rawAnchor int) int {
+	anchor := rawAnchor
+	if anchor < 1 {
+		anchor = 1
+	}
+	lastDay := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	if anchor > lastDay {
+		anchor = lastDay
+	}
+	return anchor
+}
+
 func matchesRecurringSchedule(candDate time.Time, r RecurringRuleForMatch) (bool, int) {
 	nextDate, hasNext := parseStrictISODate(strings.TrimSpace(r.NextRunDate))
 	dayDiff := 0
@@ -494,60 +520,40 @@ func matchesRecurringSchedule(candDate time.Time, r RecurringRuleForMatch) (bool
 		}
 	}
 
-	freq, err := ValidateRecurringFrequency(r.Frequency)
+	cad, err := ResolveRecurringCadence(r.Frequency, r.IntervalCount, r.IntervalUnit)
 	if err != nil {
-		freq = RecurringFrequencyMonthly
+		cad = RecurringCadence{
+			Frequency:     RecurringFrequencyMonthly,
+			IntervalCount: 1,
+			IntervalUnit:  RecurringIntervalUnitMonths,
+		}
 	}
-	switch freq {
-	case RecurringFrequencyWeekly:
-		if hasNext && candDate.Weekday() == nextDate.Weekday() {
+	switch cad.IntervalUnit {
+	case RecurringIntervalUnitDays:
+		if hasNext && absInt(dayDiff)%cad.IntervalCount == 0 {
 			return true, dayDiff
 		}
-	case RecurringFrequencyBiweekly:
-		if hasNext && candDate.Weekday() == nextDate.Weekday() && absInt(dayDiff)%14 == 0 {
+	case RecurringIntervalUnitWeeks:
+		if hasNext && candDate.Weekday() == nextDate.Weekday() && absInt(dayDiff)%(7*cad.IntervalCount) == 0 {
 			return true, dayDiff
 		}
-	case RecurringFrequencyMonthly:
-		anchor := r.DayOfMonth
-		if anchor < 1 {
-			anchor = 1
-		}
-		lastDay := time.Date(candDate.Year(), candDate.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-		if anchor > lastDay {
-			anchor = lastDay
-		}
-		if candDate.Day() == anchor {
-			return true, dayDiff
-		}
-	case RecurringFrequencyQuarterly:
-		if hasNext {
+	case RecurringIntervalUnitMonths:
+		if hasNext && cad.IntervalCount > 1 {
 			monthDiff := (candDate.Year()-nextDate.Year())*12 + int(candDate.Month()-nextDate.Month())
-			if monthDiff%3 != 0 {
+			if monthDiff%cad.IntervalCount != 0 {
 				return false, dayDiff
 			}
 		}
-		anchor := r.DayOfMonth
-		if anchor < 1 {
-			anchor = 1
-		}
-		lastDay := time.Date(candDate.Year(), candDate.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-		if anchor > lastDay {
-			anchor = lastDay
-		}
-		if candDate.Day() == anchor {
+		if candDate.Day() == clampedAnchorDay(candDate.Year(), candDate.Month(), r.DayOfMonth) {
 			return true, dayDiff
 		}
-	case RecurringFrequencyYearly:
-		if hasNext && candDate.Month() == nextDate.Month() {
+	case RecurringIntervalUnitYears:
+		if hasNext && candDate.Month() == nextDate.Month() && (candDate.Year()-nextDate.Year())%cad.IntervalCount == 0 {
 			anchor := r.DayOfMonth
 			if anchor < 1 {
 				anchor = nextDate.Day()
 			}
-			lastDay := time.Date(candDate.Year(), candDate.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-			if anchor > lastDay {
-				anchor = lastDay
-			}
-			if candDate.Day() == anchor {
+			if candDate.Day() == clampedAnchorDay(candDate.Year(), candDate.Month(), anchor) {
 				return true, dayDiff
 			}
 		}

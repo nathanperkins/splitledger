@@ -574,7 +574,7 @@ func (s *server) handleAIReviewExpense(ctx context.Context, in *AIReviewExpenseI
 				Icon:        rr.Icon,
 				AmountMinor: rr.AmountMinor,
 				Currency:    rr.Currency,
-				Frequency:   rr.Frequency,
+				Frequency:   ledger.NormalizeRecurringCadenceOrDefault(rr.Frequency, int(rr.IntervalCount), rr.IntervalUnit).ActivityPhrase(),
 				NextRunDate: rr.NextRunDate,
 				Active:      rr.Active != 0,
 			}

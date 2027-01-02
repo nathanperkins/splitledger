@@ -18,6 +18,7 @@ import {
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { ModalDialog } from '../ui/ModalDialog';
+import { formatAddExpenseSubmitLabel } from './addExpenseHelpers';
 import { AddExpenseMoreOptions } from './AddExpenseMoreOptions';
 import { AiReviewDiffCard } from './AiReviewDiffCard';
 import { AutocompleteInput } from './AutocompleteInput';
@@ -202,29 +203,17 @@ export function AddExpenseDialog({
   );
 }
 
-function AddExpenseForm({
-  group,
-  currentUserId,
-  suggestedTags,
-  suggestedMetadataKeys,
-  textSuggestions,
-  duplicateExpense,
-  editingQueuedItem,
-  editingLocalDraft,
-  readOnlyOffline,
-  onSubmittingChange,
-  onDirtyChange,
-  onCancel,
-  onCreated,
-  onQueued,
-  onSaveLocalDraft,
-  onLocalDraftPosted,
-}: {
-  group: GroupDetailDTO;
-  currentUserId: string;
+type AddExpenseFormProps = Pick<
+  AddExpenseDialogProps,
+  | 'group'
+  | 'currentUserId'
+  | 'textSuggestions'
+  | 'onCreated'
+  | 'onSaveLocalDraft'
+  | 'onLocalDraftPosted'
+> & {
   suggestedTags: string[];
   suggestedMetadataKeys: string[];
-  textSuggestions?: TextSuggestionsData;
   duplicateExpense: ExpenseDetailDTO | null;
   editingQueuedItem: QueuedExpenseItem | null;
   editingLocalDraft: LocalExpenseDraft | null;
@@ -232,13 +221,28 @@ function AddExpenseForm({
   onSubmittingChange: (submitting: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onCancel: () => void;
-  onCreated: (created: ExpenseDetailDTO, meta?: { warning?: string }) => void;
   onQueued: (item: QueuedExpenseItem, mode: 'created' | 'updated') => void;
-  onSaveLocalDraft?: (
-    draft: LocalExpenseDraft,
-  ) => { ok: true } | { ok: false; error: string } | void;
-  onLocalDraftPosted?: (draftId: string) => void;
-}) {
+};
+
+function AddExpenseForm(props: AddExpenseFormProps) {
+  const {
+    group,
+    currentUserId,
+    suggestedTags,
+    suggestedMetadataKeys,
+    textSuggestions,
+    duplicateExpense,
+    editingQueuedItem,
+    editingLocalDraft,
+    readOnlyOffline,
+    onSubmittingChange,
+    onDirtyChange,
+    onCancel,
+    onCreated,
+    onQueued,
+    onSaveLocalDraft,
+    onLocalDraftPosted,
+  } = props;
   const form = useAddExpenseForm({
     group,
     currentUserId,
@@ -279,6 +283,11 @@ function AddExpenseForm({
     comment: form.comment,
     repeatMonthly: form.repeatMonthly,
     repeatFrequency: form.repeatFrequency,
+    repeatIntervalCount: form.repeatIntervalCount,
+    repeatIntervalUnit: form.repeatIntervalUnit,
+    setRepeatIntervalError: form.setRepeatIntervalError,
+    repeatIntervalCountRef: form.repeatIntervalCountRef,
+    pendingInvalidTargetRef: form.pendingInvalidTargetRef,
     isForeign: form.isForeign,
     hasManualRate: form.hasManualRate,
     isForeignPendingFx: form.isForeignPendingFx,
@@ -707,9 +716,16 @@ function AddExpenseForm({
         metadataPairs={form.metadataPairs}
         onMetadataPairsChange={form.setMetadataPairs}
         repeatMonthly={form.repeatMonthly}
-        onRepeatMonthlyChange={form.setRepeatMonthly}
+        onRepeatMonthlyChange={form.handleRepeatMonthlyChange}
         repeatFrequency={form.repeatFrequency}
-        onRepeatFrequencyChange={form.setRepeatFrequency}
+        onRepeatFrequencyChange={form.handleRepeatFrequencyChange}
+        repeatIntervalCount={form.repeatIntervalCount}
+        onRepeatIntervalCountChange={form.handleRepeatIntervalCountChange}
+        repeatIntervalUnit={form.repeatIntervalUnit}
+        onRepeatIntervalUnitChange={form.handleRepeatIntervalUnitChange}
+        repeatIntervalError={form.repeatIntervalError}
+        onRepeatIntervalErrorChange={form.setRepeatIntervalError}
+        repeatIntervalCountRef={form.repeatIntervalCountRef}
         expenseDate={form.expenseDate}
         submitting={form.submitting}
       />
@@ -757,31 +773,15 @@ function AddExpenseForm({
           className="btn btn-primary"
           disabled={form.submitting || form.replacingId !== null}
         >
-          {editingQueuedItem
-            ? readOnlyOffline
-              ? 'Save Changes'
-              : 'Save & Sync'
-            : editingLocalDraft
-              ? readOnlyOffline
-                ? 'Update Draft'
-                : form.submitting
-                  ? aiReview.reviewing
-                    ? 'Reviewing…'
-                    : form.dupCheck.checking
-                      ? 'Checking…'
-                      : 'Posting…'
-                  : 'Post Expense'
-              : readOnlyOffline
-                ? 'Save Offline'
-                : form.submitting
-                  ? aiReview.reviewing
-                    ? 'Reviewing…'
-                    : form.dupCheck.checking
-                      ? 'Checking…'
-                      : 'Adding…'
-                  : form.dupCheck.hasMatches
-                    ? 'Add Anyway'
-                    : 'Add Expense'}
+          {formatAddExpenseSubmitLabel({
+            editingQueuedItem: Boolean(editingQueuedItem),
+            editingLocalDraft: Boolean(editingLocalDraft),
+            readOnlyOffline,
+            submitting: form.submitting,
+            reviewing: aiReview.reviewing,
+            checkingDuplicates: form.dupCheck.checking,
+            hasMatches: form.dupCheck.hasMatches,
+          })}
         </button>
       </div>
     </form>

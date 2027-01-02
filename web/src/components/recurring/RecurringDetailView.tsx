@@ -313,7 +313,7 @@ export function RecurringDetailView({
   const fullTitle = formatExpenseTitle(rule.payee, rule.description);
   const busy = busyRecurringIds.has(rule.id);
   const editAmountMinor = parseDecimalToMinor(edit.editDollars, currency) ?? rule.amount_minor;
-  const anchoredEdit = isDayOfMonthAnchored(edit.editFrequency);
+  const anchoredEdit = isDayOfMonthAnchored(edit.editFrequency, edit.editIntervalUnit);
 
   return (
     <section className="stack-md recurring-detail-view" aria-labelledby="recurring-detail-title">
@@ -398,6 +398,7 @@ export function RecurringDetailView({
             saving={edit.saving}
             saveError={edit.saveError}
             editPayeeRef={edit.editPayeeRef}
+            editIntervalCountRef={edit.editIntervalCountRef}
             editPayee={edit.editPayee}
             editDesc={edit.editDesc}
             editIcon={edit.editIcon}
@@ -406,6 +407,9 @@ export function RecurringDetailView({
             editCategory={edit.editCategory}
             editTags={edit.editTags}
             editFrequency={edit.editFrequency}
+            editIntervalCount={edit.editIntervalCount}
+            editIntervalUnit={edit.editIntervalUnit}
+            editIntervalError={edit.editIntervalError}
             editDayOfMonth={edit.editDayOfMonth}
             editNextRunDate={edit.editNextRunDate}
             editUseDefaultSplit={edit.editUseDefaultSplit}
@@ -420,6 +424,14 @@ export function RecurringDetailView({
             onCategoryChange={edit.setEditCategory}
             onTagsChange={edit.setEditTags}
             onFrequencyChange={edit.handleFrequencyChange}
+            onIntervalCountChange={edit.setEditIntervalCount}
+            onIntervalErrorChange={(nextErr) => {
+              if (!nextErr && edit.editIntervalError && edit.saveError === edit.editIntervalError) {
+                edit.setSaveError('');
+              }
+              edit.setEditIntervalError(nextErr);
+            }}
+            onIntervalUnitChange={edit.handleIntervalUnitChange}
             onDayOfMonthChange={edit.setEditDayOfMonth}
             onNextRunDateChange={edit.setEditNextRunDate}
             onUseDefaultSplitChange={edit.setEditUseDefaultSplit}

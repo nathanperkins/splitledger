@@ -1,7 +1,7 @@
 import type { MetadataPairRow } from '../components/expenses/MetadataPairsEditor';
 import type { SplitDraftState } from '../components/expenses/SplitEditor';
 import type { SupportedCurrency } from './money';
-import type { RecurringFrequency } from './recurring';
+import type { RecurringFrequency, RecurringIntervalUnit } from './recurring';
 
 export const EXPENSE_DRAFT_KEY_PREFIX = 'splitledger:expense_draft_v1:';
 
@@ -26,6 +26,8 @@ export interface ExpenseDraftPayload {
   metadataPairs: MetadataPairRow[];
   repeatMonthly: boolean;
   repeatFrequency: RecurringFrequency;
+  repeatIntervalCount?: string;
+  repeatIntervalUnit?: RecurringIntervalUnit;
   moreOptionsOpen: boolean;
 }
 

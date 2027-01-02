@@ -31,22 +31,6 @@ func mcpWriteIdempotentDestructiveAnnotations(title string) *mcp.ToolAnnotations
 	}
 }
 
-func mcpRecurringSplitModeSchema(desc string) map[string]any {
-	return map[string]any{
-		"type":        "string",
-		"enum":        []string{"default", "equal", "exact", "percent", "shares", "personal"},
-		"description": desc,
-	}
-}
-
-func mcpRecurringFrequencySchema(desc string) map[string]any {
-	return map[string]any{
-		"type":        "string",
-		"enum":        []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"},
-		"description": desc,
-	}
-}
-
 func (s *server) registerMCPRecurringReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_recurring_bill",
@@ -88,7 +72,7 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "create_recurring_bills",
 		Title:       "Create Recurring Bills",
-		Description: "Creates 1 to 25 new SplitLedger recurring bill rules (weekly, biweekly, monthly, quarterly, or yearly) in one group, running each rule in its own independent atomic transaction. Pass decimal amounts (e.g. \"80.00\" USD, \"9000\" JPY); never pre-multiply to minor units. Leave icon empty to inherit the category's default icon. Optionally pass link_expense_ids per bill to atomically link existing in-window expenses within that rule's transaction (rolls back only that rule if any expense fails validation or mcp_window). Rejects the entire call upfront if any link_expense_id appears in more than one bill in the batch.",
+		Description: "Creates 1 to 25 new SplitLedger recurring bill rules (weekly, monthly, yearly, or custom with interval_count + interval_unit such as 6 months for semi-annual policies) in one group, running each rule in its own independent atomic transaction. Pass decimal amounts (e.g. \"80.00\" USD, \"9000\" JPY); never pre-multiply to minor units. Leave icon empty to inherit the category's default icon. Optionally pass link_expense_ids per bill to atomically link existing in-window expenses within that rule's transaction (rolls back only that rule if any expense fails validation or mcp_window). Rejects the entire call upfront if any link_expense_id appears in more than one bill in the batch.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -100,19 +84,21 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"payee":         map[string]any{"type": "string", "description": "Payee or merchant name (payee or description is required, max 120 characters)."},
-							"description":   map[string]any{"type": "string", "description": "Optional recurring bill description (payee or description is required, max 200 characters)."},
-							"icon":          map[string]any{"type": "string", "description": "Optional emoji icon override (max 32 characters; omit or leave empty to inherit category default)."},
-							"category":      map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories (auto-suggested if omitted)."},
-							"tags":          map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
-							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Expected recurring bill decimal amount (e.g. \"80.00\" USD, \"9000\" JPY). Never pre-multiply to minor units."},
-							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency; defaults to group currency)."},
-							"paid_by":       map[string]any{"type": "string", "description": "Usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
-							"split_mode":    mcpRecurringSplitModeSchema("Optional split mode (defaults to \"default\", applying the group's default split rule)."),
-							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
-							"frequency":     mcpRecurringFrequencySchema("Optional recurrence cadence (defaults to \"monthly\")."),
-							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules (defaults to day of next_run_date)."},
-							"next_run_date": map[string]any{"type": "string", "description": "Next due ISO date (YYYY-MM-DD)."},
+							"payee":          map[string]any{"type": "string", "description": "Payee or merchant name (payee or description is required, max 120 characters)."},
+							"description":    map[string]any{"type": "string", "description": "Optional recurring bill description (payee or description is required, max 200 characters)."},
+							"icon":           map[string]any{"type": "string", "description": "Optional emoji icon override (max 32 characters; omit or leave empty to inherit category default)."},
+							"category":       map[string]any{"type": "string", "description": "Optional category matching one of the group's configured categories (auto-suggested if omitted)."},
+							"tags":           map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "string"}, "description": "Optional freeform tags."},
+							"amount":         map[string]any{"type": []string{"string", "number"}, "description": "Expected recurring bill decimal amount (e.g. \"80.00\" USD, \"9000\" JPY). Never pre-multiply to minor units."},
+							"currency":       map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency; defaults to group currency)."},
+							"paid_by":        map[string]any{"type": "string", "description": "Usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
+							"split_mode":     mcpRecurringSplitModeSchema("Optional split mode (defaults to \"default\", applying the group's default split rule)."),
+							"splits":         map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional explicit split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
+							"frequency":      mcpRecurringFrequencySchema("Optional recurrence cadence preset (weekly, monthly, yearly; defaults to \"monthly\") or \"custom\" with interval_count and interval_unit."),
+							"interval_count": mcpRecurringIntervalCountSchema("Repeat interval count when frequency is \"custom\" (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)."),
+							"interval_unit":  mcpRecurringIntervalUnitSchema("Repeat interval unit when frequency is \"custom\" (days, weeks, months, years)."),
+							"day_of_month":   map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional anchor day of month (1..31) for months/years-anchored rules (defaults to day of next_run_date)."},
+							"next_run_date":  map[string]any{"type": "string", "description": "Next due ISO date (YYYY-MM-DD)."},
 							"link_expense_ids": map[string]any{
 								"type":        "array",
 								"minItems":    1,
@@ -148,22 +134,24 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"rule_id":       map[string]any{"type": "string", "description": "Recurring bill rule identifier."},
-							"payee":         map[string]any{"type": "string", "description": "Optional updated payee name (max 120 characters)."},
-							"description":   map[string]any{"type": "string", "description": "Optional updated description (max 200 characters)."},
-							"icon":          map[string]any{"type": "string", "description": "Optional updated emoji icon override (max 32 characters; pass \"\" to clear and inherit category default)."},
-							"category":      map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
-							"tags":          map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional full replacement tags list (mutually exclusive with tags_add/tags_remove). Pass [] to clear tags; omit to preserve existing."},
-							"tags_add":      map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to add (MERGE semantics: normalized, deduplicated, mutually exclusive with tags; applied after tags_remove when both are passed). Up to 20 total tags per recurring rule."},
-							"tags_remove":   map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to remove (MERGE semantics: normalized, leaves other tags intact, mutually exclusive with tags; applied before tags_add when both are passed)."},
-							"amount":        map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
-							"currency":      map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
-							"paid_by":       map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
-							"split_mode":    mcpRecurringSplitModeSchema("Optional updated split mode."),
-							"splits":        map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
-							"frequency":     mcpRecurringFrequencySchema("Optional updated recurrence cadence."),
-							"day_of_month":  map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional updated anchor day of month (1..31)."},
-							"next_run_date": map[string]any{"type": "string", "description": "Optional updated next due ISO date (YYYY-MM-DD)."},
+							"rule_id":        map[string]any{"type": "string", "description": "Recurring bill rule identifier."},
+							"payee":          map[string]any{"type": "string", "description": "Optional updated payee name (max 120 characters)."},
+							"description":    map[string]any{"type": "string", "description": "Optional updated description (max 200 characters)."},
+							"icon":           map[string]any{"type": "string", "description": "Optional updated emoji icon override (max 32 characters; pass \"\" to clear and inherit category default)."},
+							"category":       map[string]any{"type": "string", "description": "Optional updated category matching the group's configured categories."},
+							"tags":           map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional full replacement tags list (mutually exclusive with tags_add/tags_remove). Pass [] to clear tags; omit to preserve existing."},
+							"tags_add":       map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to add (MERGE semantics: normalized, deduplicated, mutually exclusive with tags; applied after tags_remove when both are passed). Up to 20 total tags per recurring rule."},
+							"tags_remove":    map[string]any{"type": "array", "maxItems": maxTagsPerExpense, "items": map[string]any{"type": "string"}, "description": "Optional tags to remove (MERGE semantics: normalized, leaves other tags intact, mutually exclusive with tags; applied before tags_add when both are passed)."},
+							"amount":         map[string]any{"type": []string{"string", "number"}, "description": "Optional updated decimal bill amount (never pre-multiply to minor units)."},
+							"currency":       map[string]any{"type": "string", "enum": []string{"USD", "JPY"}, "description": "Optional ISO currency code (must match group primary currency)."},
+							"paid_by":        map[string]any{"type": "string", "description": "Optional updated usual payer user_id, email, unique display name, or \"me\"/\"self\" for the caller."},
+							"split_mode":     mcpRecurringSplitModeSchema("Optional updated split mode."),
+							"splits":         map[string]any{"type": "array", "items": mcpSplitItemSchema(), "description": "Optional updated split allocations for equal, exact, percent, or shares split_mode (for equal, omit splits[] to split equally among all group members, or pass [{\"member\": \"...\"}] for a subset)."},
+							"frequency":      mcpRecurringFrequencySchema("Optional updated recurrence cadence (weekly, monthly, yearly, or \"custom\")."),
+							"interval_count": mcpRecurringIntervalCountSchema("Optional updated repeat interval count (required when switching from a preset to \"custom\")."),
+							"interval_unit":  mcpRecurringIntervalUnitSchema("Optional updated repeat interval unit (required when switching from a preset to \"custom\")."),
+							"day_of_month":   map[string]any{"type": "integer", "minimum": 1, "maximum": 31, "description": "Optional updated anchor day of month (1..31)."},
+							"next_run_date":  map[string]any{"type": "string", "description": "Optional updated next due ISO date (YYYY-MM-DD)."},
 						},
 						"required":             []string{"rule_id"},
 						"additionalProperties": false,
@@ -244,47 +232,6 @@ func (s *server) registerMCPRecurringWriteTools(srv *mcp.Server) {
 		},
 		Annotations: mcpWriteIdempotentDestructiveAnnotations("Unlink Expenses from Recurring Bill"),
 	}, s.mcpUnlinkExpensesFromRecurringBill)
-}
-
-func (s *server) formatMCPRecurringRule(rule RecurringRuleDTO, categoryIcons map[string]string) map[string]any {
-	status := "upcoming"
-	if !rule.Active {
-		status = "stopped"
-	} else if rule.IsDue {
-		status = "due"
-	}
-	tags := rule.Tags
-	if tags == nil {
-		tags = []string{}
-	}
-	return map[string]any{
-		"id":               rule.ID,
-		"group_id":         rule.GroupID,
-		"payee":            rule.Payee,
-		"description":      rule.Description,
-		"icon":             rule.Icon,
-		"resolved_icon":    ledger.ResolveCategoryIcon(rule.Icon, rule.Category, categoryIcons),
-		"category":         rule.Category,
-		"tags":             tags,
-		"amount_minor":     rule.AmountMinor,
-		"currency":         rule.Currency,
-		"amount_formatted": formatMCPMoney(rule.AmountMinor, rule.Currency),
-		"paid_by_user_id":  rule.PaidByUserID,
-		"paid_by_name":     rule.PaidByName,
-		"split_mode":       rule.SplitMode,
-		"split_config":     rule.SplitConfig,
-		"frequency":        rule.Frequency,
-		"day_of_month":     rule.DayOfMonth,
-		"next_run_date":    rule.NextRunDate,
-		"active":           rule.Active,
-		"is_due":           rule.IsDue,
-		"status":           status,
-		"instance_count":   rule.InstanceCount,
-		"created_by":       rule.CreatedBy,
-		"created_at":       rule.CreatedAt,
-		"updated_at":       rule.UpdatedAt,
-		"url":              mcpRecurringRuleURL(s.publicURL, rule.GroupID, rule.ID),
-	}
 }
 
 func validateMCPBulkExpenseIDs(raw []string) ([]string, error) {
@@ -675,6 +622,8 @@ type mcpCreateRecurringBillItemInput struct {
 	SplitMode      string          `json:"split_mode,omitempty"`
 	Splits         []mcpSplitEntry `json:"splits,omitempty"`
 	Frequency      string          `json:"frequency,omitempty"`
+	IntervalCount  int             `json:"interval_count,omitempty"`
+	IntervalUnit   string          `json:"interval_unit,omitempty"`
 	DayOfMonth     *int            `json:"day_of_month,omitempty"`
 	NextRunDate    string          `json:"next_run_date"`
 	LinkExpenseIDs []string        `json:"link_expense_ids,omitempty"`
@@ -799,6 +748,8 @@ func (s *server) createMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 	createIn.Body.Percents = parsedSplits.percents
 	createIn.Body.Shares = parsedSplits.shares
 	createIn.Body.Frequency = strings.TrimSpace(in.Frequency)
+	createIn.Body.IntervalCount = in.IntervalCount
+	createIn.Body.IntervalUnit = strings.TrimSpace(in.IntervalUnit)
 	if in.DayOfMonth != nil {
 		if *in.DayOfMonth < 1 || *in.DayOfMonth > 31 {
 			return fail("validation_error", "day_of_month must be between 1 and 31")
@@ -960,22 +911,24 @@ func (s *server) mcpCreateRecurringBills(ctx context.Context, _ *mcp.CallToolReq
 // ---------------------------------------------------------------------------
 
 type mcpUpdateRecurringBillItemInput struct {
-	RuleID      string          `json:"rule_id"`
-	Payee       *string         `json:"payee,omitempty"`
-	Description *string         `json:"description,omitempty"`
-	Icon        *string         `json:"icon,omitempty"`
-	Category    *string         `json:"category,omitempty"`
-	Tags        *[]string       `json:"tags,omitempty"`
-	TagsAdd     []string        `json:"tags_add,omitempty"`
-	TagsRemove  []string        `json:"tags_remove,omitempty"`
-	Amount      json.RawMessage `json:"amount,omitempty"`
-	Currency    *string         `json:"currency,omitempty"`
-	PaidBy      *string         `json:"paid_by,omitempty"`
-	SplitMode   *string         `json:"split_mode,omitempty"`
-	Splits      []mcpSplitEntry `json:"splits,omitempty"`
-	Frequency   *string         `json:"frequency,omitempty"`
-	DayOfMonth  *int            `json:"day_of_month,omitempty"`
-	NextRunDate *string         `json:"next_run_date,omitempty"`
+	RuleID        string          `json:"rule_id"`
+	Payee         *string         `json:"payee,omitempty"`
+	Description   *string         `json:"description,omitempty"`
+	Icon          *string         `json:"icon,omitempty"`
+	Category      *string         `json:"category,omitempty"`
+	Tags          *[]string       `json:"tags,omitempty"`
+	TagsAdd       []string        `json:"tags_add,omitempty"`
+	TagsRemove    []string        `json:"tags_remove,omitempty"`
+	Amount        json.RawMessage `json:"amount,omitempty"`
+	Currency      *string         `json:"currency,omitempty"`
+	PaidBy        *string         `json:"paid_by,omitempty"`
+	SplitMode     *string         `json:"split_mode,omitempty"`
+	Splits        []mcpSplitEntry `json:"splits,omitempty"`
+	Frequency     *string         `json:"frequency,omitempty"`
+	IntervalCount *int            `json:"interval_count,omitempty"`
+	IntervalUnit  *string         `json:"interval_unit,omitempty"`
+	DayOfMonth    *int            `json:"day_of_month,omitempty"`
+	NextRunDate   *string         `json:"next_run_date,omitempty"`
 }
 
 type mcpUpdateRecurringBillsInput struct {
@@ -1070,6 +1023,13 @@ func (s *server) updateMCPRecurringBillItem(ctx context.Context, gctx mcpGroupCt
 	if in.Frequency != nil {
 		f := strings.TrimSpace(*in.Frequency)
 		updateIn.Body.Frequency = &f
+	}
+	if in.IntervalCount != nil {
+		updateIn.Body.IntervalCount = in.IntervalCount
+	}
+	if in.IntervalUnit != nil {
+		u := strings.TrimSpace(*in.IntervalUnit)
+		updateIn.Body.IntervalUnit = &u
 	}
 	if in.DayOfMonth != nil {
 		if *in.DayOfMonth < 1 || *in.DayOfMonth > 31 {

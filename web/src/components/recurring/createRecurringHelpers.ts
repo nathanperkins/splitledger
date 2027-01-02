@@ -1,7 +1,17 @@
 import type { ExpenseDetailDTO, GroupMemberDTO } from '../../api/client';
-import type { SupportedCurrency } from '../../lib/money';
+import { formatMinor, type SupportedCurrency } from '../../lib/money';
+import {
+  formatFrequencyRepeatDetail,
+  formatFrequencyWeekdayLabel,
+  isDayOfMonthAnchored,
+  normalizeRecurringCadence,
+  validateCustomIntervalCount,
+  type RecurringFrequency,
+  type RecurringIntervalUnit,
+} from '../../lib/recurring';
 import {
   createInitialSplitDraft,
+  serializeSplitDraft,
   type SplitDraftState,
   type SplitMode,
 } from '../expenses/SplitEditor';
@@ -86,4 +96,62 @@ export function dayFromISODate(isoDate: string): number {
   }
   const n = Number(match[1]);
   return Number.isInteger(n) && n >= 1 && n <= 31 ? n : 1;
+}
+
+export interface CreateRecurringFormSnapshotInput {
+  payee: string;
+  description: string;
+  icon: string;
+  amountInput: string;
+  paidBy: string;
+  category: string;
+  tagsText: string;
+  frequency: RecurringFrequency;
+  intervalCount: string;
+  intervalUnit: RecurringIntervalUnit;
+  nextRunDate: string;
+  useDefaultSplit: boolean;
+  splitDraft: SplitDraftState;
+  linkSourceExpense: boolean;
+}
+
+export function serializeCreateRecurringForm(vals: CreateRecurringFormSnapshotInput): string {
+  return JSON.stringify({
+    payee: vals.payee,
+    description: vals.description,
+    icon: vals.icon,
+    amountInput: vals.amountInput,
+    paidBy: vals.paidBy,
+    category: vals.category,
+    tagsText: vals.tagsText,
+    frequency: vals.frequency,
+    intervalCount: vals.frequency === 'custom' ? vals.intervalCount : '',
+    intervalUnit: vals.frequency === 'custom' ? vals.intervalUnit : '',
+    nextRunDate: vals.nextRunDate,
+    useDefaultSplit: vals.useDefaultSplit,
+    split: vals.useDefaultSplit ? '' : serializeSplitDraft(vals.splitDraft),
+    linkSourceExpense: vals.linkSourceExpense,
+  });
+}
+
+export function formatCreateRecurringScheduleHint(
+  frequency: RecurringFrequency,
+  intervalCount: string,
+  intervalUnit: RecurringIntervalUnit,
+  nextRunDate: string,
+  groupCurrency: SupportedCurrency,
+): string {
+  const parsedCustomCount =
+    frequency === 'custom' ? validateCustomIntervalCount(intervalCount, intervalUnit).value : null;
+  const cad = normalizeRecurringCadence(frequency, parsedCustomCount ?? undefined, intervalUnit);
+  if (isDayOfMonthAnchored(cad.frequency, cad.intervalUnit, cad.intervalCount)) {
+    return `${formatFrequencyRepeatDetail(cad.frequency, dayFromISODate(nextRunDate), nextRunDate, cad.intervalCount, cad.intervalUnit)} · ${formatMinor(0, groupCurrency)} balance impact until confirmed.`;
+  }
+  const weekdayLabel = formatFrequencyWeekdayLabel(
+    cad.frequency,
+    nextRunDate,
+    cad.intervalCount,
+    cad.intervalUnit,
+  );
+  return `${weekdayLabel || 'Repeats on schedule'} · ${formatMinor(0, groupCurrency)} balance impact until confirmed.`;
 }

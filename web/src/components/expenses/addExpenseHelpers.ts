@@ -11,7 +11,12 @@ import {
   type SupportedCurrency,
 } from '../../lib/money';
 import type { QueuedExpenseItem } from '../../lib/offlineQueue';
-import type { RecurringFrequency } from '../../lib/recurring';
+import {
+  formatFrequencyPhrase,
+  validateCustomIntervalCount,
+  type RecurringFrequency,
+  type RecurringIntervalUnit,
+} from '../../lib/recurring';
 import type { ReplacePreviewValues } from './DuplicateWarningBanner';
 import { serializeMetadataPairs, type MetadataPairRow } from './MetadataPairsEditor';
 import {
@@ -51,6 +56,8 @@ export interface AddExpenseFormSnapshotValues {
   metadataPairs: MetadataPairRow[];
   repeatMonthly: boolean;
   repeatFrequency: RecurringFrequency;
+  repeatIntervalCount: string;
+  repeatIntervalUnit: RecurringIntervalUnit;
 }
 
 export function buildDefaultSplitDraft(group: GroupDetailDTO): SplitDraftState {
@@ -132,7 +139,7 @@ export function buildSplitDraftFromQueuedPayload(
 }
 
 export function isHiddenFieldError(message: string): boolean {
-  return /(?:^|[^a-z0-9])(?:currency|exchange rate|fx|fx_rate(?:_date)?|icon|emoji|tags?|split|percents?|shares?|exact|itemized|items?|tax|tip|tax_minor|tip_minor|amount_minor|assignees?|comment|metadata|repeat|repeat_monthly|recurring|recurring_frequency|frequency)(?:$|[^a-z0-9])/i.test(
+  return /(?:^|[^a-z0-9])(?:currency|exchange rate|fx|fx_rate(?:_date)?|icon|emoji|tags?|split|percents?|shares?|exact|itemized|items?|tax|tip|tax_minor|tip_minor|amount_minor|assignees?|comment|metadata|repeat|repeat_monthly|recurring|recurring_frequency|frequency|interval_(?:count|unit))(?:$|[^a-z0-9])/i.test(
     message,
   );
 }
@@ -171,6 +178,10 @@ export function serializeAddExpenseForm(vals: AddExpenseFormSnapshotValues): str
     metadata: serializeMetadataPairs(vals.metadataPairs),
     repeatMonthly: vals.repeatMonthly,
     repeatFrequency: vals.repeatMonthly ? vals.repeatFrequency : '',
+    repeatIntervalCount:
+      vals.repeatMonthly && vals.repeatFrequency === 'custom' ? vals.repeatIntervalCount : '',
+    repeatIntervalUnit:
+      vals.repeatMonthly && vals.repeatFrequency === 'custom' ? vals.repeatIntervalUnit : '',
   });
 }
 
@@ -239,6 +250,8 @@ export function buildMoreOptionsSummary(params: {
   metadataPairs: MetadataPairRow[];
   repeatMonthly: boolean;
   repeatFrequency: RecurringFrequency;
+  repeatIntervalCount: string;
+  repeatIntervalUnit: RecurringIntervalUnit;
 }): string {
   const activeTags = parseTagsText(params.tagsText);
   const filledMetaCount = params.metadataPairs.filter(
@@ -271,7 +284,45 @@ export function buildMoreOptionsSummary(params: {
     moreOptionsSummaryItems.push(`${filledMetaCount} meta`);
   }
   if (!params.isItemized && !params.isForeign && params.repeatMonthly) {
-    moreOptionsSummaryItems.push(`repeats ${params.repeatFrequency}`);
+    if (params.repeatFrequency === 'custom') {
+      const validCount = validateCustomIntervalCount(
+        params.repeatIntervalCount,
+        params.repeatIntervalUnit,
+      ).value;
+      moreOptionsSummaryItems.push(
+        validCount === null
+          ? 'repeats custom'
+          : `repeats ${formatFrequencyPhrase('custom', validCount, params.repeatIntervalUnit)}`,
+      );
+    } else {
+      moreOptionsSummaryItems.push(`repeats ${formatFrequencyPhrase(params.repeatFrequency)}`);
+    }
   }
   return moreOptionsSummaryItems.join(' · ');
+}
+
+export function formatAddExpenseSubmitLabel(params: {
+  editingQueuedItem: boolean;
+  editingLocalDraft: boolean;
+  readOnlyOffline: boolean;
+  submitting: boolean;
+  reviewing: boolean;
+  checkingDuplicates: boolean;
+  hasMatches: boolean;
+}): string {
+  if (params.editingQueuedItem) {
+    return params.readOnlyOffline ? 'Save Changes' : 'Save & Sync';
+  }
+  if (params.editingLocalDraft) {
+    if (params.readOnlyOffline) return 'Update Draft';
+    if (params.submitting) {
+      return params.reviewing ? 'Reviewing…' : params.checkingDuplicates ? 'Checking…' : 'Posting…';
+    }
+    return 'Post Expense';
+  }
+  if (params.readOnlyOffline) return 'Save Offline';
+  if (params.submitting) {
+    return params.reviewing ? 'Reviewing…' : params.checkingDuplicates ? 'Checking…' : 'Adding…';
+  }
+  return params.hasMatches ? 'Add Anyway' : 'Add Expense';
 }

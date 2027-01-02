@@ -109,6 +109,8 @@ func TestMCPMergeTags(t *testing.T) {
 		SplitMode:       "equal",
 		SplitConfigJson: `{"participants":["` + h.alex.ID + `","` + h.sam.ID + `"]}`,
 		Frequency:       "weekly",
+		IntervalCount:   1,
+		IntervalUnit:    "weeks",
 		DayOfMonth:      1,
 		NextRunDate:     recentDate,
 		Active:          1,
@@ -133,6 +135,8 @@ func TestMCPMergeTags(t *testing.T) {
 		SplitMode:       "equal",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      15,
 		NextRunDate:     recentDate,
 		Active:          0,
@@ -167,6 +171,8 @@ func TestMCPMergeTags(t *testing.T) {
 		SplitMode:       "equal",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      5,
 		NextRunDate:     recentDate,
 		Active:          1,
@@ -369,7 +375,7 @@ func TestMCPMergeTags(t *testing.T) {
 	if !slices.Equal(parseTagsJSON(actRuleAfter.TagsJson), []string{"groceries", "weekly"}) {
 		t.Fatalf("active rule tags = %s, want [groceries weekly]", actRuleAfter.TagsJson)
 	}
-	if actRuleAfter.Payee != activeRule.Payee || actRuleAfter.Description != activeRule.Description || actRuleAfter.Icon != activeRule.Icon || actRuleAfter.Category != activeRule.Category || actRuleAfter.AmountMinor != activeRule.AmountMinor || actRuleAfter.Currency != activeRule.Currency || actRuleAfter.PaidByUserID != activeRule.PaidByUserID || actRuleAfter.SplitMode != activeRule.SplitMode || actRuleAfter.SplitConfigJson != activeRule.SplitConfigJson || actRuleAfter.Frequency != activeRule.Frequency || actRuleAfter.DayOfMonth != activeRule.DayOfMonth || actRuleAfter.NextRunDate != activeRule.NextRunDate || actRuleAfter.Active != 1 {
+	if actRuleAfter.Payee != activeRule.Payee || actRuleAfter.Description != activeRule.Description || actRuleAfter.Icon != activeRule.Icon || actRuleAfter.Category != activeRule.Category || actRuleAfter.AmountMinor != activeRule.AmountMinor || actRuleAfter.Currency != activeRule.Currency || actRuleAfter.PaidByUserID != activeRule.PaidByUserID || actRuleAfter.SplitMode != activeRule.SplitMode || actRuleAfter.SplitConfigJson != activeRule.SplitConfigJson || actRuleAfter.Frequency != activeRule.Frequency || actRuleAfter.IntervalCount != activeRule.IntervalCount || actRuleAfter.IntervalUnit != activeRule.IntervalUnit || actRuleAfter.DayOfMonth != activeRule.DayOfMonth || actRuleAfter.NextRunDate != activeRule.NextRunDate || actRuleAfter.Active != 1 {
 		t.Fatalf("active rule non-tag columns mutated: %+v", actRuleAfter)
 	}
 	inactRuleAfter := mustGetRule(inactiveRule.ID, groupID)

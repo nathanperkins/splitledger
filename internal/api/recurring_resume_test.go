@@ -445,47 +445,103 @@ func TestRecurringResumeValidationAndAnchorEdgeCases(t *testing.T) {
 		t.Fatalf("future rule next_run_date=%q want unchanged %q", wrap.Rule.NextRunDate, futureDate)
 	}
 
-	// 5. Weekly and biweekly resumes with explicit next_run_date do not overwrite day_of_month.
-	for _, freq := range []string{ledger.RecurringFrequencyWeekly, ledger.RecurringFrequencyBiweekly} {
-		t.Run(freq+" preserves day_of_month", func(t *testing.T) {
+	// 5. Weekly and custom 2-week resumes with explicit next_run_date do not overwrite day_of_month.
+	for _, tc := range []struct {
+		name  string
+		freq  string
+		count int
+		unit  string
+	}{
+		{name: "weekly", freq: ledger.RecurringFrequencyWeekly, count: 1, unit: ledger.RecurringIntervalUnitWeeks},
+		{name: "custom_2_weeks", freq: ledger.RecurringFrequencyCustom, count: 2, unit: ledger.RecurringIntervalUnitWeeks},
+	} {
+		t.Run(tc.name+" preserves day_of_month", func(t *testing.T) {
 			r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
-				"payee":           "Cadence " + freq,
+				"payee":           "Cadence " + tc.name,
 				"amount_minor":    2000,
 				"paid_by_user_id": alex.ID,
-				"frequency":       freq,
+				"frequency":       tc.freq,
+				"interval_count":  tc.count,
+				"interval_unit":   tc.unit,
 				"day_of_month":    12,
 				"next_run_date":   "2026-03-12",
 			})
 			if r.StatusCode != http.StatusCreated {
-				t.Fatalf("create %s rule status=%d body=%s", freq, r.StatusCode, string(b))
+				t.Fatalf("create %s rule status=%d body=%s", tc.name, r.StatusCode, string(b))
 			}
 			var rule RecurringRuleDTO
 			if err := json.Unmarshal(b, &rule); err != nil {
-				t.Fatalf("decode %s rule: %v", freq, err)
+				t.Fatalf("decode %s rule: %v", tc.name, err)
 			}
 			origDay := rule.DayOfMonth
 			r, b = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/recurring/"+rule.ID, nil)
 			if r.StatusCode != http.StatusOK {
-				t.Fatalf("stop %s rule status=%d body=%s", freq, r.StatusCode, string(b))
+				t.Fatalf("stop %s rule status=%d body=%s", tc.name, r.StatusCode, string(b))
 			}
 			r, b = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+rule.ID+"/resume", map[string]any{
 				"next_run_date": "2027-04-25",
 			})
 			if r.StatusCode != http.StatusOK {
-				t.Fatalf("resume %s rule status=%d body=%s", freq, r.StatusCode, string(b))
+				t.Fatalf("resume %s rule status=%d body=%s", tc.name, r.StatusCode, string(b))
 			}
 			var resumedWrap struct {
 				Rule RecurringRuleDTO `json:"rule"`
 			}
 			if err := json.Unmarshal(b, &resumedWrap); err != nil {
-				t.Fatalf("decode resumed %s wrap: %v", freq, err)
+				t.Fatalf("decode resumed %s wrap: %v", tc.name, err)
 			}
 			if resumedWrap.Rule.NextRunDate != "2027-04-25" {
-				t.Fatalf("%s next_run_date=%q want 2027-04-25", freq, resumedWrap.Rule.NextRunDate)
+				t.Fatalf("%s next_run_date=%q want 2027-04-25", tc.name, resumedWrap.Rule.NextRunDate)
 			}
 			if resumedWrap.Rule.DayOfMonth != origDay {
-				t.Fatalf("%s day_of_month=%d want preserved %d", freq, resumedWrap.Rule.DayOfMonth, origDay)
+				t.Fatalf("%s day_of_month=%d want preserved %d", tc.name, resumedWrap.Rule.DayOfMonth, origDay)
 			}
 		})
 	}
+
+	// 6. Custom 6-month rule advances by 6-month increments on default resume.
+	t.Run("custom 6 months resume advances", func(t *testing.T) {
+		r, b := doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring", map[string]any{
+			"payee":           "Goose Insurance",
+			"amount_minor":    245868,
+			"paid_by_user_id": alex.ID,
+			"frequency":       ledger.RecurringFrequencyCustom,
+			"interval_count":  6,
+			"interval_unit":   ledger.RecurringIntervalUnitMonths,
+			"day_of_month":    15,
+			"next_run_date":   "2025-01-15",
+		})
+		if r.StatusCode != http.StatusCreated {
+			t.Fatalf("create 6m rule status=%d body=%s", r.StatusCode, string(b))
+		}
+		var rule RecurringRuleDTO
+		if err := json.Unmarshal(b, &rule); err != nil {
+			t.Fatalf("decode 6m rule: %v", err)
+		}
+		r, b = doRefundReq(t, ts, sessions, alex.ID, http.MethodDelete, "/api/groups/"+gA+"/recurring/"+rule.ID, nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("stop 6m rule status=%d body=%s", r.StatusCode, string(b))
+		}
+		r, b = doRefundReq(t, ts, sessions, alex.ID, http.MethodPost, "/api/groups/"+gA+"/recurring/"+rule.ID+"/resume", map[string]any{})
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("resume 6m rule status=%d body=%s", r.StatusCode, string(b))
+		}
+		var resumedWrap struct {
+			Rule RecurringRuleDTO `json:"rule"`
+		}
+		if err := json.Unmarshal(b, &resumedWrap); err != nil {
+			t.Fatalf("decode resumed 6m wrap: %v", err)
+		}
+		wantNext, err := ledger.NextUpcomingRecurringCadenceDate("2025-01-15", 15, ledger.RecurringCadence{
+			Frequency:     ledger.RecurringFrequencyCustom,
+			IntervalCount: 6,
+			IntervalUnit:  ledger.RecurringIntervalUnitMonths,
+		}, time.Now().UTC().Format("2006-01-02"))
+		if err != nil {
+			t.Fatalf("compute wantNext: %v", err)
+		}
+		if resumedWrap.Rule.NextRunDate != wantNext {
+			t.Fatalf("6m resumed next_run_date=%q want %q", resumedWrap.Rule.NextRunDate, wantNext)
+		}
+	})
 }

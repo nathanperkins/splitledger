@@ -294,23 +294,33 @@ export function buildActivityDetailModel({
         });
       }
       const freq = nonEmptyString(target.frequency);
+      const intervalCount =
+        typeof target.interval_count === 'number' ? target.interval_count : undefined;
+      const intervalUnit = nonEmptyString(target.interval_unit) ?? undefined;
       const nextRun = nonEmptyString(target.next_run_date);
       if (freq) {
         rows.push({
           key: 'frequency',
           label: 'Frequency',
-          value: formatFrequencyBadge(freq),
+          value: formatFrequencyBadge(freq, intervalCount, intervalUnit),
         });
-        if (!isDayOfMonthAnchored(freq) && nextRun && formatWeekdayFromISO(nextRun)) {
+        if (
+          !isDayOfMonthAnchored(freq, intervalUnit, intervalCount) &&
+          nextRun &&
+          formatWeekdayFromISO(nextRun)
+        ) {
           rows.push({
             key: 'schedule',
             label: 'Schedule',
-            value: formatFrequencyWeekdayLabel(freq, nextRun),
+            value: formatFrequencyWeekdayLabel(freq, nextRun, intervalCount, intervalUnit),
           });
         }
       }
-      if (typeof target.day_of_month === 'number' && isDayOfMonthAnchored(freq ?? 'monthly')) {
-        const phrase = formatFrequencyPhrase(freq ?? 'monthly');
+      if (
+        typeof target.day_of_month === 'number' &&
+        isDayOfMonthAnchored(freq ?? 'monthly', intervalUnit, intervalCount)
+      ) {
+        const phrase = formatFrequencyPhrase(freq ?? 'monthly', intervalCount, intervalUnit);
         rows.push({
           key: 'day_of_month',
           label: 'Day of month',

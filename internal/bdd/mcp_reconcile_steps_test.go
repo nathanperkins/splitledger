@@ -119,6 +119,8 @@ func (sc *scenarioContext) whenMCPCheckDuplicateReconcile(userName, orderKey, fo
 		SplitMode:       "equal",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      int64(time.Now().UTC().Day()),
 		NextRunDate:     recentDate,
 		Active:          1,

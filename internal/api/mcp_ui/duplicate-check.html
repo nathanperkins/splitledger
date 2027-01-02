@@ -852,7 +852,13 @@ body { padding: 8px; }
       if (rh.amount_formatted) hTitle += ' (' + rh.amount_formatted + ')';
       hBox.appendChild(el('strong', '', hTitle));
       var hMeta = [];
-      if (rh.frequency) hMeta.push(rh.frequency);
+      if (rh.frequency) {
+        if (rh.frequency === 'custom' && rh.interval_count && rh.interval_unit) {
+          hMeta.push(rh.interval_count === 1 && rh.interval_unit === 'days' ? 'Daily' : 'Every ' + rh.interval_count + ' ' + (rh.interval_count === 1 ? rh.interval_unit.slice(0, -1) : rh.interval_unit));
+        } else {
+          hMeta.push(rh.frequency);
+        }
+      }
       if (rh.next_run_date) hMeta.push('next due ' + rh.next_run_date);
       if (rh.amount_diff_formatted) hMeta.push('\u0394 ' + rh.amount_diff_formatted);
       if (hMeta.length > 0) hBox.appendChild(el('span', '', hMeta.join(' \u00b7 ')));

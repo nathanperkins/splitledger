@@ -216,7 +216,7 @@ func createRecurringRuleForExpenseTx(
 	splitRes ledger.SplitResult,
 	exactMinor map[string]int64,
 ) (*sqlc.RecurringRule, error) {
-	frequency, err := ledger.ValidateRecurringFrequency(in.Body.RecurringFrequency)
+	cadence, err := ledger.ResolveRecurringCadence(in.Body.RecurringFrequency, in.Body.RecurringIntervalCount, in.Body.RecurringIntervalUnit)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -224,7 +224,7 @@ func createRecurringRuleForExpenseTx(
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	nextRunDate, err := ledger.AdvanceRecurringDate(p.expDate, dayOfMonth, frequency)
+	nextRunDate, err := ledger.AdvanceRecurringCadenceDate(p.expDate, dayOfMonth, cadence)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -237,7 +237,8 @@ func createRecurringRuleForExpenseTx(
 		Category: category, TagsJson: marshalJSONString(p.normTags, "[]"),
 		AmountMinor: splitRes.TotalMinor, Currency: canonicalCurrency, PaidByUserID: p.paidBy,
 		SplitMode: ruleSplitMode, SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
-		Frequency: frequency, DayOfMonth: int64(dayOfMonth), NextRunDate: nextRunDate,
+		Frequency: cadence.Frequency, IntervalCount: int64(cadence.IntervalCount), IntervalUnit: cadence.IntervalUnit,
+		DayOfMonth: int64(dayOfMonth), NextRunDate: nextRunDate,
 		Active: 1, CreatedBy: caller.ID, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -359,7 +360,7 @@ func recordCreateExpenseAuditsTx(
 		if _, err := recordActivityLog(ctx, q, sqlc.CreateActivityLogParams{
 			ID: db.NewID(), GroupID: groupID, EntityType: "recurring", EntityID: createdRule.ID,
 			Action: "recurring_created", ActorUserID: caller.ID,
-			Summary:    fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, formattedAmt, createdRule.Frequency),
+			Summary:    fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, title, formattedAmt, recurringRuleCadence(*createdRule).ActivityPhrase()),
 			BeforeJson: sql.NullString{}, AfterJson: sql.NullString{String: marshalJSONString(recurringAudit, "{}"), Valid: true},
 			CreatedAt: now,
 		}); err != nil {

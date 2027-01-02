@@ -18,7 +18,7 @@ WHERE id = ?3
   AND group_id = ?4
   AND active = 1
   AND next_run_date = ?5
-RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit
 `
 
 type AdvanceRecurringRuleNextRunParams struct {
@@ -58,6 +58,8 @@ func (q *Queries) AdvanceRecurringRuleNextRun(ctx context.Context, arg AdvanceRe
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }
@@ -100,11 +102,11 @@ func (q *Queries) CountGroupRecurringRuleInstances(ctx context.Context, groupID 
 const createRecurringRule = `-- name: CreateRecurringRule :one
 INSERT INTO recurring_rules (
     id, group_id, payee, description, icon, category, tags_json, amount_minor, currency,
-    paid_by_user_id, split_mode, split_config_json, frequency, day_of_month, next_run_date,
-    active, created_by, created_at, updated_at
+    paid_by_user_id, split_mode, split_config_json, frequency, interval_count, interval_unit,
+    day_of_month, next_run_date, active, created_by, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit
 `
 
 type CreateRecurringRuleParams struct {
@@ -121,6 +123,8 @@ type CreateRecurringRuleParams struct {
 	SplitMode       string `json:"split_mode"`
 	SplitConfigJson string `json:"split_config_json"`
 	Frequency       string `json:"frequency"`
+	IntervalCount   int64  `json:"interval_count"`
+	IntervalUnit    string `json:"interval_unit"`
 	DayOfMonth      int64  `json:"day_of_month"`
 	NextRunDate     string `json:"next_run_date"`
 	Active          int64  `json:"active"`
@@ -144,6 +148,8 @@ func (q *Queries) CreateRecurringRule(ctx context.Context, arg CreateRecurringRu
 		arg.SplitMode,
 		arg.SplitConfigJson,
 		arg.Frequency,
+		arg.IntervalCount,
+		arg.IntervalUnit,
 		arg.DayOfMonth,
 		arg.NextRunDate,
 		arg.Active,
@@ -172,6 +178,8 @@ func (q *Queries) CreateRecurringRule(ctx context.Context, arg CreateRecurringRu
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }
@@ -181,7 +189,7 @@ UPDATE recurring_rules
 SET active = 0,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND active = 1
-RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit
 `
 
 type DeactivateRecurringRuleParams struct {
@@ -213,12 +221,14 @@ func (q *Queries) DeactivateRecurringRule(ctx context.Context, arg DeactivateRec
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }
 
 const getRecurringRuleInGroup = `-- name: GetRecurringRuleInGroup :one
-SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit FROM recurring_rules
 WHERE id = ? AND group_id = ?
 `
 
@@ -250,12 +260,14 @@ func (q *Queries) GetRecurringRuleInGroup(ctx context.Context, arg GetRecurringR
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }
 
 const listDueRecurringRules = `-- name: ListDueRecurringRules :many
-SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit FROM recurring_rules
 WHERE group_id = ? AND active = 1 AND next_run_date <= ?
 ORDER BY next_run_date ASC, created_at ASC, rowid ASC
 `
@@ -294,6 +306,8 @@ func (q *Queries) ListDueRecurringRules(ctx context.Context, arg ListDueRecurrin
 			&i.Category,
 			&i.Payee,
 			&i.Frequency,
+			&i.IntervalCount,
+			&i.IntervalUnit,
 		); err != nil {
 			return nil, err
 		}
@@ -309,7 +323,7 @@ func (q *Queries) ListDueRecurringRules(ctx context.Context, arg ListDueRecurrin
 }
 
 const listGroupRecurringRules = `-- name: ListGroupRecurringRules :many
-SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency FROM recurring_rules
+SELECT id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit FROM recurring_rules
 WHERE group_id = ?
 ORDER BY active DESC, next_run_date ASC, created_at ASC, rowid ASC
 `
@@ -343,6 +357,8 @@ func (q *Queries) ListGroupRecurringRules(ctx context.Context, groupID string) (
 			&i.Category,
 			&i.Payee,
 			&i.Frequency,
+			&i.IntervalCount,
+			&i.IntervalUnit,
 		); err != nil {
 			return nil, err
 		}
@@ -427,7 +443,7 @@ SET active = 1,
     amount_minor = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ? AND active = 0
-RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit
 `
 
 type ReactivateRecurringRuleParams struct {
@@ -469,6 +485,8 @@ func (q *Queries) ReactivateRecurringRule(ctx context.Context, arg ReactivateRec
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }
@@ -486,11 +504,13 @@ SET payee = ?,
     split_mode = ?,
     split_config_json = ?,
     frequency = ?,
+    interval_count = ?,
+    interval_unit = ?,
     day_of_month = ?,
     next_run_date = ?,
     updated_at = ?
 WHERE id = ? AND group_id = ?
-RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency
+RETURNING id, group_id, description, icon, tags_json, amount_minor, currency, paid_by_user_id, split_mode, split_config_json, day_of_month, next_run_date, active, created_by, created_at, updated_at, category, payee, frequency, interval_count, interval_unit
 `
 
 type UpdateRecurringRuleParams struct {
@@ -505,6 +525,8 @@ type UpdateRecurringRuleParams struct {
 	SplitMode       string `json:"split_mode"`
 	SplitConfigJson string `json:"split_config_json"`
 	Frequency       string `json:"frequency"`
+	IntervalCount   int64  `json:"interval_count"`
+	IntervalUnit    string `json:"interval_unit"`
 	DayOfMonth      int64  `json:"day_of_month"`
 	NextRunDate     string `json:"next_run_date"`
 	UpdatedAt       string `json:"updated_at"`
@@ -525,6 +547,8 @@ func (q *Queries) UpdateRecurringRule(ctx context.Context, arg UpdateRecurringRu
 		arg.SplitMode,
 		arg.SplitConfigJson,
 		arg.Frequency,
+		arg.IntervalCount,
+		arg.IntervalUnit,
 		arg.DayOfMonth,
 		arg.NextRunDate,
 		arg.UpdatedAt,
@@ -552,6 +576,8 @@ func (q *Queries) UpdateRecurringRule(ctx context.Context, arg UpdateRecurringRu
 		&i.Category,
 		&i.Payee,
 		&i.Frequency,
+		&i.IntervalCount,
+		&i.IntervalUnit,
 	)
 	return i, err
 }

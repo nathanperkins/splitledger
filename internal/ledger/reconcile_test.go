@@ -644,23 +644,50 @@ func TestMatchRecurringRuleHintsCadencePrecision(t *testing.T) {
 			Active:      true,
 		},
 		{
-			RuleID:      "biweekly-mon",
-			Payee:       "Lawn Care",
-			AmountMinor: 6000,
-			Currency:    "USD",
-			Frequency:   RecurringFrequencyBiweekly,
-			NextRunDate: "2026-12-07", // Monday
-			Active:      true,
+			RuleID:        "biweekly-mon",
+			Payee:         "Lawn Care",
+			AmountMinor:   6000,
+			Currency:      "USD",
+			Frequency:     RecurringFrequencyCustom,
+			IntervalCount: 2,
+			IntervalUnit:  RecurringIntervalUnitWeeks,
+			NextRunDate:   "2026-12-07", // Monday
+			Active:        true,
 		},
 		{
-			RuleID:      "quarterly-15",
-			Payee:       "Water Utility",
-			AmountMinor: 9000,
-			Currency:    "USD",
-			Frequency:   RecurringFrequencyQuarterly,
-			DayOfMonth:  15,
-			NextRunDate: "2026-12-15",
-			Active:      true,
+			RuleID:        "quarterly-15",
+			Payee:         "Water Utility",
+			AmountMinor:   9000,
+			Currency:      "USD",
+			Frequency:     RecurringFrequencyCustom,
+			IntervalCount: 3,
+			IntervalUnit:  RecurringIntervalUnitMonths,
+			DayOfMonth:    15,
+			NextRunDate:   "2026-12-15",
+			Active:        true,
+		},
+		{
+			RuleID:        "semiannual-ins",
+			Payee:         "Goose Insurance",
+			AmountMinor:   245868,
+			Currency:      "USD",
+			Frequency:     RecurringFrequencyCustom,
+			IntervalCount: 6,
+			IntervalUnit:  RecurringIntervalUnitMonths,
+			DayOfMonth:    15,
+			NextRunDate:   "2026-11-15",
+			Active:        true,
+		},
+		{
+			RuleID:        "every-10-days",
+			Payee:         "Filter Refill",
+			AmountMinor:   1500,
+			Currency:      "USD",
+			Frequency:     RecurringFrequencyCustom,
+			IntervalCount: 10,
+			IntervalUnit:  RecurringIntervalUnitDays,
+			NextRunDate:   "2026-12-01",
+			Active:        true,
 		},
 		{
 			RuleID:      "yearly-leap",
@@ -671,6 +698,18 @@ func TestMatchRecurringRuleHintsCadencePrecision(t *testing.T) {
 			DayOfMonth:  29,
 			NextRunDate: "2024-02-29",
 			Active:      true,
+		},
+		{
+			RuleID:        "biennial-cert",
+			Payee:         "Cert Renewal",
+			AmountMinor:   5000,
+			Currency:      "USD",
+			Frequency:     RecurringFrequencyCustom,
+			IntervalCount: 2,
+			IntervalUnit:  RecurringIntervalUnitYears,
+			DayOfMonth:    10,
+			NextRunDate:   "2024-05-10",
+			Active:        true,
 		},
 	}
 
@@ -687,8 +726,8 @@ func TestMatchRecurringRuleHintsCadencePrecision(t *testing.T) {
 	}
 	if got := MatchRecurringRuleHints(ReconcileCandidate{
 		Payee: "Lawn Care", ExpenseDate: "2027-01-04", AmountMinor: 6000, Currency: "USD", GroupCurrency: "USD",
-	}, rules, 3); len(got) != 1 || got[0].RuleID != "biweekly-mon" {
-		t.Fatalf("biweekly on-week (28d) expected match, got %+v", got)
+	}, rules, 3); len(got) != 1 || got[0].RuleID != "biweekly-mon" || got[0].Frequency != RecurringFrequencyCustom || got[0].IntervalCount != 2 || got[0].IntervalUnit != RecurringIntervalUnitWeeks {
+		t.Fatalf("biweekly on-week (28d) expected match with cadence metadata, got %+v", got)
 	}
 
 	// Quarterly off-month (Jan 15) must NOT match; on-month (Sep 15 / Mar 15) matches.
@@ -708,6 +747,30 @@ func TestMatchRecurringRuleHintsCadencePrecision(t *testing.T) {
 		t.Fatalf("quarterly on-month (+3m) expected match, got %+v", got)
 	}
 
+	// Semi-annual (6 months): matches +6m (2027-05-15) and -6m (2026-05-15), not +3m (2027-02-15).
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Goose Insurance", ExpenseDate: "2027-05-15", AmountMinor: 245868, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 1 || got[0].RuleID != "semiannual-ins" || got[0].IntervalCount != 6 || got[0].IntervalUnit != RecurringIntervalUnitMonths {
+		t.Fatalf("semiannual (+6m) expected match, got %+v", got)
+	}
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Goose Insurance", ExpenseDate: "2027-02-15", AmountMinor: 245868, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 0 {
+		t.Fatalf("semiannual (+3m) must not match, got %+v", got)
+	}
+
+	// Custom 10-day interval: matches +20d, not +15d.
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Filter Refill", ExpenseDate: "2026-12-21", AmountMinor: 1500, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 1 || got[0].RuleID != "every-10-days" {
+		t.Fatalf("10-day (+20d) expected match, got %+v", got)
+	}
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Filter Refill", ExpenseDate: "2026-12-16", AmountMinor: 1500, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 0 {
+		t.Fatalf("10-day (+15d) must not match, got %+v", got)
+	}
+
 	// Yearly leap-day anchor 29 matches Feb 28 in non-leap year 2026 and does NOT match Mar 29.
 	if got := MatchRecurringRuleHints(ReconcileCandidate{
 		Payee: "Domain Renewal", ExpenseDate: "2026-02-28", AmountMinor: 1200, Currency: "USD", GroupCurrency: "USD",
@@ -718,6 +781,18 @@ func TestMatchRecurringRuleHintsCadencePrecision(t *testing.T) {
 		Payee: "Domain Renewal", ExpenseDate: "2026-03-29", AmountMinor: 1200, Currency: "USD", GroupCurrency: "USD",
 	}, rules, 3); len(got) != 0 {
 		t.Fatalf("yearly wrong month must not match, got %+v", got)
+	}
+
+	// Custom 2-year interval: matches 2026-05-10, not 2025-05-10.
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Cert Renewal", ExpenseDate: "2026-05-10", AmountMinor: 5000, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 1 || got[0].RuleID != "biennial-cert" {
+		t.Fatalf("2-year on-cycle expected match, got %+v", got)
+	}
+	if got := MatchRecurringRuleHints(ReconcileCandidate{
+		Payee: "Cert Renewal", ExpenseDate: "2025-05-10", AmountMinor: 5000, Currency: "USD", GroupCurrency: "USD",
+	}, rules, 3); len(got) != 0 {
+		t.Fatalf("2-year off-cycle must not match, got %+v", got)
 	}
 }
 

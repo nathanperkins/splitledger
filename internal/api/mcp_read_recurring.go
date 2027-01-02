@@ -129,6 +129,8 @@ func (s *server) mcpListRecurringBills(ctx context.Context, _ *mcp.CallToolReque
 				"paid_by_name":             dto.PaidByName,
 				"split_mode":               dto.SplitMode,
 				"frequency":                dto.Frequency,
+				"interval_count":           dto.IntervalCount,
+				"interval_unit":            dto.IntervalUnit,
 				"day_of_month":             dto.DayOfMonth,
 				"next_run_date":            dto.NextRunDate,
 				"is_due":                   dto.IsDue,
@@ -222,7 +224,7 @@ func buildMCPRecurringUpcomingSchedule(activeRules []RecurringRuleDTO, asOf, gro
 				amountFormatted: formatMCPMoney(dto.AmountMinor, curr),
 				isDue:           cur <= asOf,
 			})
-			next, err := ledger.AdvanceRecurringDate(cur, dto.DayOfMonth, dto.Frequency)
+			next, err := ledger.AdvanceRecurringCadenceDate(cur, dto.DayOfMonth, ledger.NormalizeRecurringCadenceOrDefault(dto.Frequency, dto.IntervalCount, dto.IntervalUnit))
 			if err != nil || next <= cur {
 				break
 			}

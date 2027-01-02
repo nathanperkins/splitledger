@@ -1,4 +1,5 @@
 import { buildCategoryIconsMap } from '../lib/categories.ts';
+import { normalizeRecurringCadence } from '../lib/recurring.ts';
 import type {
   ImportDraftDTO,
   ImportDraftRowDTO,
@@ -149,10 +150,16 @@ export const normSettlementDetail = (
   },
 });
 
-export const normRecurringRule = (raw: RawRecurringRuleDTO): RecurringRuleDTO => ({
-  ...raw,
-  tags: raw.tags ?? [],
-});
+export const normRecurringRule = (raw: RawRecurringRuleDTO): RecurringRuleDTO => {
+  const cad = normalizeRecurringCadence(raw.frequency, raw.interval_count, raw.interval_unit);
+  return {
+    ...raw,
+    frequency: cad.frequency,
+    interval_count: cad.intervalCount,
+    interval_unit: cad.intervalUnit,
+    tags: raw.tags ?? [],
+  };
+};
 
 export const normLedger = (raw: RawLedgerResponse): LedgerResponse => ({
   ...raw,

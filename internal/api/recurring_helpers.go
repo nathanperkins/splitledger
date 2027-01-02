@@ -55,6 +55,10 @@ func parseRecurringSplitConfigJSON(raw string) RecurringSplitConfigDTO {
 	return cfg
 }
 
+func recurringRuleCadence(r sqlc.RecurringRule) ledger.RecurringCadence {
+	return ledger.NormalizeRecurringCadenceOrDefault(r.Frequency, int(r.IntervalCount), r.IntervalUnit)
+}
+
 func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asOf string) RecurringRuleDTO {
 	active := r.Active == 1
 	isDue := active && asOf != "" && r.NextRunDate <= asOf
@@ -62,32 +66,76 @@ func recurringRuleToDTO(r sqlc.RecurringRule, memberNames map[string]string, asO
 	if cat == "" {
 		cat = ledger.DefaultFallbackCategory
 	}
-	freq, err := ledger.ValidateRecurringFrequency(r.Frequency)
-	if err != nil {
-		freq = ledger.RecurringFrequencyMonthly
-	}
+	cad := recurringRuleCadence(r)
 	return RecurringRuleDTO{
-		ID:           r.ID,
-		GroupID:      r.GroupID,
-		Payee:        r.Payee,
-		Description:  r.Description,
-		Icon:         r.Icon,
-		Category:     cat,
-		Tags:         parseTagsJSON(r.TagsJson),
-		AmountMinor:  r.AmountMinor,
-		Currency:     r.Currency,
-		PaidByUserID: r.PaidByUserID,
-		PaidByName:   memberNames[r.PaidByUserID],
-		SplitMode:    r.SplitMode,
-		SplitConfig:  parseRecurringSplitConfigJSON(r.SplitConfigJson),
-		Frequency:    freq,
-		DayOfMonth:   int(r.DayOfMonth),
-		NextRunDate:  r.NextRunDate,
-		Active:       active,
-		IsDue:        isDue,
-		CreatedBy:    r.CreatedBy,
-		CreatedAt:    r.CreatedAt,
-		UpdatedAt:    r.UpdatedAt,
+		ID: r.ID, GroupID: r.GroupID, Payee: r.Payee, Description: r.Description,
+		Icon: r.Icon, Category: cat, Tags: parseTagsJSON(r.TagsJson),
+		AmountMinor: r.AmountMinor, Currency: r.Currency,
+		PaidByUserID: r.PaidByUserID, PaidByName: memberNames[r.PaidByUserID],
+		SplitMode: r.SplitMode, SplitConfig: parseRecurringSplitConfigJSON(r.SplitConfigJson),
+		Frequency: cad.Frequency, IntervalCount: cad.IntervalCount, IntervalUnit: cad.IntervalUnit,
+		DayOfMonth: int(r.DayOfMonth), NextRunDate: r.NextRunDate,
+		Active: active, IsDue: isDue,
+		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+}
+
+func mcpRecurringSplitModeSchema(desc string) map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"default", "equal", "exact", "percent", "shares", "personal"}, "description": desc}
+}
+
+func mcpRecurringFrequencySchema(desc string) map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"weekly", "monthly", "yearly", "custom"}, "description": desc}
+}
+
+func mcpRecurringIntervalCountSchema(desc string) map[string]any {
+	return map[string]any{"type": "integer", "minimum": 1, "maximum": ledger.MaxRecurringIntervalDays, "description": desc}
+}
+
+func mcpRecurringIntervalUnitSchema(desc string) map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"days", "weeks", "months", "years"}, "description": desc}
+}
+
+func (s *server) formatMCPRecurringRule(rule RecurringRuleDTO, categoryIcons map[string]string) map[string]any {
+	status := "upcoming"
+	if !rule.Active {
+		status = "stopped"
+	} else if rule.IsDue {
+		status = "due"
+	}
+	tags := rule.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return map[string]any{
+		"id":               rule.ID,
+		"group_id":         rule.GroupID,
+		"payee":            rule.Payee,
+		"description":      rule.Description,
+		"icon":             rule.Icon,
+		"resolved_icon":    ledger.ResolveCategoryIcon(rule.Icon, rule.Category, categoryIcons),
+		"category":         rule.Category,
+		"tags":             tags,
+		"amount_minor":     rule.AmountMinor,
+		"currency":         rule.Currency,
+		"amount_formatted": formatMCPMoney(rule.AmountMinor, rule.Currency),
+		"paid_by_user_id":  rule.PaidByUserID,
+		"paid_by_name":     rule.PaidByName,
+		"split_mode":       rule.SplitMode,
+		"split_config":     rule.SplitConfig,
+		"frequency":        rule.Frequency,
+		"interval_count":   rule.IntervalCount,
+		"interval_unit":    rule.IntervalUnit,
+		"day_of_month":     rule.DayOfMonth,
+		"next_run_date":    rule.NextRunDate,
+		"active":           rule.Active,
+		"is_due":           rule.IsDue,
+		"status":           status,
+		"instance_count":   rule.InstanceCount,
+		"created_by":       rule.CreatedBy,
+		"created_at":       rule.CreatedAt,
+		"updated_at":       rule.UpdatedAt,
+		"url":              mcpRecurringRuleURL(s.publicURL, rule.GroupID, rule.ID),
 	}
 }
 
@@ -180,12 +228,6 @@ func loadRecurringInstanceCountsTx(ctx context.Context, q *sqlc.Queries, groupID
 		}
 	}
 	return counts, nil
-}
-
-func isAnchoredRecurringFrequency(freq string) bool {
-	return freq == ledger.RecurringFrequencyMonthly ||
-		freq == ledger.RecurringFrequencyQuarterly ||
-		freq == ledger.RecurringFrequencyYearly
 }
 
 func computeRecurringStats(instances []RecurringInstanceDTO) RecurringStatsDTO {
