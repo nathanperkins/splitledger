@@ -8,6 +8,7 @@ import {
   formatRecurringListCadenceMeta,
   groupRecurringByCadence,
   hasTooManyDecimals,
+  matchesRecurringSearch,
   nextRecurringDueDate,
   normalizeRecurringCadence,
   validateCustomIntervalCount,
@@ -119,18 +120,12 @@ describe('cadence formatting helpers', () => {
     assert.equal(formatFrequencyBadge('custom', 1, 'days'), 'Daily');
     assert.equal(formatFrequencyBadge('custom', 1, 'months'), 'Monthly');
 
-    assert.equal(
-      formatRecurringListCadenceMeta('custom', 15, '2027-01-15', 6, 'months'),
-      'Every 6 months · Day 15',
-    );
+    assert.equal(formatRecurringListCadenceMeta('custom', 15, '2027-01-15', 6, 'months'), 'Day 15');
     assert.equal(
       formatRecurringListCadenceMeta('custom', 15, '2027-01-15', 2, 'weeks'),
       'Every other Friday',
     );
-    assert.equal(
-      formatRecurringListCadenceMeta('custom', 15, '2027-01-15', 10, 'days'),
-      'Every 10 days',
-    );
+    assert.equal(formatRecurringListCadenceMeta('custom', 15, '2027-01-15', 10, 'days'), '');
     assert.equal(
       formatRecurringListCadenceMeta('monthly', 15, '2027-01-15', 1, 'months'),
       'Day 15',
@@ -163,12 +158,35 @@ describe('groupRecurringByCadence', () => {
     assert.deepEqual(groupRecurringByCadence([]), []);
   });
 
-  it('orders presets (weekly, monthly, yearly) then custom', () => {
+  it('groups by exact cadence and orders shortest-to-longest with presets interleaved', () => {
     const rules: TestRule[] = [
-      { id: 'r-yearly', frequency: 'yearly', amount_minor: 12000, payee: 'Domain' },
-      { id: 'r-monthly', frequency: 'monthly', amount_minor: 5000, payee: 'Internet' },
       {
-        id: 'r-semiannual',
+        id: 'r-2y',
+        frequency: 'custom',
+        interval_count: 2,
+        interval_unit: 'years',
+        amount_minor: 5000,
+        payee: 'SSL',
+      },
+      {
+        id: 'r-12m',
+        frequency: 'custom',
+        interval_count: 12,
+        interval_unit: 'months',
+        amount_minor: 8000,
+        payee: 'Annual12m',
+      },
+      { id: 'r-yearly', frequency: 'yearly', amount_minor: 12000, payee: 'Domain' },
+      {
+        id: 'r-6m-low',
+        frequency: 'custom',
+        interval_count: 6,
+        interval_unit: 'months',
+        amount_minor: 12000,
+        payee: 'Umbrella',
+      },
+      {
+        id: 'r-6m-high',
         frequency: 'custom',
         interval_count: 6,
         interval_unit: 'months',
@@ -176,26 +194,54 @@ describe('groupRecurringByCadence', () => {
         payee: 'Goose Insurance',
       },
       { id: 'r-quarterly', frequency: 'quarterly', amount_minor: 9000, payee: 'Water' },
+      { id: 'r-monthly', frequency: 'monthly', amount_minor: 5000, payee: 'Internet' },
       { id: 'r-biweekly', frequency: 'biweekly', amount_minor: 3500, payee: 'Lawn' },
+      {
+        id: 'r-7d',
+        frequency: 'custom',
+        interval_count: 7,
+        interval_unit: 'days',
+        amount_minor: 2000,
+        payee: 'SevenDay',
+      },
       { id: 'r-weekly', frequency: 'weekly', amount_minor: 2250, payee: 'Trash' },
+      {
+        id: 'r-3d',
+        frequency: 'custom',
+        interval_count: 3,
+        interval_unit: 'days',
+        amount_minor: 1800,
+        payee: 'Pool',
+      },
+      {
+        id: 'r-daily',
+        frequency: 'custom',
+        interval_count: 1,
+        interval_unit: 'days',
+        amount_minor: 500,
+        payee: 'Coffee',
+      },
     ];
 
     const groups = groupRecurringByCadence(rules);
     assert.deepEqual(
       groups.map((g) => ({
-        frequency: g.frequency,
+        key: g.key,
         label: g.label,
         ids: g.items.map((item) => item.id),
       })),
       [
-        { frequency: 'weekly', label: 'Weekly', ids: ['r-weekly'] },
-        { frequency: 'monthly', label: 'Monthly', ids: ['r-monthly'] },
-        { frequency: 'yearly', label: 'Yearly', ids: ['r-yearly'] },
-        {
-          frequency: 'custom',
-          label: 'Custom',
-          ids: ['r-semiannual', 'r-quarterly', 'r-biweekly'],
-        },
+        { key: 'custom-1-days', label: 'Daily', ids: ['r-daily'] },
+        { key: 'custom-3-days', label: 'Every 3 days', ids: ['r-3d'] },
+        { key: 'weekly', label: 'Weekly', ids: ['r-weekly'] },
+        { key: 'custom-7-days', label: 'Every 7 days', ids: ['r-7d'] },
+        { key: 'custom-2-weeks', label: 'Every 2 weeks', ids: ['r-biweekly'] },
+        { key: 'monthly', label: 'Monthly', ids: ['r-monthly'] },
+        { key: 'custom-3-months', label: 'Every 3 months', ids: ['r-quarterly'] },
+        { key: 'custom-6-months', label: 'Every 6 months', ids: ['r-6m-high', 'r-6m-low'] },
+        { key: 'yearly', label: 'Yearly', ids: ['r-yearly'] },
+        { key: 'custom-12-months', label: 'Every 12 months', ids: ['r-12m'] },
+        { key: 'custom-2-years', label: 'Every 2 years', ids: ['r-2y'] },
       ],
     );
   });
@@ -216,16 +262,21 @@ describe('groupRecurringByCadence', () => {
         interval_unit: 'months',
         amount_minor: 5000,
       },
+      {
+        id: 'm2',
+        frequency: 'monthly',
+        amount_minor: 9000,
+      },
       { id: 'w1', frequency: 'weekly', amount_minor: 2000 },
     ];
 
     const groups = groupRecurringByCadence(rules);
     assert.deepEqual(
-      groups.map((g) => ({ frequency: g.frequency, ids: g.items.map((i) => i.id) })),
+      groups.map((g) => ({ key: g.key, ids: g.items.map((i) => i.id) })),
       [
-        { frequency: 'weekly', ids: ['w1'] },
-        { frequency: 'monthly', ids: ['m1'] },
-        { frequency: 'custom', ids: ['q1'] },
+        { key: 'weekly', ids: ['w1'] },
+        { key: 'monthly', ids: ['m2', 'm1'] },
+        { key: 'custom-3-months', ids: ['q1'] },
       ],
     );
   });
@@ -384,5 +435,128 @@ describe('hasTooManyDecimals', () => {
     assert.equal(hasTooManyDecimals('$12.34', 'USD'), false);
     assert.equal(hasTooManyDecimals('12.', 'USD'), false);
     assert.equal(hasTooManyDecimals('1.2.3', 'USD'), false);
+  });
+});
+
+describe('matchesRecurringSearch', () => {
+  const goose = {
+    payee: 'Goose Insurance',
+    description: 'Six-month auto policy',
+    category: 'Housing',
+    tags: ['auto', 'insurance'],
+    paid_by_name: 'Alex',
+    amount_minor: 245868,
+    frequency: 'custom',
+    interval_count: 6,
+    interval_unit: 'months',
+    day_of_month: 15,
+    next_run_date: '2027-06-15',
+  };
+
+  it('returns true for blank or whitespace queries', () => {
+    assert.equal(matchesRecurringSearch(goose, ''), true);
+    assert.equal(matchesRecurringSearch(goose, '   '), true);
+  });
+
+  it('matches payee, description, category, tags with or without #, and payer', () => {
+    assert.equal(matchesRecurringSearch(goose, 'goose'), true);
+    assert.equal(matchesRecurringSearch(goose, 'AUTO POLICY'), true);
+    assert.equal(matchesRecurringSearch(goose, 'housing'), true);
+    assert.equal(matchesRecurringSearch(goose, 'insurance'), true);
+    assert.equal(matchesRecurringSearch(goose, '#auto'), true);
+    assert.equal(matchesRecurringSearch(goose, 'alex'), true);
+    assert.equal(matchesRecurringSearch(goose, 'sam'), false);
+  });
+
+  it('matches formatted, comma-stripped, raw decimal, and JPY amounts', () => {
+    assert.equal(matchesRecurringSearch(goose, '$2,458.68'), true);
+    assert.equal(matchesRecurringSearch(goose, '$2458.68'), true);
+    assert.equal(matchesRecurringSearch(goose, '2458.68'), true);
+    assert.equal(matchesRecurringSearch(goose, '999.99'), false);
+
+    const jpyRule = {
+      payee: 'Tokyo Rent',
+      amount_minor: 180000,
+      frequency: 'monthly',
+      day_of_month: 1,
+    };
+    assert.equal(matchesRecurringSearch(jpyRule, '¥180,000', 'JPY'), true);
+    assert.equal(matchesRecurringSearch(jpyRule, '180000', 'JPY'), true);
+  });
+
+  it('matches cadence badges, adjectives, day of month, and weekday labels', () => {
+    assert.equal(matchesRecurringSearch(goose, '6 months'), true);
+    assert.equal(matchesRecurringSearch(goose, 'semi-annual'), true);
+    assert.equal(matchesRecurringSearch(goose, 'day 15'), true);
+
+    const lawn = {
+      payee: 'Lawn Crew',
+      amount_minor: 6500,
+      frequency: 'custom',
+      interval_count: 2,
+      interval_unit: 'weeks',
+      next_run_date: '2027-01-15',
+    };
+    assert.equal(matchesRecurringSearch(lawn, 'biweekly'), true);
+    assert.equal(matchesRecurringSearch(lawn, 'every 2 weeks'), true);
+    assert.equal(matchesRecurringSearch(lawn, 'every other friday'), true);
+
+    const water = {
+      payee: 'Water',
+      amount_minor: 12000,
+      frequency: 'custom',
+      interval_count: 3,
+      interval_unit: 'months',
+      day_of_month: 1,
+    };
+    assert.equal(matchesRecurringSearch(water, 'quarterly'), true);
+    assert.equal(matchesRecurringSearch(water, 'every 3 months'), true);
+
+    const dailyWithDayOfMonth = {
+      payee: 'Espresso',
+      amount_minor: 450,
+      frequency: 'custom',
+      interval_count: 1,
+      interval_unit: 'days',
+      day_of_month: 15,
+    };
+    assert.equal(matchesRecurringSearch(dailyWithDayOfMonth, 'daily'), true);
+    assert.equal(matchesRecurringSearch(dailyWithDayOfMonth, 'every day'), true);
+    assert.equal(matchesRecurringSearch(dailyWithDayOfMonth, 'day 15'), false);
+
+    assert.equal(formatRecurringListCadenceMeta('custom', 15, '', 2, 'weeks'), '');
+    assert.deepEqual(
+      groupRecurringByCadence([
+        {
+          id: 'w2',
+          frequency: 'custom',
+          interval_count: 2,
+          interval_unit: 'weeks',
+          amount_minor: 100,
+        },
+        {
+          id: 'd14',
+          frequency: 'custom',
+          interval_count: 14,
+          interval_unit: 'days',
+          amount_minor: 100,
+        },
+        {
+          id: 'y2',
+          frequency: 'custom',
+          interval_count: 2,
+          interval_unit: 'years',
+          amount_minor: 100,
+        },
+        {
+          id: 'm24',
+          frequency: 'custom',
+          interval_count: 24,
+          interval_unit: 'months',
+          amount_minor: 100,
+        },
+      ]).map((g) => g.key),
+      ['custom-14-days', 'custom-2-weeks', 'custom-24-months', 'custom-2-years'],
+    );
   });
 });
