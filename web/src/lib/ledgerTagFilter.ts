@@ -2,7 +2,7 @@ export const TAG_SEARCH_THRESHOLD = 10;
 
 export function getEffectiveLedgerTags(
   availableTags: readonly string[],
-  activeTag: string,
+  activeTags: string | readonly string[],
 ): string[] {
   const seen = new Set<string>();
   for (const raw of availableTags) {
@@ -11,9 +11,12 @@ export function getEffectiveLedgerTags(
       seen.add(trimmed);
     }
   }
-  const normalizedActive = activeTag.trim();
-  if (normalizedActive && normalizedActive !== 'all') {
-    seen.add(normalizedActive);
+  const activeList = typeof activeTags === 'string' ? [activeTags] : activeTags;
+  for (const raw of activeList) {
+    const trimmed = raw.trim();
+    if (trimmed && trimmed !== 'all') {
+      seen.add(trimmed);
+    }
   }
   return Array.from(seen).sort();
 }

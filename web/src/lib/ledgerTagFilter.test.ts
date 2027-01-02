@@ -33,6 +33,14 @@ describe('getEffectiveLedgerTags', () => {
     assert.deepEqual(getEffectiveLedgerTags([], ' all '), []);
     assert.deepEqual(getEffectiveLedgerTags([], '   '), []);
   });
+
+  it('accepts an array of activeTags and merges/deduplicates them with availableTags', () => {
+    assert.deepEqual(
+      getEffectiveLedgerTags(['groceries', 'coffee'], ['archived-trip', ' coffee ', 'all', '']),
+      ['archived-trip', 'coffee', 'groceries'],
+    );
+    assert.deepEqual(getEffectiveLedgerTags([], []), []);
+  });
 });
 
 describe('filterLedgerTags', () => {

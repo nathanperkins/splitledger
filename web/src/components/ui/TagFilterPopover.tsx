@@ -10,30 +10,38 @@ import { useAnchoredPopover } from '../ledger/useAnchoredPopover';
 const TAG_PANEL_WIDTH = 300;
 const TAG_ESTIMATED_PANEL_HEIGHT = 320;
 
-interface SpendingTagFilterControlProps {
+export interface TagFilterPopoverProps {
   groupId: string | null;
   displayedTags: string[];
   activeTags: string[];
   activeUntagged: boolean;
-  showUntaggedChip: boolean;
+  showUntaggedOption: boolean;
   onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
   onClearTagFilter: () => void;
+  controlClassName?: string;
+  triggerClassName?: string;
+  groupAriaLabel?: string;
+  clearFocusFallbackId?: string;
 }
 
-export function SpendingTagFilterControl({
+export function TagFilterPopover({
   groupId,
   displayedTags,
   activeTags,
   activeUntagged,
-  showUntaggedChip,
+  showUntaggedOption,
   onChangeTags,
   onSelectUntagged,
   onClearTagFilter,
-}: SpendingTagFilterControlProps) {
+  controlClassName = 'spending-tag-control',
+  triggerClassName = 'spending-tag-trigger',
+  groupAriaLabel = 'Select tags',
+  clearFocusFallbackId,
+}: TagFilterPopoverProps) {
   const selectedCount = activeTags.length + (activeUntagged ? 1 : 0);
   const hasActiveTag = selectedCount > 0;
-  const totalOptions = displayedTags.length + (showUntaggedChip ? 1 : 0);
+  const totalOptions = displayedTags.length + (showUntaggedOption ? 1 : 0);
   const showSearch = shouldShowLedgerTagSearch(totalOptions);
 
   const [lastGroupId, setLastGroupId] = useState(groupId);
@@ -87,7 +95,7 @@ export function SpendingTagFilterControl({
   const normalizedQuery = activeSearch.replace(/\s+/g, ' ').toLowerCase();
   const filteredTags = showSearch ? filterLedgerTags(displayedTags, tagSearch) : displayedTags;
   const showUntaggedInList =
-    showUntaggedChip &&
+    showUntaggedOption &&
     (normalizedQuery === '' ||
       'no tag'.includes(normalizedQuery) ||
       'untagged'.includes(normalizedQuery));
@@ -108,15 +116,27 @@ export function SpendingTagFilterControl({
 
   const handleClear = () => {
     onClearTagFilter();
+    if (clearFocusFallbackId) {
+      closePopover(false);
+      const trigger = triggerRef.current;
+      requestAnimationFrame(() => {
+        if (trigger?.isConnected) {
+          trigger.focus();
+        } else {
+          document.getElementById(clearFocusFallbackId)?.focus();
+        }
+      });
+      return;
+    }
     closePopover(true);
   };
 
   return (
-    <div className="ledger-tag-control spending-tag-control">
+    <div className={`ledger-tag-control ${controlClassName}`.trim()}>
       <button
         ref={triggerRef}
         type="button"
-        className={`input ledger-filter-trigger spending-tag-trigger${hasActiveTag ? ' is-active' : ''}`}
+        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveTag ? ' is-active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
@@ -176,11 +196,7 @@ export function SpendingTagFilterControl({
               )}
             </div>
           )}
-          <div
-            className="spending-category-checklist"
-            role="group"
-            aria-label="Select spending tags"
-          >
+          <div className="spending-category-checklist" role="group" aria-label={groupAriaLabel}>
             {filteredTags.map((tag) => {
               const checked = isSpendingTagSelected(activeTags, tag);
               return (

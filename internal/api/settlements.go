@@ -205,21 +205,22 @@ type ActivityLogDTO struct {
 }
 
 type getLedgerInput struct {
-	GroupID            string `path:"groupId" doc:"Group identifier"`
-	Q                  string `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
-	Category           string `query:"category" maxLength:"40" doc:"Exact category filter (case-insensitive)"`
-	Tag                string `query:"tag" maxLength:"64" doc:"Exact tag filter"`
-	DateFrom           string `query:"date_from" maxLength:"10" doc:"Optional inclusive start date filter (YYYY-MM-DD)"`
-	DateTo             string `query:"date_to" maxLength:"10" doc:"Optional inclusive end date filter (YYYY-MM-DD)"`
-	View               string `query:"view" maxLength:"32" doc:"Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)"`
-	Limit              int    `query:"limit" doc:"Max entries per page when view=chronological (default 100, max 300)"`
-	Cursor             string `query:"cursor" maxLength:"256" doc:"Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological"`
-	IncludeSettled     bool   `query:"include_settled" doc:"Include settled items beneath checkpoints (always included when view=chronological)"`
-	SettledCyclesLimit int    `query:"settled_cycles_limit" doc:"Max settled cycles per page when include_settled=true (default 5, max 20)"`
-	SettledItemsLimit  int    `query:"settled_items_limit" doc:"Max settled rows per page when include_settled=true (default 100, max 300)"`
-	SettledBeforeSeq   int    `query:"settled_before_seq" doc:"Optional exclusive checkpoint seq cursor to fetch older cycles"`
-	SettledCursor      string `query:"settled_cursor" maxLength:"256" doc:"Optional opaque pagination cursor returned as settled_next_cursor"`
-	AsOf               string `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
+	GroupID            string   `path:"groupId" doc:"Group identifier"`
+	Q                  string   `query:"q" maxLength:"200" doc:"Case-insensitive search query"`
+	Category           []string `query:"category,explode" maxItems:"50" doc:"Optional exact category filter (case-insensitive; repeat for multiple, OR union)"`
+	Tag                []string `query:"tag,explode" maxItems:"50" doc:"Optional exact tag filter (repeat for multiple, OR union; combinable with untagged=true)"`
+	Untagged           bool     `query:"untagged" doc:"When true, include items with no tags; combinable with tag via OR union"`
+	DateFrom           string   `query:"date_from" maxLength:"10" doc:"Optional inclusive start date filter (YYYY-MM-DD)"`
+	DateTo             string   `query:"date_to" maxLength:"10" doc:"Optional inclusive end date filter (YYYY-MM-DD)"`
+	View               string   `query:"view" maxLength:"32" doc:"Ledger ordering mode: grouped (default, split into open cycle and settled checkpoints) or chronological (flat transaction-date DESC across open and settled items)"`
+	Limit              int      `query:"limit" doc:"Max entries per page when view=chronological (default 100, max 300)"`
+	Cursor             string   `query:"cursor" maxLength:"256" doc:"Optional opaque flat date-based pagination cursor returned as chronological_next_cursor when view=chronological"`
+	IncludeSettled     bool     `query:"include_settled" doc:"Include settled items beneath checkpoints (always included when view=chronological)"`
+	SettledCyclesLimit int      `query:"settled_cycles_limit" doc:"Max settled cycles per page when include_settled=true (default 5, max 20)"`
+	SettledItemsLimit  int      `query:"settled_items_limit" doc:"Max settled rows per page when include_settled=true (default 100, max 300)"`
+	SettledBeforeSeq   int      `query:"settled_before_seq" doc:"Optional exclusive checkpoint seq cursor to fetch older cycles"`
+	SettledCursor      string   `query:"settled_cursor" maxLength:"256" doc:"Optional opaque pagination cursor returned as settled_next_cursor"`
+	AsOf               string   `query:"as_of" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for evaluating due recurring bills; defaults to today UTC"`
 }
 
 type getLedgerOutput struct {

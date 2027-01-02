@@ -7,19 +7,7 @@
   flex: 1 1 10rem;
 }
 
-.filter-top-row .ledger-category-select {
-  flex: 0 1 auto;
-  inline-size: auto;
-  max-inline-size: 10.5rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-
-.filter-top-row .ledger-category-select option {
-  background-color: var(--color-surface);
-  color: var(--color-text);
-}
-
+.ledger-category-control,
 .ledger-tag-control {
   position: relative;
   flex: 0 1 auto;
@@ -46,7 +34,6 @@
   cursor: pointer;
 }
 
-.filter-top-row .ledger-category-select.is-active,
 .filter-top-row .ledger-filter-trigger.is-active {
   border-color: var(--color-accent);
   background-color: var(--color-accent-soft);
@@ -378,7 +365,7 @@
     flex: 1 1 100%;
   }
 
-  .filter-top-row .ledger-category-select,
+  .ledger-category-control,
   .ledger-tag-control {
     flex: 1 1 calc(50% - 0.35rem);
     max-inline-size: none;
@@ -412,10 +399,10 @@
 }
 
 @media (pointer: coarse) {
-  .filter-top-row .ledger-category-select,
   .filter-top-row .ledger-filter-trigger,
   .ledger-tag-popover .tag-filter-search,
   .ledger-tag-popover-head .btn-sm,
+  .spending-category-option,
   .ledger-date-preset-btn,
   .ledger-date-mode-btn,
   .ledger-date-input,
@@ -429,7 +416,6 @@
 }
 
 @media (forced-colors: active) {
-  .filter-top-row .ledger-category-select.is-active,
   .filter-top-row .ledger-filter-trigger.is-active,
   .filter-top-row .ledger-filter-trigger[aria-expanded='true'],
   .ledger-date-preset-btn[aria-pressed='true'],

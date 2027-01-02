@@ -171,13 +171,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.get_by_role("button", name="← Back to Ledger").click()
             expect(hobby_card).to_be_visible()
 
-            # 1e. Filter Ledger by Category "Hobbies" and clear back to all.
+            # 1e. Filter Ledger by Category "Hobbies" via unified multi-select popover and clear back to all.
             cat_filter = page.locator("#ledger-category-filter")
-            cat_filter.select_option("Hobbies")
+            cat_filter.click()
+            ledger_cat_popover = page.get_by_role("dialog", name="Filter by category")
+            ledger_cat_popover.get_by_role("checkbox", name="Hobbies").check()
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Watercolor Paint Kit")).to_be_visible()
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Trader Joe's Groceries")).to_have_count(0)
 
-            cat_filter.select_option("all")
+            ledger_cat_popover.get_by_role("button", name="Clear").click()
+            expect(ledger_cat_popover).to_have_count(0)
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Trader Joe's Groceries")).to_be_visible()
             expect(page.locator(".ledger-card:not(.ledger-card-refund)").filter(has_text="Watercolor Paint Kit")).to_be_visible()
 

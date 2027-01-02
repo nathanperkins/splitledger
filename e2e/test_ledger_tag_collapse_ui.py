@@ -206,8 +206,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             # Escape clears non-empty search first without closing, second Escape closes & restores focus.
             tag_search.fill("groc")
             expect(popover.get_by_text("1 of 15", exact=True)).to_be_visible()
-            expect(popover.get_by_role("button", name="#groceries")).to_be_visible()
-            expect(popover.get_by_role("button", name="#all")).to_have_count(0)
+            expect(popover.get_by_role("checkbox", name="#groceries")).to_be_visible()
             tag_search.press("Escape")
             expect(tag_search).to_have_value("")
             expect(tags_trigger).to_have_attribute("aria-expanded", "true")
@@ -215,6 +214,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(popover).to_have_count(0)
             expect(tags_trigger).to_have_attribute("aria-expanded", "false")
             expect(tags_trigger).to_be_focused()
+
+            # Category control is also a unified multi-select checkbox popover.
+            cat_trigger = page.locator("#ledger-category-filter")
+            cat_trigger.click()
+            cat_pop = page.get_by_role("dialog", name="Filter by category")
+            expect(cat_pop).to_be_visible()
+            expect(cat_pop.get_by_role("group", name="Select ledger categories")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(cat_pop).to_have_count(0)
+            expect(cat_trigger).to_be_focused()
 
             # 2. Small group (< 10 tags) omits search input.
             page.goto(small_url, wait_until="networkidle")
@@ -257,7 +266,9 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             assert m_metrics["dateTextLeftGap"] is not None and m_metrics["dateTextLeftGap"] <= 14, (
                 f"Expected Date: All text left-aligned next to icon, got gap {m_metrics['dateTextLeftGap']}"
             )
-            assert m_metrics["tag"]["h"] >= 44, f"Expected >=44px touch target: {m_metrics['tag']}"
+            assert m_metrics["tag"]["h"] >= 44 and m_metrics["cat"]["h"] >= 44, (
+                f"Expected >=44px touch targets: {m_metrics}"
+            )
             assert_no_horizontal_overflow(mpage, "mobile-unified-default")
             maybe_shot(mpage, shot_dir, "after-mobile.png", full_page=False)
 
@@ -267,24 +278,23 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(m_pop).to_be_visible()
             wait_for_animations(mpage, ".ledger-tag-popover")
             _assert_popover_in_viewport(mpage, "mobile-popover")
-            m_group = m_pop.get_by_role("group", name="Filter by tag")
-            m_chips_metrics = m_group.evaluate(
+            m_group = m_pop.get_by_role("group", name="Select ledger tags")
+            m_list_metrics = m_group.evaluate(
                 "el => ({ maxH: getComputedStyle(el).maxBlockSize, overflowY: getComputedStyle(el).overflowY })"
             )
-            assert m_chips_metrics["overflowY"] == "auto" and m_chips_metrics["maxH"] == "208px", (
-                f"Expected bounded scrollable tag tray (208px): {m_chips_metrics}"
+            assert m_list_metrics["overflowY"] == "auto" and m_list_metrics["maxH"] == "256px", (
+                f"Expected bounded scrollable tag checklist (256px): {m_list_metrics}"
             )
             assert_no_horizontal_overflow(mpage, "mobile-tags-popover")
             maybe_shot(mpage, shot_dir, "after-mobile-popover.png", full_page=False)
 
-            # Search '#groc', empty state, select #groceries -> popover auto-closes & trigger turns active.
+            # Search '#groc', empty state, select #groceries -> popover stays open for multi-select & trigger turns active.
             m_search = m_pop.get_by_label("Filter tags")
             m_search.fill("zzzz-no-match")
             expect(m_pop.get_by_role("status").filter(has_text="No tags matching")).to_be_visible()
             m_search.fill("#groc")
             expect(m_pop.get_by_text("1 of 15", exact=True)).to_be_visible()
-            m_group.get_by_role("button", name="#groceries").click()
-            expect(m_pop).to_have_count(0)
+            m_group.get_by_role("checkbox", name="#groceries").check()
             expect(mpage.locator(".balance-amount")).to_have_text("$150.00 owed to you")
             expect(mpage.locator(".ledger-card").filter(has_text="Expense 1")).to_be_visible()
             expect(mpage.locator(".ledger-card").filter(has_text="Expense 5")).to_have_count(0)
@@ -292,9 +302,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(m_active).to_be_visible()
             maybe_shot(mpage, shot_dir, "after-mobile-active.png", full_page=False)
 
-            # Reopen and click Clear -> resets filter & restores focus to All tags trigger.
-            m_active.click()
-            m_pop = mpage.get_by_role("dialog", name="Filter by tag")
+            # Click Clear inside open popover -> resets filter & restores focus to All tags trigger.
             clear_btn = m_pop.get_by_role("button", name="Clear")
             clear_box = clear_btn.bounding_box()
             assert clear_box is not None and clear_box["height"] >= 44, (

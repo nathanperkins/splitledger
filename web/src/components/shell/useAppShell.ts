@@ -584,8 +584,9 @@ export function useAppShell() {
       nav.ledgerView !== 'grouped' ||
       nav.ledgerDateRange.kind !== 'all' ||
       ledgerData.searchQuery.trim() !== '' ||
-      ledgerData.activeCategory !== 'all' ||
-      ledgerData.activeTag !== 'all'
+      ledgerData.activeCategories.length > 0 ||
+      ledgerData.activeTags.length > 0 ||
+      ledgerData.activeUntagged
     ) {
       return;
     }
@@ -598,8 +599,9 @@ export function useAppShell() {
     nav.ledgerView,
     nav.ledgerDateRange.kind,
     ledgerData.searchQuery,
-    ledgerData.activeCategory,
-    ledgerData.activeTag,
+    ledgerData.activeCategories,
+    ledgerData.activeTags,
+    ledgerData.activeUntagged,
   ]);
 
   useEffect(() => {

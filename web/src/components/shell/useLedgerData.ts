@@ -46,10 +46,14 @@ export function useLedgerData({
 }: UseLedgerDataParams) {
   const { dateFrom, dateTo } = resolveLedgerDateRange(ledgerDateRange);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeCategory, setActiveCategory] = useState('all');
+  const [activeCategories, setActiveCategories] = useState<string[]>([]);
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
-  const [activeTag, setActiveTag] = useState('all');
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [activeUntagged, setActiveUntagged] = useState(false);
+  const [hasUntaggedItems, setHasUntaggedItems] = useState(false);
   const [knownTags, setKnownTags] = useState<string[]>([]);
+  const activeCategoriesKey = JSON.stringify(activeCategories.map((c) => c.toLowerCase()).sort());
+  const activeTagsKey = JSON.stringify([...activeTags].sort());
   const [chronologicalLoading, setChronologicalLoading] = useState(false);
   const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
   const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
@@ -105,8 +109,9 @@ export function useLedgerData({
     const ledgerQueryKey = JSON.stringify([
       activeGroupId,
       searchQuery,
-      activeCategory,
-      activeTag,
+      activeCategoriesKey,
+      activeTagsKey,
+      activeUntagged,
       dateFrom ?? '',
       dateTo ?? '',
       ledgerView,
@@ -132,8 +137,9 @@ export function useLedgerData({
             activeGroupId,
             {
               q: searchQuery,
-              category: activeCategory,
-              tag: activeTag,
+              categories: activeCategories,
+              tags: activeTags,
+              untagged: activeUntagged,
               dateFrom,
               dateTo,
               view: isChrono ? 'chronological' : undefined,
@@ -153,6 +159,13 @@ export function useLedgerData({
             }
             setSettledLoading(false);
             setChronologicalLoading(false);
+            const sawUntagged =
+              res.due_recurring.some((r) => r.tags.length === 0) ||
+              res.open_expenses.some((e) => e.tags.length === 0) ||
+              res.settled_items.some((s) => s.tags.length === 0);
+            if (sawUntagged) {
+              setHasUntaggedItems(true);
+            }
             setKnownTags((prev) => {
               const set = new Set(prev);
               for (const r of res.due_recurring) {
@@ -190,12 +203,35 @@ export function useLedgerData({
             if (isNetworkError(err)) {
               const snapshot = loadOfflineSnapshot(currentUserId);
               if (snapshot && snapshot.group.id === activeGroupId) {
+                const snapLedger = snapshot.ledger;
                 setOfflineSnapshotSavedAt(snapshot.savedAt);
                 setGroupDetail(snapshot.group);
-                setLedger(snapshot.ledger);
+                setLedger(snapLedger);
                 setSearchQuery('');
-                setActiveCategory('all');
-                setActiveTag('all');
+                setActiveCategories([]);
+                setActiveTags([]);
+                setActiveUntagged(false);
+                setHasUntaggedItems(
+                  snapLedger.due_recurring.some((r) => r.tags.length === 0) ||
+                    snapLedger.open_expenses.some((e) => e.tags.length === 0) ||
+                    snapLedger.settled_items.some((s) => s.tags.length === 0),
+                );
+                const snapTags = new Set<string>();
+                const snapCats = new Map<string, string>();
+                for (const r of snapLedger.due_recurring) {
+                  for (const t of r.tags) snapTags.add(t);
+                  if (r.category) snapCats.set(r.category.toLowerCase(), r.category);
+                }
+                for (const e of snapLedger.open_expenses) {
+                  for (const t of e.tags) snapTags.add(t);
+                  if (e.category) snapCats.set(e.category.toLowerCase(), e.category);
+                }
+                for (const s of snapLedger.settled_items) {
+                  for (const t of s.tags) snapTags.add(t);
+                  if (s.category) snapCats.set(s.category.toLowerCase(), s.category);
+                }
+                setKnownTags(Array.from(snapTags).sort());
+                setKnownCategories(Array.from(snapCats.values()));
                 setLedgerDateRange(ALL_LEDGER_DATE_RANGE);
                 setLedgerView('grouped');
                 setLedgerError('');
@@ -222,8 +258,11 @@ export function useLedgerData({
     currentUserId,
     offlineSnapshotSavedAt,
     searchQuery,
-    activeCategory,
-    activeTag,
+    activeCategories,
+    activeCategoriesKey,
+    activeTags,
+    activeTagsKey,
+    activeUntagged,
     dateFrom,
     dateTo,
     ledgerView,
@@ -264,8 +303,9 @@ export function useLedgerData({
         targetGroupId,
         {
           q: searchQuery,
-          category: activeCategory,
-          tag: activeTag,
+          categories: activeCategories,
+          tags: activeTags,
+          untagged: activeUntagged,
           dateFrom,
           dateTo,
           includeSettled: true,
@@ -320,6 +360,9 @@ export function useLedgerData({
             ],
           };
         });
+        if (res.settled_items.some((s) => s.tags.length === 0)) {
+          setHasUntaggedItems(true);
+        }
         setKnownTags((prev) => {
           const set = new Set(prev);
           for (const s of res.settled_items) {
@@ -355,8 +398,9 @@ export function useLedgerData({
     settledLoading,
     ledger,
     searchQuery,
-    activeCategory,
-    activeTag,
+    activeCategories,
+    activeTags,
+    activeUntagged,
     dateFrom,
     dateTo,
     settledLoadingMore,
@@ -389,8 +433,9 @@ export function useLedgerData({
         targetGroupId,
         {
           q: searchQuery,
-          category: activeCategory,
-          tag: activeTag,
+          categories: activeCategories,
+          tags: activeTags,
+          untagged: activeUntagged,
           dateFrom,
           dateTo,
           view: 'chronological',
@@ -459,6 +504,12 @@ export function useLedgerData({
             ],
           };
         });
+        if (
+          res.open_expenses.some((e) => e.tags.length === 0) ||
+          res.settled_items.some((s) => s.tags.length === 0)
+        ) {
+          setHasUntaggedItems(true);
+        }
         setKnownTags((prev) => {
           const set = new Set(prev);
           for (const e of res.open_expenses) {
@@ -500,8 +551,9 @@ export function useLedgerData({
     chronologicalLoading,
     ledger,
     searchQuery,
-    activeCategory,
-    activeTag,
+    activeCategories,
+    activeTags,
+    activeUntagged,
     dateFrom,
     dateTo,
     chronologicalLoadingMore,
@@ -510,9 +562,11 @@ export function useLedgerData({
 
   const resetLedgerDataState = useCallback(() => {
     setSearchQuery('');
-    setActiveCategory('all');
+    setActiveCategories([]);
     setKnownCategories([]);
-    setActiveTag('all');
+    setActiveTags([]);
+    setActiveUntagged(false);
+    setHasUntaggedItems(false);
     setKnownTags([]);
     setChronologicalLoading(false);
     setChronologicalLoadingMore(false);
@@ -531,11 +585,14 @@ export function useLedgerData({
   return {
     searchQuery,
     setSearchQuery,
-    activeCategory,
-    setActiveCategory,
+    activeCategories,
+    setActiveCategories,
     knownCategories,
-    activeTag,
-    setActiveTag,
+    activeTags,
+    setActiveTags,
+    activeUntagged,
+    setActiveUntagged,
+    hasUntaggedItems,
     knownTags,
     chronologicalLoading,
     chronologicalLoadingMore,

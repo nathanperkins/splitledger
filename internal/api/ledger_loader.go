@@ -15,10 +15,14 @@ import (
 
 type ledgerFilterParams struct {
 	qLower           string
-	filterCategory   string
 	filterCategories []string
-	normTag          string
+	filterTags       []string
+	filterUntagged   bool
 	dateRange        ledger.DateRange
+}
+
+func (f ledgerFilterParams) hasCategoryOrTagFilter() bool {
+	return len(f.filterCategories) > 0 || len(f.filterTags) > 0 || f.filterUntagged
 }
 
 type settledNonCallerExp struct {
@@ -80,21 +84,21 @@ type ledgerLoaderState struct {
 func parseLedgerFilterParams(in *getLedgerInput) (ledgerFilterParams, error) {
 	dateRange, err := ledger.ParseDateRange(in.DateFrom, in.DateTo)
 	if err != nil {
+		return ledgerFilterParams{}, huma.Error422UnprocessableEntity(err.Error())
+	}
+	filterCategories, err := validateSpendingCategoryFilters(in.Category, "")
+	if err != nil {
 		return ledgerFilterParams{}, err
 	}
-	normTag := ""
-	if strings.TrimSpace(in.Tag) != "" {
-		nt := ledger.NormalizeTags([]string{in.Tag})
-		if len(nt) > 0 {
-			normTag = nt[0]
-		}
+	filterTags, err := validateSpendingTagFilters(in.Tag, "")
+	if err != nil {
+		return ledgerFilterParams{}, err
 	}
-	filterCategory := strings.Join(strings.Fields(in.Category), " ")
 	return ledgerFilterParams{
 		qLower:           strings.ToLower(strings.TrimSpace(in.Q)),
-		filterCategory:   filterCategory,
-		filterCategories: ledger.NormalizeSpendingCategoryFilters(nil, filterCategory),
-		normTag:          normTag,
+		filterCategories: filterCategories,
+		filterTags:       filterTags,
+		filterUntagged:   in.Untagged,
 		dateRange:        dateRange,
 	}, nil
 }
@@ -386,7 +390,7 @@ func loadLedgerMetadata(ctx context.Context, q *sqlc.Queries, group sqlc.Group, 
 
 	filters, err := parseLedgerFilterParams(in)
 	if err != nil {
-		return ledgerMetadataState{}, ledgerFilterParams{}, huma.Error422UnprocessableEntity(err.Error())
+		return ledgerMetadataState{}, ledgerFilterParams{}, err
 	}
 	var commentsByExp map[string][]string
 	if filters.qLower != "" {
@@ -575,11 +579,11 @@ func loadDueRecurringDTOs(ctx context.Context, q *sqlc.Queries, groupID string, 
 		if !filters.dateRange.Matches(rr.NextRunDate) {
 			continue
 		}
-		if !matchesCategoryFilter(rr.Category, filters.filterCategory) {
+		if !ledger.MatchesSpendingCategoryFilter(rr.Category, filters.filterCategories) {
 			continue
 		}
 		tags := parseTagsJSON(rr.TagsJson)
-		if !matchesTagFilter(tags, filters.normTag) {
+		if !ledger.MatchesSpendingTagFilters(tags, filters.filterTags, filters.filterUntagged) {
 			continue
 		}
 		if filters.qLower != "" && !matchesQueryFilter(filters.qLower, rr.Payee, rr.Description) {

@@ -187,18 +187,6 @@
   font-weight: 650;
 }
 
-.ledger-category-select {
-  flex: 0 1 12.5rem;
-  min-inline-size: 9.5rem;
-  max-inline-size: 100%;
-}
-
-@media (max-width: 520px) {
-  .ledger-category-select {
-    flex: 1 1 100%;
-  }
-}
-
 .settings-category-list {
   list-style: none;
   margin: 0;

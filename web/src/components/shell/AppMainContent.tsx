@@ -412,19 +412,22 @@ export function AppMainContent({
                   currentUserId={user.id}
                   searchQuery={ledgerData.searchQuery}
                   onSearchChange={ledgerData.setSearchQuery}
-                  activeCategory={ledgerData.activeCategory}
-                  onCategoryChange={ledgerData.setActiveCategory}
+                  activeCategories={ledgerData.activeCategories}
+                  onChangeCategories={ledgerData.setActiveCategories}
                   availableCategories={Array.from(
                     new Map(
                       [
                         ...syncedGroup.categories,
                         ...knownCategories,
-                        ...(ledgerData.activeCategory !== 'all' ? [ledgerData.activeCategory] : []),
+                        ...ledgerData.activeCategories,
                       ].map((c) => [c.toLowerCase(), c]),
                     ).values(),
                   )}
-                  activeTag={ledgerData.activeTag}
-                  onTagChange={ledgerData.setActiveTag}
+                  activeTags={ledgerData.activeTags}
+                  onChangeTags={ledgerData.setActiveTags}
+                  activeUntagged={ledgerData.activeUntagged}
+                  onChangeUntagged={ledgerData.setActiveUntagged}
+                  hasUntaggedItems={ledgerData.hasUntaggedItems}
                   availableTags={knownTags}
                   availableMetadataKeys={
                     groupSuggestions?.groupId === syncedGroup.id
