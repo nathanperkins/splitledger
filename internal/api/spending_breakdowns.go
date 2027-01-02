@@ -12,7 +12,8 @@ import (
 )
 
 // SpendingSharedPersonalDTO breaks down spending totals between shared expenses and
-// personal (split_mode == "personal") expenses in exact integer minor units.
+// personal expenses (split_mode == "personal" or exactly one member with non-zero
+// owed_minor, regardless of who paid) in exact integer minor units.
 // Reusable across Tags (#351), Insights (#355), and future analytics views.
 type SpendingSharedPersonalDTO struct {
 	SharedGrossMinor              int64 `json:"shared_gross_minor"`
@@ -66,6 +67,45 @@ func accumulateSharedPersonalRefund(sp *SpendingSharedPersonalDTO, isPersonal bo
 func finalizeSharedPersonal(sp *SpendingSharedPersonalDTO) {
 	sp.SharedNetMinor = sp.SharedGrossMinor - sp.SharedConfirmedRefundsMinor
 	sp.PersonalNetMinor = sp.PersonalGrossMinor - sp.PersonalConfirmedRefundsMinor
+}
+
+// isPersonalSpendingExpense reports whether exp is personal in spending analytics,
+// budgets, and semantic MCP filters: either explicitly stored as split_mode="personal"
+// OR having exactly one member bearing a non-zero owed_minor share (regardless of who paid).
+// When owedByUser is empty/nil (e.g. synthetic unit tests without splits), it falls back
+// to exp.SplitMode == "personal".
+func isPersonalSpendingExpense(exp sqlc.Expense, owedByUser map[string]int64) bool {
+	if exp.SplitMode == string(ledger.SplitPersonal) {
+		return true
+	}
+	nonZero := 0
+	for _, owed := range owedByUser {
+		if owed != 0 {
+			nonZero++
+			if nonZero > 1 {
+				return false
+			}
+		}
+	}
+	return nonZero == 1
+}
+
+// isPersonalExpenseSplits is the []sqlc.ExpenseSplit equivalent of isPersonalSpendingExpense
+// for callers holding raw split rows (such as MCP search_expenses).
+func isPersonalExpenseSplits(splitMode string, splitRows []sqlc.ExpenseSplit) bool {
+	if splitMode == string(ledger.SplitPersonal) {
+		return true
+	}
+	nonZero := 0
+	for _, sp := range splitRows {
+		if sp.OwedMinor != 0 {
+			nonZero++
+			if nonZero > 1 {
+				return false
+			}
+		}
+	}
+	return nonZero == 1
 }
 
 const (

@@ -259,7 +259,7 @@ type SpendingSummaryDTO struct {
 	ConfirmedRefundsMinor int64                      `json:"confirmed_refunds_minor"`
 	NetSpendMinor         int64                      `json:"net_spend_minor"`
 	PendingRefundsMinor   int64                      `json:"pending_refunds_minor"`
-	SharedVsPersonal      *SpendingSharedPersonalDTO `json:"shared_vs_personal,omitempty" doc:"Exact split between shared and personal (split_mode=personal) spend"`
+	SharedVsPersonal      *SpendingSharedPersonalDTO `json:"shared_vs_personal,omitempty" doc:"Exact split between shared and personal (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer) spend"`
 	FixedVsVariable       *SpendingFixedVariableDTO  `json:"fixed_vs_variable,omitempty" doc:"Exact split between recurring-rule-linked (fixed) and variable spend"`
 	TopMerchants          []SpendingMerchantDTO      `json:"top_merchants,omitempty" doc:"Top merchants ranked by net spend descending (capped at 8)"`
 	Insights              *SpendingInsightsDTO       `json:"insights,omitempty" doc:"Zero-LLM insights including biggest category movers and current-month pace"`
@@ -367,7 +367,7 @@ type spendingInput struct {
 	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
 	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool     `query:"involved_only" doc:"When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
-	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
+	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds"`
 	IncludeItems bool     `query:"include_items" doc:"When true, include matching expenses and linked refunds contributing to the summary"`
 }
 
@@ -383,7 +383,7 @@ type spendingTrendsInput struct {
 	Tag          string   `query:"tag" maxLength:"64" doc:"Optional exact tag filter (mutually exclusive with untagged=true)"`
 	Untagged     bool     `query:"untagged" doc:"When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag"`
 	InvolvedOnly bool     `query:"involved_only" doc:"When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant"`
-	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
+	SharedOnly   bool     `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds"`
 }
 
 type spendingTrendsOutput struct {
@@ -395,7 +395,7 @@ type spendingTagsInput struct {
 	Tag          string `query:"tag" maxLength:"64" doc:"Optional exact tag to summarize across all time (mutually exclusive with untagged=true)"`
 	Untagged     bool   `query:"untagged" doc:"When true, summarize all-time untagged expenses and linked refunds; mutually exclusive with tag"`
 	Scope        string `query:"scope" maxLength:"16" doc:"Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits)"`
-	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds"`
+	SharedOnly   bool   `query:"shared_only" doc:"When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds"`
 	IncludeItems bool   `query:"include_items" default:"true" doc:"When true (default), include matching expenses and linked refunds when a tag or untagged is selected"`
 }
 
@@ -1707,7 +1707,7 @@ func (s *server) handleGetSpending(ctx context.Context, in *spendingInput) (*spe
 	}
 	_, filterTag := normalizeSpendingFilters("", in.Tag)
 	isWrappedPeriod := period.Period == SpendingPeriodQuarter || period.Period == SpendingPeriodYear || period.Period == SpendingPeriodAllTime
-	needSplits := scope == SpendingScopeMyShare || in.InvolvedOnly || isWrappedPeriod
+	needSplits := true
 
 	var summary SpendingSummaryDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {

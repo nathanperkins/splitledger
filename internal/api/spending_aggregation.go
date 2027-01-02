@@ -240,7 +240,7 @@ func (agg *spendingAggregator) scanAllTimeActiveDates(exps []sqlc.Expense, refun
 		if exp.DeletedAt.Valid {
 			continue
 		}
-		if agg.opts.ExcludePersonal && exp.SplitMode == string(ledger.SplitPersonal) {
+		if agg.opts.ExcludePersonal && isPersonalSpendingExpense(exp, agg.opts.OwedByExp[exp.ID]) {
 			continue
 		}
 		if agg.opts.Scope == SpendingScopeMyShare {
@@ -257,7 +257,7 @@ func (agg *spendingAggregator) scanAllTimeActiveDates(exps []sqlc.Expense, refun
 			continue
 		}
 		parent, hasParent := agg.expByID[r.ExpenseID]
-		if agg.opts.ExcludePersonal && hasParent && parent.SplitMode == string(ledger.SplitPersonal) {
+		if agg.opts.ExcludePersonal && hasParent && isPersonalSpendingExpense(parent, agg.opts.OwedByExp[parent.ID]) {
 			continue
 		}
 		if agg.opts.Scope == SpendingScopeMyShare {

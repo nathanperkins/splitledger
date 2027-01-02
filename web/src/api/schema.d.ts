@@ -2115,7 +2115,7 @@ export interface components {
             scope_key: string;
             /**
              * Format: int64
-             * @description Shared group net spend in integer minor units (excludes personal-only expenses)
+             * @description Shared group net spend in integer minor units (excludes personal / sole-ower expenses)
              */
             spent_minor: number;
             /**
@@ -4695,7 +4695,7 @@ export interface components {
             /** @description Active scope: group or my_share */
             scope?: string;
             shared_only?: boolean;
-            /** @description Exact split between shared and personal (split_mode=personal) spend */
+            /** @description Exact split between shared and personal (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer) spend */
             shared_vs_personal?: components["schemas"]["SpendingSharedPersonalDTO"];
             /** @description Inclusive ISO end date (YYYY-MM-DD), if bounded */
             to_date?: string;
@@ -8703,7 +8703,7 @@ export interface operations {
                 untagged?: boolean;
                 /** @description When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
-                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                /** @description When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds */
                 shared_only?: boolean;
                 /** @description When true, include matching expenses and linked refunds contributing to the summary */
                 include_items?: boolean;
@@ -8881,7 +8881,7 @@ export interface operations {
                 untagged?: boolean;
                 /** @description Spending scope: group (default, all group expenses) or my_share (caller owed share minus caller refund credits) */
                 scope?: string;
-                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                /** @description When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds */
                 shared_only?: boolean;
                 /** @description When true (default), include matching expenses and linked refunds when a tag or untagged is selected */
                 include_items?: boolean;
@@ -8930,7 +8930,7 @@ export interface operations {
                 untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
-                /** @description When true, exclude all personal expenses (split_mode=personal, including the caller's own) and their linked refunds */
+                /** @description When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds */
                 shared_only?: boolean;
             };
             header?: never;
