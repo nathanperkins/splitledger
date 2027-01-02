@@ -24,7 +24,6 @@ export type RawSettledRefundDTO = components['schemas']['SettledRefundDTO'];
 export type RawSpendingItemDTO = components['schemas']['SpendingItemDTO'];
 export type RawSpendingSummaryDTO = components['schemas']['SpendingSummaryDTO'];
 export type RawSpendingTrendsDTO = components['schemas']['SpendingTrendsDTO'];
-export type RawSpendingTagsResponseDTO = components['schemas']['SpendingTagsResponseDTO'];
 export type RawGroupBudgetsStatusDTO = components['schemas']['GroupBudgetsStatusDTO'];
 export type RawBudgetStatusRowDTO = components['schemas']['BudgetStatusRowDTO'];
 export type RawPutGroupBudgetsBody = components['schemas']['PutGroupBudgetsBody'];
@@ -288,18 +287,6 @@ export type GroupBudgetsStatusDTO = Omit<
 export type PutGroupBudgetsBody = RawPutGroupBudgetsBody;
 export type SpendingSharedPersonalDTO = components['schemas']['SpendingSharedPersonalDTO'];
 export type SpendingMemberShareDTO = components['schemas']['SpendingMemberShareDTO'];
-export type SpendingTagOverviewDTO = components['schemas']['SpendingTagOverviewDTO'];
-
-export type SpendingTagsResponseDTO = Omit<
-  RawSpendingTagsResponseDTO,
-  'tags' | 'by_category' | 'by_member' | 'items' | 'wrapped'
-> & {
-  tags: SpendingTagOverviewDTO[];
-  wrapped?: SpendingWrappedDTO;
-  by_category: CategorySpendingDTO[];
-  by_member: SpendingMemberShareDTO[];
-  items?: SpendingItemDTO[];
-};
 
 export type SettlementDetailExpenseDTO = Omit<RawSettlementDetailExpenseDTO, 'tags'> & {
   tags: string[];

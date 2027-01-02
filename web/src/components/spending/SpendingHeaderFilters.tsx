@@ -5,7 +5,6 @@ import { SpendingTagFilterControl } from './SpendingTagFilterControl';
 
 interface SpendingHeaderFiltersProps {
   groupId: string | null;
-  isTagsView: boolean;
   scope: SpendingScope;
   onChangeScope: (nextScope: SpendingScope) => void;
   sharedOnly: boolean;
@@ -42,7 +41,6 @@ interface ActiveChip {
 
 export function SpendingHeaderFilters({
   groupId,
-  isTagsView,
   scope,
   onChangeScope,
   sharedOnly,
@@ -73,70 +71,65 @@ export function SpendingHeaderFilters({
     displayedCategories.find((cat) => cat.toLowerCase() === activeCategory.toLowerCase()) ?? '';
 
   const activeChips: ActiveChip[] = [];
-  if (!isTagsView) {
-    if (sharedOnly) {
-      activeChips.push({
-        key: 'shared-only',
-        label: 'Shared only',
-        removeLabel: 'Remove Shared only filter',
-        onRemove: () => onChangeSharedOnly(false),
-      });
-    }
-    if (scope === 'group' && involvedOnly) {
-      activeChips.push({
-        key: 'involved-only',
-        label: 'Involving me',
-        removeLabel: 'Remove Involving me filter',
-        onRemove: () => onChangeInvolvedOnly(false),
-      });
-    }
-    if (activeCategory) {
-      const catLabel =
-        summaryMatchesFilters && summary?.active_category
-          ? summary.active_category
-          : activeCategory;
-      activeChips.push({
-        key: 'category',
-        label: `Category: ${catLabel}`,
-        removeLabel: `Remove Category ${catLabel} filter`,
-        onRemove: () => onSelectCategory(''),
-      });
-    }
-    if (activeUntagged) {
-      activeChips.push({
-        key: 'untagged',
-        label: 'No tag',
-        removeLabel: 'Remove No tag filter',
-        onRemove: () => onSelectUntagged(false),
-      });
-    } else if (activeTag) {
-      const tagLabel =
-        summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag;
-      activeChips.push({
-        key: 'tag',
-        label: `Tag: #${tagLabel}`,
-        removeLabel: `Remove Tag #${tagLabel} filter`,
-        onRemove: () => onSelectTag(''),
-      });
-    }
-    if (selectedDay) {
-      const dayLabel = formatDateWithYear(selectedDay);
-      activeChips.push({
-        key: 'day',
-        label: `Day: ${dayLabel}`,
-        removeLabel: `Remove Day ${dayLabel} filter`,
-        onRemove: onClearDay,
-      });
-    }
-    if (activeMerchantKey) {
-      const merchantLabel = selectedMerchantName || activeMerchantKey;
-      activeChips.push({
-        key: 'merchant',
-        label: `Merchant: ${merchantLabel}`,
-        removeLabel: `Remove Merchant ${merchantLabel} filter`,
-        onRemove: onClearMerchant,
-      });
-    }
+  if (sharedOnly) {
+    activeChips.push({
+      key: 'shared-only',
+      label: 'Shared only',
+      removeLabel: 'Remove Shared only filter',
+      onRemove: () => onChangeSharedOnly(false),
+    });
+  }
+  if (scope === 'group' && involvedOnly) {
+    activeChips.push({
+      key: 'involved-only',
+      label: 'Involving me',
+      removeLabel: 'Remove Involving me filter',
+      onRemove: () => onChangeInvolvedOnly(false),
+    });
+  }
+  if (activeCategory) {
+    const catLabel =
+      summaryMatchesFilters && summary?.active_category ? summary.active_category : activeCategory;
+    activeChips.push({
+      key: 'category',
+      label: `Category: ${catLabel}`,
+      removeLabel: `Remove Category ${catLabel} filter`,
+      onRemove: () => onSelectCategory(''),
+    });
+  }
+  if (activeUntagged) {
+    activeChips.push({
+      key: 'untagged',
+      label: 'No tag',
+      removeLabel: 'Remove No tag filter',
+      onRemove: () => onSelectUntagged(false),
+    });
+  } else if (activeTag) {
+    const tagLabel = summaryMatchesFilters && summary?.active_tag ? summary.active_tag : activeTag;
+    activeChips.push({
+      key: 'tag',
+      label: `Tag: #${tagLabel}`,
+      removeLabel: `Remove Tag #${tagLabel} filter`,
+      onRemove: () => onSelectTag(''),
+    });
+  }
+  if (selectedDay) {
+    const dayLabel = formatDateWithYear(selectedDay);
+    activeChips.push({
+      key: 'day',
+      label: `Day: ${dayLabel}`,
+      removeLabel: `Remove Day ${dayLabel} filter`,
+      onRemove: onClearDay,
+    });
+  }
+  if (activeMerchantKey) {
+    const merchantLabel = selectedMerchantName || activeMerchantKey;
+    activeChips.push({
+      key: 'merchant',
+      label: `Merchant: ${merchantLabel}`,
+      removeLabel: `Remove Merchant ${merchantLabel} filter`,
+      onRemove: onClearMerchant,
+    });
   }
 
   return (
@@ -171,7 +164,7 @@ export function SpendingHeaderFilters({
           </button>
         </div>
 
-        {!isTagsView && scope === 'group' && (
+        {scope === 'group' && (
           <div
             className="spending-toggle-group"
             role="group"
@@ -188,7 +181,7 @@ export function SpendingHeaderFilters({
           </div>
         )}
 
-        {!isTagsView && displayedCategories.length > 0 && (
+        {displayedCategories.length > 0 && (
           <select
             className={`input spending-category-select${matchedCategory ? ' is-active' : ''}`}
             aria-label="Filter by category"
@@ -204,7 +197,7 @@ export function SpendingHeaderFilters({
           </select>
         )}
 
-        {!isTagsView && showTagsFilterGroup && (
+        {showTagsFilterGroup && (
           <SpendingTagFilterControl
             groupId={groupId}
             displayedTags={displayedTags}
@@ -217,7 +210,7 @@ export function SpendingHeaderFilters({
         )}
       </div>
 
-      {!isTagsView && hasActiveFilter && activeChips.length > 0 && (
+      {hasActiveFilter && activeChips.length > 0 && (
         <div className="spending-active-filters" role="group" aria-label="Active spending filters">
           {activeChips.map((chip) => (
             <button

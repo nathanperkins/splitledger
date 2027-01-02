@@ -11,12 +11,10 @@ import {
   normalizeSpendingTag,
   type SpendingPeriod,
   type SpendingScope,
-  type SpendingViewMode,
 } from '../../lib/spending';
 import type { ActiveTab, NavigateFn } from './shellHelpers';
 
 export interface SpendingRoutePatch {
-  spendingView?: SpendingViewMode | null;
   period?: SpendingPeriod | null;
   month?: string | null;
   quarter?: string | null;
@@ -42,13 +40,6 @@ export function useSpendingNavigation({
   tabRef,
   navigate,
 }: UseSpendingNavigationParams) {
-  const [spendingView, setSpendingView] = useState<SpendingViewMode>(() =>
-    initialRoute.kind === 'tab' &&
-    initialRoute.tab === 'spending' &&
-    initialRoute.spendingView === 'tags'
-      ? 'tags'
-      : 'periods',
-  );
   const [spendingPeriod, setSpendingPeriod] = useState<SpendingPeriod>(() =>
     initialRoute.kind === 'tab' && initialRoute.tab === 'spending' && initialRoute.period
       ? initialRoute.period
@@ -108,8 +99,6 @@ export function useSpendingNavigation({
   );
   const [spendingTrendMonths, setSpendingTrendMonths] = useState<3 | 6 | 12>(3);
 
-  const spendingViewRef = useRef<SpendingViewMode>(spendingView);
-  spendingViewRef.current = spendingView;
   const spendingPeriodRef = useRef<SpendingPeriod>(spendingPeriod);
   spendingPeriodRef.current = spendingPeriod;
   const spendingMonthRef = useRef<string>(spendingMonth);
@@ -135,7 +124,6 @@ export function useSpendingNavigation({
     (
       groupId: string,
       overrides?: {
-        spendingView?: SpendingViewMode;
         period?: SpendingPeriod;
         month?: string;
         quarter?: string;
@@ -148,7 +136,6 @@ export function useSpendingNavigation({
         sharedOnly?: boolean;
       },
     ): AppRoute => {
-      const nextView = overrides?.spendingView ?? spendingViewRef.current;
       const period = overrides?.period ?? spendingPeriodRef.current;
       const month = overrides?.month ?? spendingMonthRef.current;
       const quarter = overrides?.quarter ?? spendingQuarterRef.current;
@@ -170,18 +157,6 @@ export function useSpendingNavigation({
         tag = '';
       } else if (tag && untagged) {
         untagged = false;
-      }
-      if (nextView === 'tags') {
-        return {
-          kind: 'tab',
-          groupId,
-          tab: 'spending',
-          spendingView: 'tags',
-          ...(scope === 'my_share' ? { scope } : {}),
-          ...(tag ? { tag } : {}),
-          ...(untagged ? { untagged: true } : {}),
-          ...(sharedOnly ? { sharedOnly: true } : {}),
-        };
       }
       const involvedOnly =
         scope === 'my_share' ? false : (overrides?.involvedOnly ?? spendingInvolvedOnlyRef.current);
@@ -208,7 +183,6 @@ export function useSpendingNavigation({
   );
 
   const resetSpendingFilters = useCallback(() => {
-    setSpendingView('periods');
     setSpendingPeriod('month');
     setSpendingMonth(currentYearMonth());
     setSpendingQuarter(currentYearQuarter());
@@ -222,9 +196,6 @@ export function useSpendingNavigation({
   }, []);
 
   const applySpendingRoutePatch = useCallback((patch: SpendingRoutePatch) => {
-    if (patch.spendingView !== undefined && patch.spendingView !== null) {
-      setSpendingView(patch.spendingView);
-    }
     if (patch.period !== undefined && patch.period !== null) {
       setSpendingPeriod(patch.period);
     }
@@ -256,63 +227,6 @@ export function useSpendingNavigation({
       setSpendingSharedOnly(patch.sharedOnly);
     }
   }, []);
-
-  const handleChangeSpendingView = useCallback(
-    (nextView: SpendingViewMode) => {
-      setSpendingView(nextView);
-      if (nextView === 'periods') {
-        setSpendingTag('');
-        setSpendingUntagged(false);
-      }
-      if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, {
-            spendingView: nextView,
-            ...(nextView === 'periods' ? { tag: '', untagged: false } : {}),
-          }),
-          { replace: true },
-        );
-      }
-    },
-    [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
-  );
-
-  const handleAutoSelectSpendingTag = useCallback(
-    (tag: string, untagged: boolean) => {
-      if (untagged) {
-        setSpendingTag('');
-        setSpendingUntagged(true);
-        if (activeGroupIdRef.current && tabRef.current === 'spending') {
-          navigate(
-            buildSpendingRoute(activeGroupIdRef.current, {
-              spendingView: 'tags',
-              tag: '',
-              untagged: true,
-            }),
-            { replace: true },
-          );
-        }
-        return;
-      }
-      const normalized = normalizeSpendingTag(tag);
-      if (!normalized) {
-        return;
-      }
-      setSpendingTag(normalized);
-      setSpendingUntagged(false);
-      if (activeGroupIdRef.current && tabRef.current === 'spending') {
-        navigate(
-          buildSpendingRoute(activeGroupIdRef.current, {
-            spendingView: 'tags',
-            tag: normalized,
-            untagged: false,
-          }),
-          { replace: true },
-        );
-      }
-    },
-    [activeGroupIdRef, buildSpendingRoute, navigate, tabRef],
-  );
 
   const handleChangeSpendingPeriod = useCallback(
     (nextPeriod: SpendingPeriod) => {
@@ -509,7 +423,6 @@ export function useSpendingNavigation({
   }, [activeGroupIdRef, buildSpendingRoute, navigate, tabRef]);
 
   return {
-    spendingView,
     spendingPeriod,
     spendingMonth,
     spendingQuarter,
@@ -525,8 +438,6 @@ export function useSpendingNavigation({
     buildSpendingRoute,
     resetSpendingFilters,
     applySpendingRoutePatch,
-    handleChangeSpendingView,
-    handleAutoSelectSpendingTag,
     handleChangeSpendingPeriod,
     handleChangeSpendingMonth,
     handleChangeSpendingQuarter,

@@ -82,7 +82,6 @@ export type {
   SpendingMerchantDTO,
   SpendingSharedPersonalDTO,
   SpendingSummaryDTO,
-  SpendingTagsResponseDTO,
   SpendingTrendBucketDTO,
   SpendingWrappedDTO,
   TagSpendingDTO,

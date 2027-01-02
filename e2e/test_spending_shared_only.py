@@ -146,22 +146,26 @@ def run() -> None:
             expect(page).not_to_have_url(re.compile(r"shared_only=true"))
             expect(net_card).to_have_text("$120.00")
 
-            # 7. Tags view: start with personal-only tag #solo selected, toggle Shared only directly in Tags view.
-            # Verifies stale #solo selection is replaced by #household (never shows $0.00 #solo detail).
+            # 7. Legacy ?view=tags redirects cleanly to All-Time with scope, tag, and Shared only preserved.
             page.goto(
                 f"{base_url}/groups/{gid}/spending?view=tags&scope=my_share&tag=solo",
                 wait_until="networkidle",
             )
-            expect(page.locator(".spending-tags-detail-title")).to_have_text("#solo")
+            expect(page.get_by_role("group", name="Spending view mode")).to_have_count(0)
+            expect(page).to_have_url(re.compile(r"period=all_time"))
+            expect(page).to_have_url(re.compile(r"scope=my_share"))
+            expect(page).to_have_url(re.compile(r"tag=solo"))
+            expect(page).not_to_have_url(re.compile(r"view=tags"))
+            expect(page.get_by_role("heading", name="All-Time Net Spending")).to_be_visible()
+            expect(net_card).to_have_text("$70.00")
             tags_group = page.get_by_role("group", name="Filter spending by expense type")
             tags_group.get_by_role("button", name="Shared only").click()
             expect(tags_group.get_by_role("button", name="Shared only")).to_have_attribute("aria-pressed", "true")
-            expect(page.locator(".spending-tags-list")).to_contain_text("#household")
-            expect(page.locator(".spending-tags-list")).not_to_contain_text("#solo")
-            expect(page.locator(".spending-tags-detail-title")).to_have_text("#household")
-            expect(page).to_have_url(re.compile(r"tag=household"))
-            expect(page.locator(".spending-matching-card")).to_contain_text("Shared only")
-            maybe_shot(page, shot_dir, "spending-tags-shared-only.png", full_page=True)
+            expect(page).to_have_url(re.compile(r"shared_only=true"))
+            expect(page.locator(".empty-cycle")).to_contain_text(
+                "No shared expenses or refund credits in your share match the selected filter for all time."
+            )
+            maybe_shot(page, shot_dir, "spending-all-time-tag-shared-only.png", full_page=True)
 
             # 8. Clear filters resets Shared only back to unchecked.
             page.goto(
@@ -177,7 +181,7 @@ def run() -> None:
             expect(page).not_to_have_url(re.compile(r"shared_only=true"))
             expect(net_card).to_have_text("$120.00")
 
-            # 9. Empty state in Tags view when a group has only personal expenses and Shared only is toggled.
+            # 9. Empty state when a group has only personal expenses, navigated via legacy ?view=tags, and Shared only is toggled.
             solo_grp_resp = page.request.post(
                 f"{base_url}/api/groups",
                 data={"name": "Solo Only E2E", "member_ids": [sam["id"]], "simplify_debts": False},
@@ -203,10 +207,16 @@ def run() -> None:
                 f"{base_url}/groups/{solo_gid}/spending?view=tags&tag=only-solo",
                 wait_until="networkidle",
             )
-            expect(page.locator(".spending-tags-detail-title")).to_have_text("#only-solo")
+            expect(page).to_have_url(re.compile(r"period=all_time"))
+            expect(page).to_have_url(re.compile(r"tag=only-solo"))
+            expect(page).not_to_have_url(re.compile(r"view=tags"))
+            expect(page.get_by_role("heading", name="All-Time Net Spending")).to_be_visible()
+            expect(net_card).to_have_text("$25.00")
             solo_toggle_group = page.get_by_role("group", name="Filter spending by expense type")
             solo_toggle_group.get_by_role("button", name="Shared only").click()
-            expect(page.locator(".empty-cycle")).to_contain_text("No shared expenses or refunds recorded yet.")
+            expect(page.locator(".empty-cycle")).to_contain_text(
+                "No shared expenses or refunds match the selected filter for all time."
+            )
 
             browser.close()
 

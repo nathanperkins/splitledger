@@ -10,7 +10,7 @@ import {
   type AppRoute,
   type LedgerViewMode,
 } from '../../lib/router';
-import type { SpendingPeriod, SpendingScope, SpendingViewMode } from '../../lib/spending';
+import type { SpendingPeriod, SpendingScope } from '../../lib/spending';
 import { computeBackLabel, type ActiveTab } from './shellHelpers';
 import type { SpendingRoutePatch } from './useSpendingNavigation';
 
@@ -166,7 +166,6 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextExpenseId: string | null = null;
       let nextCheckpointId: string | null = null;
       let nextRecurringRuleId: string | null = null;
-      let nextSpendingView: SpendingViewMode | null = null;
       let nextPeriod: SpendingPeriod | null = null;
       let nextMonth: string | null = null;
       let nextQuarter: string | null = null;
@@ -199,7 +198,6 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       } else if (parsed.kind === 'tab') {
         nextTab = parsed.tab;
         if (parsed.tab === 'spending') {
-          nextSpendingView = parsed.spendingView === 'tags' ? 'tags' : 'periods';
           nextPeriod = parsed.period ?? 'month';
           nextMonth = parsed.month ?? currentYearMonth();
           nextQuarter = parsed.quarter ?? currentYearQuarter();
@@ -208,8 +206,7 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextSpendingCategory = parsed.category ?? '';
           nextSpendingTag = parsed.tag ?? '';
           nextSpendingUntagged = !parsed.tag && Boolean(parsed.untagged);
-          nextInvolvedOnly =
-            nextSpendingView === 'periods' && nextScope === 'group' && Boolean(parsed.involvedOnly);
+          nextInvolvedOnly = nextScope === 'group' && Boolean(parsed.involvedOnly);
           nextSharedOnly = Boolean(parsed.sharedOnly);
         } else if (parsed.tab === 'ledger') {
           nextLedgerView = parsed.ledgerView ?? 'grouped';
@@ -252,7 +249,6 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextExpenseId = null;
           nextCheckpointId = null;
           nextRecurringRuleId = null;
-          nextSpendingView = null;
           nextMonth = null;
           nextSpendingCategory = null;
           nextSpendingTag = null;
@@ -309,7 +305,6 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         setRecurringBackLabel('Back to Recurring');
       }
       applySpendingRoutePatch({
-        spendingView: nextSpendingView,
         period: nextPeriod,
         month: nextMonth,
         quarter: nextQuarter,

@@ -293,6 +293,7 @@ describe('router spending involvement query params', () => {
       '/groups/grp-1/spending?involved_only=true&shared_only=true',
     );
 
+    // Legacy view=tags redirects to period=all_time while preserving scope, tag, untagged, and shared_only.
     const sharedTags = parseLocation({
       pathname: '/groups/grp-1/spending',
       search: '?view=tags&scope=my_share&tag=trip&shared_only=true',
@@ -301,14 +302,14 @@ describe('router spending involvement query params', () => {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      spendingView: 'tags',
+      period: 'all_time',
       scope: 'my_share',
       tag: 'trip',
       sharedOnly: true,
     });
     assert.equal(
       buildRoutePath(sharedTags),
-      '/groups/grp-1/spending?view=tags&scope=my_share&tag=trip&shared_only=true',
+      '/groups/grp-1/spending?period=all_time&scope=my_share&tag=trip&shared_only=true',
     );
 
     assert.deepEqual(
@@ -335,23 +336,66 @@ describe('router spending involvement query params', () => {
     });
   });
 
-  it('parses and formats view=tags with tag/untagged and scope while dropping period params', () => {
-    const tagged = parseLocation({
+  it('redirects legacy view=tags URLs to period=all_time while preserving tag, untagged, scope, and shared_only', () => {
+    const bareTags = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags',
+    });
+    assert.deepEqual(bareTags, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+    });
+    assert.equal(buildRoutePath(bareTags), '/groups/grp-1/spending?period=all_time');
+
+    const withTag = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&tag=trip',
+    });
+    assert.deepEqual(withTag, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+      tag: 'trip',
+    });
+    assert.equal(buildRoutePath(withTag), '/groups/grp-1/spending?period=all_time&tag=trip');
+
+    const taggedWithOverrides = parseLocation({
       pathname: '/groups/grp-1/spending',
       search:
         '?view=tags&tag=%23Japan%202026&scope=my_share&period=quarter&quarter=2026-Q4&involved_only=true',
     });
-    assert.deepEqual(tagged, {
+    assert.deepEqual(taggedWithOverrides, {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      spendingView: 'tags',
+      period: 'all_time',
       scope: 'my_share',
       tag: 'japan-2026',
     });
     assert.equal(
-      buildRoutePath(tagged),
-      '/groups/grp-1/spending?view=tags&scope=my_share&tag=japan-2026',
+      buildRoutePath(taggedWithOverrides),
+      '/groups/grp-1/spending?period=all_time&scope=my_share&tag=japan-2026',
+    );
+
+    const untaggedShared = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&untagged=true&scope=my_share&shared_only=true',
+    });
+    assert.deepEqual(untaggedShared, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+      scope: 'my_share',
+      untagged: true,
+      sharedOnly: true,
+    });
+    assert.equal(
+      buildRoutePath(untaggedShared),
+      '/groups/grp-1/spending?period=all_time&scope=my_share&untagged=true&shared_only=true',
     );
 
     const untaggedOne = parseLocation({
@@ -362,10 +406,13 @@ describe('router spending involvement query params', () => {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      spendingView: 'tags',
+      period: 'all_time',
       untagged: true,
     });
-    assert.equal(buildRoutePath(untaggedOne), '/groups/grp-1/spending?view=tags&untagged=true');
+    assert.equal(
+      buildRoutePath(untaggedOne),
+      '/groups/grp-1/spending?period=all_time&untagged=true',
+    );
 
     const baseTags = parseLocation({
       pathname: '/groups/grp-1/spending',
@@ -375,9 +422,9 @@ describe('router spending involvement query params', () => {
       kind: 'tab',
       groupId: 'grp-1',
       tab: 'spending',
-      spendingView: 'tags',
+      period: 'all_time',
     });
-    assert.equal(buildRoutePath(baseTags), '/groups/grp-1/spending?view=tags');
+    assert.equal(buildRoutePath(baseTags), '/groups/grp-1/spending?period=all_time');
 
     // view=periods canonicalizes away cleanly.
     const periods = parseLocation({
@@ -391,23 +438,6 @@ describe('router spending involvement query params', () => {
       month: '2026-11',
     });
     assert.equal(buildRoutePath(periods), '/groups/grp-1/spending?month=2026-11');
-
-    // buildRoutePath omits period/month/quarter/year/category/involvedOnly when spendingView is tags.
-    assert.equal(
-      buildRoutePath({
-        kind: 'tab',
-        groupId: 'grp-1',
-        tab: 'spending',
-        spendingView: 'tags',
-        period: 'year',
-        year: '2025',
-        category: 'Travel',
-        tag: 'tokyo',
-        untagged: true,
-        involvedOnly: true,
-      }),
-      '/groups/grp-1/spending?view=tags&tag=tokyo',
-    );
   });
 });
 

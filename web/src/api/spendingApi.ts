@@ -1,20 +1,13 @@
 import { fetchAndDownload, request } from './http.ts';
-import {
-  normGroupBudgets,
-  normSpending,
-  normSpendingTags,
-  normSpendingTrends,
-} from './normalizers.ts';
+import { normGroupBudgets, normSpending, normSpendingTrends } from './normalizers.ts';
 import type {
   GroupBudgetsStatusDTO,
   PutGroupBudgetsBody,
   RawGroupBudgetsStatusDTO,
   RawSpendingSummaryDTO,
-  RawSpendingTagsResponseDTO,
   RawSpendingTrendsDTO,
   SpendingExportFilters,
   SpendingSummaryDTO,
-  SpendingTagsResponseDTO,
   SpendingTrendsDTO,
 } from './types.ts';
 
@@ -153,41 +146,6 @@ export const spendingApi = {
     return normSpendingTrends(
       await request<RawSpendingTrendsDTO>(
         `/api/groups/${encodeURIComponent(groupId)}/spending/trends?${qs.toString()}`,
-        { signal },
-      ),
-    );
-  },
-
-  getSpendingTags: async (
-    groupId: string,
-    params: {
-      tag?: string;
-      untagged?: boolean;
-      scope?: 'group' | 'my_share';
-      sharedOnly?: boolean;
-      includeItems?: boolean;
-    } = {},
-    signal?: AbortSignal,
-  ): Promise<SpendingTagsResponseDTO> => {
-    const qs = new URLSearchParams();
-    if (params.tag && params.tag.trim()) {
-      qs.set('tag', params.tag.trim());
-    } else if (params.untagged) {
-      qs.set('untagged', 'true');
-    }
-    if (params.scope === 'my_share') {
-      qs.set('scope', 'my_share');
-    }
-    if (params.sharedOnly) {
-      qs.set('shared_only', 'true');
-    }
-    if (params.includeItems === false) {
-      qs.set('include_items', 'false');
-    }
-    const query = qs.toString();
-    return normSpendingTags(
-      await request<RawSpendingTagsResponseDTO>(
-        `/api/groups/${encodeURIComponent(groupId)}/spending/tags${query ? `?${query}` : ''}`,
         { signal },
       ),
     );
