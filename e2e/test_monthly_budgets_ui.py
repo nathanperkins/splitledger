@@ -32,7 +32,8 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         page.get_by_role("button", name="Alex", exact=False).first.click()
         expect(page.get_by_role("button", name="+ Add Expense")).to_be_visible(timeout=10_000)
 
-        # Create a shared Groceries expense ($85) and a personal Groceries expense ($200)
+        # Create a shared Groceries expense ($85), a split_mode: 'personal' Groceries expense ($200),
+        # and a reimbursed sole-ower Groceries expense ($150, paid by Sam, owed 100% by Alex)
         # via the authenticated browser context so budgets prove personal-only exclusion.
         cur_date = page.evaluate(
             """() => {
@@ -44,13 +45,28 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
         )
         setup = page.evaluate(
             """async (curDate) => {
-                const meRes = await fetch('/api/auth/me');
-                const me = await meRes.json();
-                const alexId = me.id ?? me.user?.id;
+                const devUsersRes = await fetch('/api/auth/dev-users');
+                if (!devUsersRes.ok) {
+                    throw new Error(`GET dev-users failed: ${devUsersRes.status} ${await devUsersRes.text()}`);
+                }
+                const devUsersData = await devUsersRes.json();
+                const devUsers = devUsersData.users ?? [];
+                const alex = devUsers.find((u) => u.name?.startsWith('Alex'));
+                const sam = devUsers.find((u) => u.name?.startsWith('Sam'));
+                if (!alex || !sam) {
+                    throw new Error(`Missing Alex or Sam in dev-users: ${JSON.stringify(devUsers)}`);
+                }
+                const alexId = alex.id;
+                const samId = sam.id;
                 const cgRes = await fetch('/api/groups', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: 'Budget Demo', icon: '📊', currency: 'USD' }),
+                    body: JSON.stringify({
+                        name: 'Budget Demo',
+                        icon: '📊',
+                        currency: 'USD',
+                        member_ids: [samId],
+                    }),
                 });
                 if (!cgRes.ok) {
                     throw new Error(`POST group failed: ${cgRes.status} ${await cgRes.text()}`);
@@ -75,7 +91,7 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     paid_by_user_id: alexId,
                     expense_date: curDate,
                     split_mode: 'equal',
-                    participants: [alexId],
+                    participants: [alexId, samId],
                 });
                 await post({
                     payee: 'Solo Splurge',
@@ -85,6 +101,16 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
                     paid_by_user_id: alexId,
                     expense_date: curDate,
                     split_mode: 'personal',
+                });
+                await post({
+                    payee: 'Track Day Snacks',
+                    description: 'Reimbursed solo item',
+                    category: 'Groceries',
+                    amount_minor: 15000,
+                    paid_by_user_id: samId,
+                    expense_date: curDate,
+                    split_mode: 'exact',
+                    exact_minor: { [alexId]: 15000, [samId]: 0 },
                 });
                 return gId;
             }""",

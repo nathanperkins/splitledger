@@ -218,6 +218,65 @@ def run() -> None:
                 "No shared expenses or refunds match the selected filter for all time."
             )
 
+            # 10. Reimbursed sole-ower expense (paid by Sam, 100% owed by Alex) is classified as Personal (#572).
+            reimb_grp_resp = page.request.post(
+                f"{base_url}/api/groups",
+                data={"name": "Reimbursed Sole Ower E2E", "member_ids": [sam["id"]], "simplify_debts": False},
+            )
+            assert reimb_grp_resp.status == 201, reimb_grp_resp.text()
+            reimb_gid = reimb_grp_resp.json()["id"]
+            reimb_shared_resp = page.request.post(
+                f"{base_url}/api/groups/{reimb_gid}/expenses",
+                data={
+                    "payee": "Shared Grocer",
+                    "description": "Shared groceries",
+                    "amount_minor": 10000,
+                    "expense_date": "2026-12-05",
+                    "paid_by_user_id": alex["id"],
+                    "split_mode": "equal",
+                    "participants": [alex["id"], sam["id"]],
+                    "category": "Groceries",
+                },
+            )
+            assert reimb_shared_resp.status == 201, reimb_shared_resp.text()
+            reimb_sole_resp = page.request.post(
+                f"{base_url}/api/groups/{reimb_gid}/expenses",
+                data={
+                    "payee": "Solo Tickets",
+                    "description": "Reimbursed sole-ower item",
+                    "amount_minor": 6000,
+                    "expense_date": "2026-12-06",
+                    "paid_by_user_id": sam["id"],
+                    "split_mode": "exact",
+                    "exact_minor": {alex["id"]: 6000, sam["id"]: 0},
+                    "category": "Entertainment",
+                },
+            )
+            assert reimb_sole_resp.status == 201, reimb_sole_resp.text()
+
+            page.goto(f"{base_url}/groups/{reimb_gid}/spending?month=2026-12&scope=group", wait_until="networkidle")
+            sp_card = page.get_by_role("article", name="Shared vs. Personal")
+            expect(sp_card).to_contain_text("Shared")
+            expect(sp_card).to_contain_text("$100.00")
+            expect(sp_card).to_contain_text("Personal")
+            expect(sp_card).to_contain_text("$60.00")
+            expect(net_card).to_have_text("$160.00")
+
+            reimb_shared_only_btn = page.get_by_role("group", name="Filter spending by expense type").get_by_role(
+                "button", name="Shared only"
+            )
+            reimb_shared_only_btn.click()
+            expect(reimb_shared_only_btn).to_have_attribute("aria-pressed", "true")
+            expect(net_card).to_have_text("$100.00")
+
+            page.get_by_role("group", name="Spending scope").get_by_role("button", name="My Share").click()
+            expect(reimb_shared_only_btn).to_have_attribute("aria-pressed", "true")
+            expect(net_card).to_have_text("$50.00")
+
+            reimb_shared_only_btn.click()
+            expect(reimb_shared_only_btn).to_have_attribute("aria-pressed", "false")
+            expect(net_card).to_have_text("$110.00")
+
             browser.close()
 
         assert not console_errors, f"console errors: {console_errors}"
