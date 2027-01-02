@@ -188,11 +188,23 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(spending_panel.get_by_role("heading", name="Category Breakdown")).to_be_visible()
             expect(spending_panel.get_by_role("heading", name="Tag Breakdown")).to_be_visible()
 
-            cat_chip_group = spending_panel.get_by_role("group", name="Filter spending by category")
-            tag_chip_group = spending_panel.get_by_role("group", name="Filter spending by tag")
-            expect(cat_chip_group.get_by_role("button", name="Hobbies", exact=True)).to_be_visible()
-            expect(cat_chip_group.get_by_role("button", name="Groceries", exact=True)).to_be_visible()
-            expect(tag_chip_group.get_by_role("button", name="#paint", exact=True)).to_be_visible()
+            cat_trigger = spending_panel.locator("button.spending-category-trigger")
+            tag_trigger = spending_panel.locator("button.spending-tag-trigger")
+            expect(cat_trigger).to_be_visible()
+            expect(tag_trigger).to_be_visible()
+
+            cat_trigger.click()
+            cat_popover = page.get_by_role("dialog", name="Filter by category")
+            expect(cat_popover.get_by_role("checkbox", name="Hobbies")).to_be_visible()
+            expect(cat_popover.get_by_role("checkbox", name="Groceries")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(cat_popover).to_be_hidden()
+
+            tag_trigger.click()
+            tag_popover = page.get_by_role("dialog", name="Filter by tag")
+            expect(tag_popover.get_by_role("group", name="Filter spending by tag").get_by_role("button", name="#paint", exact=True)).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(tag_popover).to_be_hidden()
 
             net_stat = spending_panel.locator(".spending-stat-card-net .spending-stat-value")
             unfiltered_net = net_stat.inner_text()
@@ -210,25 +222,30 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             page.emulate_media(color_scheme="light")
             page.wait_for_function("() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 20, 18)'")
 
-            # Filter Spending by Category "Hobbies" -> Net Spend becomes $65.00 while other chips remain selectable.
-            hobbies_chip = cat_chip_group.get_by_role("button", name="Hobbies", exact=True)
-            hobbies_chip.click()
-            expect(hobbies_chip).to_have_attribute("aria-pressed", "true")
+            # Filter Spending by Category "Hobbies" -> Net Spend becomes $65.00 while other options remain selectable.
+            cat_trigger.click()
+            hobbies_checkbox = cat_popover.get_by_role("checkbox", name="Hobbies")
+            hobbies_checkbox.click()
+            expect(hobbies_checkbox).to_be_checked()
             expect(net_stat).to_have_text("$65.00")
             expect(spending_panel.get_by_role("button", name="Clear filters")).to_be_visible()
-            # Filter chips stay populated across the full unfiltered month.
-            expect(cat_chip_group.get_by_role("button", name="Groceries", exact=True)).to_be_visible()
+            # Filter options stay populated across the full unfiltered month.
+            expect(cat_popover.get_by_role("checkbox", name="Groceries")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(cat_popover).to_be_hidden()
 
             # Combine with Tag filter "#paint" -> still $65.00.
-            paint_chip = tag_chip_group.get_by_role("button", name="#paint", exact=True)
+            tag_trigger.click()
+            paint_chip = tag_popover.get_by_role("group", name="Filter spending by tag").get_by_role("button", name="#paint", exact=True)
             paint_chip.click()
-            expect(paint_chip).to_have_attribute("aria-pressed", "true")
             expect(net_stat).to_have_text("$65.00")
+            if tag_popover.is_visible():
+                page.keyboard.press("Escape")
 
             # Clear filters -> restores full unfiltered Net Spend.
             spending_panel.get_by_role("button", name="Clear filters").click()
-            expect(hobbies_chip).to_have_attribute("aria-pressed", "false")
-            expect(paint_chip).to_have_attribute("aria-pressed", "false")
+            expect(cat_trigger).to_have_text("All categories")
+            expect(tag_trigger).to_have_text("All tags")
             expect(spending_panel.get_by_role("button", name="Clear filters")).to_have_count(0)
             expect(net_stat).to_have_text(unfiltered_net)
 
@@ -321,11 +338,12 @@ def run_tests(base_url: str, shot_dir: pathlib.Path | None) -> None:
             expect(cat_breakdown_card.locator(".spending-bar-btn").filter(has_text="Hobbies").first).to_contain_text(
                 "$65.00"
             )
-            expect(
-                spending_panel.get_by_role("group", name="Filter spending by category").get_by_role(
-                    "button", name="Hobbies", exact=True
-                )
-            ).to_be_visible()
+            cat_trigger = spending_panel.locator("button.spending-category-trigger")
+            cat_trigger.click()
+            cat_popover = page.get_by_role("dialog", name="Filter by category")
+            expect(cat_popover.get_by_role("checkbox", name="Hobbies")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(cat_popover).to_be_hidden()
 
             ctx.close()
 
