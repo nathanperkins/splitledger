@@ -53,7 +53,7 @@ func collectOpenExpenses(st *ledgerLoaderState, cycleNet *big.Int) ([]OpenExpens
 			continue
 		}
 		tags := parseTagsJSON(exp.TagsJson)
-		if !matchesTagFilter(tags, st.filters.normTag) {
+		if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
 			continue
 		}
 		if st.filters.qLower != "" {
@@ -162,7 +162,7 @@ func collectOpenRefunds(st *ledgerLoaderState, cycleNet *big.Int) ([]RefundDTO, 
 			continue
 		}
 		tags := parseTagsJSON(parent.TagsJson)
-		if !matchesTagFilter(tags, st.filters.normTag) {
+		if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
 			continue
 		}
 		if st.filters.qLower != "" {
@@ -200,7 +200,7 @@ func adjustmentMatchesLedgerFilters(adj sqlc.Adjustment, exp sqlc.Expense, st *l
 		return false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
-	if !matchesTagFilter(tags, st.filters.normTag) {
+	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
 		return false
 	}
 	if st.filters.qLower != "" {
@@ -279,7 +279,7 @@ func collectOpenSettlements(st *ledgerLoaderState, cycleNet *big.Int) ([]Settlem
 }
 
 func countFilteredSettledNonCallerSts(st *ledgerLoaderState, settledNonCallerSts []settledNonCallerSt) int {
-	if st.filters.normTag != "" || st.filters.filterCategory != "" {
+	if st.filters.hasCategoryOrTagFilter() {
 		return 0
 	}
 	count := 0
@@ -339,7 +339,7 @@ func buildSettledSettlementDTO(row sqlc.Settlement, names map[string]string, qLo
 
 func buildSettledSettlementDTOs(ctx context.Context, q *sqlc.Queries, st *ledgerLoaderState, settledNonCallerSts []settledNonCallerSt) ([]SettledSettlementDTO, error) {
 	settledSettlements := []SettledSettlementDTO{}
-	if st.filters.normTag != "" || st.filters.filterCategory != "" {
+	if st.filters.hasCategoryOrTagFilter() {
 		return settledSettlements, nil
 	}
 	settledStRows, err := q.ListSettledSettlementsForUser(ctx, sqlc.ListSettledSettlementsForUserParams{
@@ -434,7 +434,7 @@ func buildSettledItemDTO(st *ledgerLoaderState, sn sqlc.ExpenseUserSnapshot, exp
 		return SettledItemDTO{}, false
 	}
 	tags := parseTagsJSON(exp.TagsJson)
-	if !matchesTagFilter(tags, st.filters.normTag) {
+	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
 		return SettledItemDTO{}, false
 	}
 	if st.filters.qLower != "" {
@@ -542,7 +542,7 @@ func buildSettledRefundDTO(st *ledgerLoaderState, rs sqlc.RefundUserSnapshot, re
 		return SettledRefundDTO{}, false
 	}
 	tags := parseTagsJSON(parent.TagsJson)
-	if !matchesTagFilter(tags, st.filters.normTag) {
+	if !ledger.MatchesSpendingTagFilters(tags, st.filters.filterTags, st.filters.filterUntagged) {
 		return SettledRefundDTO{}, false
 	}
 	if st.filters.qLower != "" {

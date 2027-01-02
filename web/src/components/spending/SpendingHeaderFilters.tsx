@@ -9,9 +9,9 @@ import {
   toggleSpendingCategory,
   toggleSpendingTag,
 } from '../../lib/spending';
-import { SpendingCategoryFilterControl } from './SpendingCategoryFilterControl';
+import { CategoryFilterPopover } from '../ui/CategoryFilterPopover';
+import { TagFilterPopover } from '../ui/TagFilterPopover';
 import { SpendingFilterHelp } from './SpendingFilterHelp';
-import { SpendingTagFilterControl } from './SpendingTagFilterControl';
 
 const SCOPE_TITLES: Record<SpendingScope, string> = {
   group: 'Full total of group expenses ($100 split 50/50 counts as $100).',
@@ -231,25 +231,31 @@ export function SpendingHeaderFilters({
         <SpendingFilterHelp />
 
         {displayedCategories.length > 0 && (
-          <SpendingCategoryFilterControl
+          <CategoryFilterPopover
             groupId={groupId}
             displayedCategories={displayedCategories}
             activeCategories={activeCategories}
             groupCategoryIcons={groupCategoryIcons}
             onChangeCategories={onChangeCategories}
+            controlClassName="spending-category-control"
+            triggerClassName="spending-category-trigger"
+            groupAriaLabel="Select spending categories"
           />
         )}
 
         {showTagsFilterGroup && (
-          <SpendingTagFilterControl
+          <TagFilterPopover
             groupId={groupId}
             displayedTags={displayedTags}
             activeTags={activeTags}
             activeUntagged={activeUntagged}
-            showUntaggedChip={showUntaggedChip}
+            showUntaggedOption={showUntaggedChip}
             onChangeTags={onChangeTags}
             onSelectUntagged={onSelectUntagged}
             onClearTagFilter={onClearTagFilter}
+            controlClassName="spending-tag-control"
+            triggerClassName="spending-tag-trigger"
+            groupAriaLabel="Select spending tags"
           />
         )}
       </div>

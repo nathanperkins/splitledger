@@ -33,11 +33,14 @@ interface LedgerFeedProps {
   currentUserId: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  activeCategory: string;
-  onCategoryChange: (category: string) => void;
+  activeCategories: string[];
+  onChangeCategories: (categories: string[]) => void;
   availableCategories: string[];
-  activeTag: string;
-  onTagChange: (tag: string) => void;
+  activeTags: string[];
+  onChangeTags: (tags: string[]) => void;
+  activeUntagged: boolean;
+  onChangeUntagged: (untagged: boolean) => void;
+  hasUntaggedItems: boolean;
   availableTags: string[];
   availableMetadataKeys?: string[];
   recurringRules?: RecurringRuleDTO[];
@@ -76,11 +79,14 @@ export function LedgerFeed({
   currentUserId,
   searchQuery,
   onSearchChange,
-  activeCategory,
-  onCategoryChange,
+  activeCategories,
+  onChangeCategories,
   availableCategories,
-  activeTag,
-  onTagChange,
+  activeTags,
+  onChangeTags,
+  activeUntagged,
+  onChangeUntagged,
+  hasUntaggedItems,
   availableTags,
   availableMetadataKeys = [],
   recurringRules = [],
@@ -151,8 +157,9 @@ export function LedgerFeed({
 
   const hasFilter =
     searchQuery.trim() !== '' ||
-    activeCategory !== 'all' ||
-    activeTag !== 'all' ||
+    activeCategories.length > 0 ||
+    activeTags.length > 0 ||
+    activeUntagged ||
     dateRange.kind !== 'all';
 
   const settledHistory = groupSettledByCheckpoint(ledger, hasFilter);
@@ -205,13 +212,17 @@ export function LedgerFeed({
     <div className="stack-md">
       <LedgerFilterBar
         groupId={effectiveGroupId}
+        groupCategoryIcons={groupCategoryIcons}
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
-        activeCategory={activeCategory}
-        onCategoryChange={onCategoryChange}
+        activeCategories={activeCategories}
+        onChangeCategories={onChangeCategories}
         availableCategories={availableCategories}
-        activeTag={activeTag}
-        onTagChange={onTagChange}
+        activeTags={activeTags}
+        onChangeTags={onChangeTags}
+        activeUntagged={activeUntagged}
+        onChangeUntagged={onChangeUntagged}
+        hasUntaggedItems={hasUntaggedItems}
         availableTags={availableTags}
         dateRange={dateRange}
         onChangeDateRange={onChangeDateRange}

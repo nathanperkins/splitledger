@@ -11,21 +11,29 @@ import { useAnchoredPopover } from '../ledger/useAnchoredPopover';
 const CATEGORY_PANEL_WIDTH = 300;
 const CATEGORY_ESTIMATED_PANEL_HEIGHT = 320;
 
-interface SpendingCategoryFilterControlProps {
+export interface CategoryFilterPopoverProps {
   groupId: string | null;
   displayedCategories: string[];
   activeCategories: string[];
   groupCategoryIcons?: Record<string, string>;
   onChangeCategories: (categories: string[]) => void;
+  controlClassName?: string;
+  triggerClassName?: string;
+  triggerId?: string;
+  groupAriaLabel?: string;
 }
 
-export function SpendingCategoryFilterControl({
+export function CategoryFilterPopover({
   groupId,
   displayedCategories,
   activeCategories,
   groupCategoryIcons,
   onChangeCategories,
-}: SpendingCategoryFilterControlProps) {
+  controlClassName = 'spending-category-control',
+  triggerClassName = 'spending-category-trigger',
+  triggerId,
+  groupAriaLabel = 'Select categories',
+}: CategoryFilterPopoverProps) {
   const hasActiveCategories = activeCategories.length > 0;
   const totalOptions = displayedCategories.length;
   const showSearch = shouldShowLedgerTagSearch(totalOptions);
@@ -103,11 +111,12 @@ export function SpendingCategoryFilterControl({
   };
 
   return (
-    <div className="ledger-tag-control spending-category-control">
+    <div className={`ledger-tag-control ${controlClassName}`.trim()}>
       <button
         ref={triggerRef}
+        id={triggerId}
         type="button"
-        className={`input ledger-filter-trigger spending-category-trigger${hasActiveCategories ? ' is-active' : ''}`}
+        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveCategories ? ' is-active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
@@ -167,11 +176,7 @@ export function SpendingCategoryFilterControl({
               )}
             </div>
           )}
-          <div
-            className="spending-category-checklist"
-            role="group"
-            aria-label="Select spending categories"
-          >
+          <div className="spending-category-checklist" role="group" aria-label={groupAriaLabel}>
             {filteredCategories.map((cat) => {
               const checked = isSpendingCategorySelected(activeCategories, cat);
               const icon = resolveCategoryIcon(cat, groupCategoryIcons);

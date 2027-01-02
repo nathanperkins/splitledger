@@ -1,5 +1,6 @@
 import { fetchAndDownload, request } from './http.ts';
 import { normLedger, normSettlementDetail } from './normalizers.ts';
+import { appendCategoryQueryParams, appendTagQueryParams } from './spendingApi.ts';
 import type {
   ActivityPageResponse,
   CreateSettlementInput,
@@ -18,7 +19,10 @@ export const ledgerApi = {
     params: {
       q?: string;
       category?: string;
+      categories?: string[];
       tag?: string;
+      tags?: string[];
+      untagged?: boolean;
       dateFrom?: string;
       dateTo?: string;
       view?: 'grouped' | 'chronological';
@@ -36,11 +40,16 @@ export const ledgerApi = {
     if (params.q && params.q.trim()) {
       qs.set('q', params.q.trim());
     }
-    if (params.category && params.category.trim() && params.category !== 'all') {
-      qs.set('category', params.category.trim());
-    }
-    if (params.tag && params.tag.trim() && params.tag !== 'all') {
-      qs.set('tag', params.tag.trim());
+    const legacyCategory =
+      params.category && params.category.trim() && params.category !== 'all'
+        ? params.category.trim()
+        : undefined;
+    const legacyTag =
+      params.tag && params.tag.trim() && params.tag !== 'all' ? params.tag.trim() : undefined;
+    appendCategoryQueryParams(qs, params.categories, legacyCategory);
+    appendTagQueryParams(qs, params.tags, legacyTag);
+    if (params.untagged) {
+      qs.set('untagged', 'true');
     }
     if (params.dateFrom && params.dateFrom.trim()) {
       qs.set('date_from', params.dateFrom.trim());

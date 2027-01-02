@@ -14303,25 +14303,47 @@
             }
           },
           {
-            "description": "Exact category filter (case-insensitive)",
-            "explode": false,
+            "description": "Optional exact category filter (case-insensitive; repeat for multiple, OR union)",
+            "explode": true,
             "in": "query",
             "name": "category",
             "schema": {
-              "description": "Exact category filter (case-insensitive)",
-              "maxLength": 40,
-              "type": "string"
+              "description": "Optional exact category filter (case-insensitive; repeat for multiple, OR union)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           {
-            "description": "Exact tag filter",
-            "explode": false,
+            "description": "Optional exact tag filter (repeat for multiple, OR union; combinable with untagged=true)",
+            "explode": true,
             "in": "query",
             "name": "tag",
             "schema": {
-              "description": "Exact tag filter",
-              "maxLength": 64,
-              "type": "string"
+              "description": "Optional exact tag filter (repeat for multiple, OR union; combinable with untagged=true)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "When true, include items with no tags; combinable with tag via OR union",
+            "explode": false,
+            "in": "query",
+            "name": "untagged",
+            "schema": {
+              "description": "When true, include items with no tags; combinable with tag via OR union",
+              "type": "boolean"
             }
           },
           {

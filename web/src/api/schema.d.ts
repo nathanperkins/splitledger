@@ -7646,10 +7646,12 @@ export interface operations {
             query?: {
                 /** @description Case-insensitive search query */
                 q?: string;
-                /** @description Exact category filter (case-insensitive) */
-                category?: string;
-                /** @description Exact tag filter */
-                tag?: string;
+                /** @description Optional exact category filter (case-insensitive; repeat for multiple, OR union) */
+                category?: string[] | null;
+                /** @description Optional exact tag filter (repeat for multiple, OR union; combinable with untagged=true) */
+                tag?: string[] | null;
+                /** @description When true, include items with no tags; combinable with tag via OR union */
+                untagged?: boolean;
                 /** @description Optional inclusive start date filter (YYYY-MM-DD) */
                 date_from?: string;
                 /** @description Optional inclusive end date filter (YYYY-MM-DD) */

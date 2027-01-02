@@ -1,19 +1,27 @@
+import { useEffect, useRef } from 'react';
 import { ALL_LEDGER_DATE_RANGE, type LedgerDateRange } from '../../lib/ledgerDateRange';
+import { getEffectiveLedgerTags } from '../../lib/ledgerTagFilter';
 import { formatSignedMinor } from '../../lib/money';
 import type { LedgerViewMode } from '../../lib/router';
+import { toggleSpendingCategory, toggleSpendingTag } from '../../lib/spending';
+import { CategoryFilterPopover } from '../ui/CategoryFilterPopover';
+import { TagFilterPopover } from '../ui/TagFilterPopover';
 import { LedgerActiveDateRangeBar, LedgerDateRangeControl } from './LedgerDateRangeControl';
-import { LedgerTagFilterControl } from './LedgerTagFilter';
 import { MAX_BULK_SELECT } from './ledgerFeedHelpers';
 
 interface LedgerFilterBarProps {
   groupId?: string;
+  groupCategoryIcons?: Record<string, string>;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  activeCategory: string;
-  onCategoryChange: (category: string) => void;
+  activeCategories: string[];
+  onChangeCategories: (categories: string[]) => void;
   availableCategories: string[];
-  activeTag: string;
-  onTagChange: (tag: string) => void;
+  activeTags: string[];
+  onChangeTags: (tags: string[]) => void;
+  activeUntagged: boolean;
+  onChangeUntagged: (untagged: boolean) => void;
+  hasUntaggedItems: boolean;
   availableTags: string[];
   dateRange?: LedgerDateRange;
   onChangeDateRange?: (next: LedgerDateRange) => void;
@@ -39,15 +47,26 @@ interface LedgerFilterBarProps {
   offline: boolean;
 }
 
+interface ActiveLedgerChip {
+  key: string;
+  label: string;
+  removeLabel: string;
+  onRemove: () => void;
+}
+
 export function LedgerFilterBar({
   groupId,
+  groupCategoryIcons,
   searchQuery,
   onSearchChange,
-  activeCategory,
-  onCategoryChange,
+  activeCategories,
+  onChangeCategories,
   availableCategories,
-  activeTag,
-  onTagChange,
+  activeTags,
+  onChangeTags,
+  activeUntagged,
+  onChangeUntagged,
+  hasUntaggedItems,
   availableTags,
   dateRange = ALL_LEDGER_DATE_RANGE,
   onChangeDateRange,
@@ -73,11 +92,79 @@ export function LedgerFilterBar({
   offline,
 }: LedgerFilterBarProps) {
   const showRightSlot = showOpenSumBadge || (bulkEditEnabled && visibleSelectableCount > 0);
+  const effectiveTags = getEffectiveLedgerTags(availableTags, activeTags);
+  const showUntaggedOption = (effectiveTags.length > 0 && hasUntaggedItems) || activeUntagged;
+
+  const activeChips: ActiveLedgerChip[] = [];
+  for (const cat of activeCategories) {
+    activeChips.push({
+      key: `category:${cat.toLowerCase()}`,
+      label: `Category: ${cat}`,
+      removeLabel: `Remove Category ${cat} filter`,
+      onRemove: () => onChangeCategories(toggleSpendingCategory(activeCategories, cat)),
+    });
+  }
+  for (const tag of activeTags) {
+    activeChips.push({
+      key: `tag:${tag}`,
+      label: `Tag: #${tag}`,
+      removeLabel: `Remove Tag #${tag} filter`,
+      onRemove: () => onChangeTags(toggleSpendingTag(activeTags, tag)),
+    });
+  }
+  if (activeUntagged) {
+    activeChips.push({
+      key: 'untagged',
+      label: 'No tag',
+      removeLabel: 'Remove No tag filter',
+      onRemove: () => onChangeUntagged(false),
+    });
+  }
+
+  const filterRowRef = useRef<HTMLDivElement>(null);
+  const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const pendingFocusIndexRef = useRef<number | null>(null);
+  const pendingFocusRowRef = useRef(false);
+
+  useEffect(() => {
+    if (pendingFocusRowRef.current) {
+      pendingFocusRowRef.current = false;
+      pendingFocusIndexRef.current = null;
+      (
+        filterRowRef.current?.querySelector<HTMLElement>('#ledger-category-filter') ??
+        filterRowRef.current?.querySelector<HTMLElement>('#ledger-search')
+      )?.focus();
+      return;
+    }
+    if (pendingFocusIndexRef.current !== null) {
+      const targetIdx = pendingFocusIndexRef.current;
+      pendingFocusIndexRef.current = null;
+      if (activeChips.length === 0) {
+        (
+          filterRowRef.current?.querySelector<HTMLElement>('#ledger-category-filter') ??
+          filterRowRef.current?.querySelector<HTMLElement>('#ledger-search')
+        )?.focus();
+        return;
+      }
+      pillRefs.current[Math.min(targetIdx, activeChips.length - 1)]?.focus();
+    }
+  });
+
+  const handleClearTagFilter = () => {
+    onChangeTags([]);
+    onChangeUntagged(false);
+  };
+
+  const handleClearCategoryAndTagFilters = () => {
+    onChangeCategories([]);
+    onChangeTags([]);
+    onChangeUntagged(false);
+  };
 
   return (
     <>
       <div className="filter-bar">
-        <div className="filter-top-row">
+        <div ref={filterRowRef} className="filter-top-row">
           <label htmlFor="ledger-search" className="visually-hidden">
             Search payees, descriptions, amounts, comments, or adjustments
           </label>
@@ -89,28 +176,30 @@ export function LedgerFilterBar({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
-          <label htmlFor="ledger-category-filter" className="visually-hidden">
-            Filter by category
-          </label>
-          <select
-            id="ledger-category-filter"
-            aria-label="Filter by category"
-            className={`input ledger-category-select${activeCategory !== 'all' ? ' is-active' : ''}`}
-            value={activeCategory}
-            onChange={(e) => onCategoryChange(e.target.value)}
-          >
-            <option value="all">All categories</option>
-            {availableCategories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-          <LedgerTagFilterControl
-            groupId={groupId}
-            activeTag={activeTag}
-            onTagChange={onTagChange}
-            availableTags={availableTags}
+          <CategoryFilterPopover
+            groupId={groupId ?? null}
+            displayedCategories={availableCategories}
+            activeCategories={activeCategories}
+            groupCategoryIcons={groupCategoryIcons}
+            onChangeCategories={onChangeCategories}
+            controlClassName="ledger-category-control"
+            triggerClassName="ledger-category-trigger"
+            triggerId="ledger-category-filter"
+            groupAriaLabel="Select ledger categories"
+          />
+          <TagFilterPopover
+            groupId={groupId ?? null}
+            displayedTags={effectiveTags}
+            activeTags={activeTags}
+            activeUntagged={activeUntagged}
+            showUntaggedOption={showUntaggedOption}
+            onChangeTags={onChangeTags}
+            onSelectUntagged={onChangeUntagged}
+            onClearTagFilter={handleClearTagFilter}
+            controlClassName=""
+            triggerClassName="ledger-tag-trigger"
+            groupAriaLabel="Select ledger tags"
+            clearFocusFallbackId="ledger-search"
           />
           {onChangeDateRange && (
             <LedgerDateRangeControl
@@ -144,6 +233,40 @@ export function LedgerFilterBar({
             </div>
           )}
         </div>
+        {activeChips.length > 0 && (
+          <div className="spending-active-filters" role="group" aria-label="Active ledger filters">
+            {activeChips.map((chip, idx) => (
+              <button
+                key={chip.key}
+                ref={(el) => {
+                  pillRefs.current[idx] = el;
+                }}
+                type="button"
+                className="spending-active-pill"
+                aria-label={chip.removeLabel}
+                onClick={() => {
+                  pendingFocusIndexRef.current = idx;
+                  chip.onRemove();
+                }}
+              >
+                <span className="spending-active-pill-text">{chip.label}</span>
+                <span className="spending-active-pill-x" aria-hidden="true">
+                  ×
+                </span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-sm spending-clear-filters-btn"
+              onClick={() => {
+                pendingFocusRowRef.current = true;
+                handleClearCategoryAndTagFilters();
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
         {onChangeDateRange && dateRange.kind !== 'all' && (
           <LedgerActiveDateRangeBar
             range={dateRange}
