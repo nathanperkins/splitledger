@@ -593,13 +593,10 @@ export function useLedgerData({
     setLedger,
   ]);
 
-  const updateCategoryFilters = useCallback(
-    (next: { included: string[]; excluded: string[] }) => {
-      setActiveCategories(next.included);
-      setExcludedCategories(next.excluded);
-    },
-    [],
-  );
+  const updateCategoryFilters = useCallback((next: { included: string[]; excluded: string[] }) => {
+    setActiveCategories(next.included);
+    setExcludedCategories(next.excluded);
+  }, []);
 
   const updateTagFilters = useCallback(
     (next: {

@@ -169,9 +169,7 @@ export function useGroupSecondaryData({
       ? spendingExcludedCategoriesKey.split('\x00')
       : [];
     const sortedTags = spendingTagsKey ? spendingTagsKey.split('\x00') : [];
-    const sortedExcludedTags = spendingExcludedTagsKey
-      ? spendingExcludedTagsKey.split('\x00')
-      : [];
+    const sortedExcludedTags = spendingExcludedTagsKey ? spendingExcludedTagsKey.split('\x00') : [];
     const effectiveRollingTo =
       spendingPeriod === 'rolling' ? spendingRollingEndDate || todayPlainDate() : '';
     const spendingQueryKey = JSON.stringify([

@@ -108,10 +108,7 @@ export function LedgerFilterBar({
   offline,
 }: LedgerFilterBarProps) {
   const showRightSlot = showOpenSumBadge || (bulkEditEnabled && visibleSelectableCount > 0);
-  const effectiveTags = getEffectiveLedgerTags(availableTags, [
-    ...activeTags,
-    ...excludedTags,
-  ]);
+  const effectiveTags = getEffectiveLedgerTags(availableTags, [...activeTags, ...excludedTags]);
   const showUntaggedOption =
     (effectiveTags.length > 0 && hasUntaggedItems) || activeUntagged || excludedUntagged;
 

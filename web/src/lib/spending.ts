@@ -206,7 +206,11 @@ export function resolveDisplayExcludedCategories(
   summary: Pick<SpendingSummaryDTO, 'excluded_categories'> | null,
   summaryMatchesFilters: boolean,
 ): string[] {
-  if (summaryMatchesFilters && summary?.excluded_categories && summary.excluded_categories.length > 0) {
+  if (
+    summaryMatchesFilters &&
+    summary?.excluded_categories &&
+    summary.excluded_categories.length > 0
+  ) {
     return normalizeSpendingCategories(summary.excluded_categories);
   }
   return normalizeSpendingCategories(excludedCategories);

@@ -24,7 +24,10 @@ describe('spending exclude filter helpers', () => {
       'Excl. 2 categories',
     );
     assert.equal(formatSpendingCategoryFilterLabel(['Travel'], ['Groceries']), '1 incl., 1 excl.');
-    assert.equal(formatSpendingTagFilterLabel([], false, ['sim-racing'], false), 'Excl. #sim-racing');
+    assert.equal(
+      formatSpendingTagFilterLabel([], false, ['sim-racing'], false),
+      'Excl. #sim-racing',
+    );
     assert.equal(formatSpendingTagFilterLabel([], false, [], true), 'Excl. No tag');
     assert.equal(formatSpendingTagFilterLabel([], false, ['sim-racing'], true), 'Excl. 2 tags');
     assert.equal(
@@ -35,11 +38,7 @@ describe('spending exclude filter helpers', () => {
 
   it('resolves displayed excluded categories/tags from matching summary', () => {
     assert.deepEqual(
-      resolveDisplayExcludedCategories(
-        ['groceries'],
-        { excluded_categories: ['Groceries'] },
-        true,
-      ),
+      resolveDisplayExcludedCategories(['groceries'], { excluded_categories: ['Groceries'] }, true),
       ['Groceries'],
     );
     assert.deepEqual(
