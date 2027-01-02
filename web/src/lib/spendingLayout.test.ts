@@ -11,6 +11,7 @@ import {
   resetSpendingLayoutPrefs,
   saveSpendingLayoutPrefs,
   toggleSpendingCardCollapsed,
+  toggleSpendingControlsCollapsed,
 } from './spendingLayout.ts';
 
 function createMemoryStorage() {
@@ -341,5 +342,32 @@ describe('toggleSpendingCardCollapsed and isCustomSpendingLayout', () => {
       }),
       false,
     );
+  });
+
+  it('normalizes, toggles, persists, and resets controlsCollapsed without marking layout custom', () => {
+    const storage = createMemoryStorage();
+    setStorage(storage);
+
+    const def = createDefaultSpendingLayoutPrefs();
+    assert.equal(Object.hasOwn(def, 'controlsCollapsed'), false);
+
+    const collapsed = toggleSpendingControlsCollapsed(def);
+    assert.equal(collapsed.controlsCollapsed, true);
+    assert.equal(isCustomSpendingLayout(collapsed), false);
+
+    saveSpendingLayoutPrefs(collapsed);
+    assert.equal(loadSpendingLayoutPrefs().controlsCollapsed, true);
+
+    const expanded = toggleSpendingControlsCollapsed(collapsed);
+    assert.equal(Object.hasOwn(expanded, 'controlsCollapsed'), false);
+
+    storage.setItem(
+      SPENDING_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ order: [...def.order], collapsed: {}, controlsCollapsed: 'yes' }),
+    );
+    assert.equal(Object.hasOwn(loadSpendingLayoutPrefs(), 'controlsCollapsed'), false);
+
+    saveSpendingLayoutPrefs(collapsed);
+    assert.equal(Object.hasOwn(resetSpendingLayoutPrefs(), 'controlsCollapsed'), false);
   });
 });

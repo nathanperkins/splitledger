@@ -10,6 +10,10 @@
   white-space: nowrap;
 }
 
+.spending-controls-collapsed {
+  flex-wrap: nowrap;
+}
+
 .spending-customizable-list {
   position: relative;
   min-inline-size: 0;
@@ -254,6 +258,27 @@ html.is-spending-dragging * {
 }
 
 @media (max-width: 520px) {
+  .spending-header-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.55rem 0.5rem;
+  }
+
+  .spending-header-controls {
+    display: contents;
+  }
+
+  .spending-header-controls > .spending-collapse-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .spending-header-controls > .export-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
   .spending-customizable-list.is-customizing .spending-section-item {
     padding: 0.35rem;
   }

@@ -312,6 +312,31 @@ def run() -> None:
             match_box = matching_card.bounding_box()
             assert list_box and match_box and match_box["y"] < list_box["y"]
 
+            # 6. Controls card collapses to compact bar (with filter count & heading), exits Customize, persists, and restores focus.
+            page.locator(".spending-header-card button.spending-customize-btn").click()
+            expect(page.locator(".spending-customizable-list.is-customizing")).to_have_count(1)
+            ctrl_btn = page.locator("[data-spending-controls-collapse-btn]")
+            expect(ctrl_btn).to_have_attribute("aria-expanded", "true")
+            assert ctrl_btn.get_attribute("aria-controls") is not None
+            ctrl_btn.click()
+            ctrl_btn = page.locator("[data-spending-controls-collapse-btn]")
+            expect(ctrl_btn).to_have_attribute("aria-expanded", "false")
+            expect(ctrl_btn).to_be_focused()
+            assert ctrl_btn.get_attribute("aria-controls") is None
+            expect(page.locator(".spending-customizable-list.is-customizing")).to_have_count(0)
+            expect(page.locator("#spending-heading")).to_be_visible()
+            expect(page.locator(".spending-header-card")).to_contain_text("December 2026 · Group · 1 filter")
+            expect(page.locator(".spending-period-toolbar")).to_have_count(0)
+            page.reload(wait_until="networkidle")
+            expect(page.locator("[data-spending-controls-collapse-btn]")).to_have_attribute(
+                "aria-expanded", "false"
+            )
+            page.locator("[data-spending-controls-collapse-btn]").click()
+            ctrl_btn = page.locator("[data-spending-controls-collapse-btn]")
+            expect(ctrl_btn).to_have_attribute("aria-expanded", "true")
+            expect(ctrl_btn).to_be_focused()
+            expect(page.locator(".spending-period-toolbar")).to_be_visible()
+
             ctx.close()
 
             # 6. Mobile viewport (390x844, has_touch=True): clean KPI->card gap, zero overflow, >= 44px touch targets.
@@ -386,6 +411,7 @@ def run() -> None:
                         '.spending-customize-btn',
                         '.spending-reset-layout-btn',
                         '.spending-collapse-btn',
+                        '[data-spending-controls-collapse-btn]',
                         '.spending-drag-handle',
                         '.spending-move-btn',
                     ];

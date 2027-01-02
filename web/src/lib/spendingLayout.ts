@@ -28,6 +28,7 @@ const VALID_CARD_IDS: ReadonlySet<string> = new Set<string>(DEFAULT_SPENDING_CAR
 export interface SpendingLayoutPrefs {
   order: SpendingCardId[];
   collapsed: Partial<Record<SpendingCardId, boolean>>;
+  controlsCollapsed?: boolean;
 }
 
 function isValidSpendingCardId(value: unknown): value is SpendingCardId {
@@ -84,10 +85,14 @@ export function normalizeSpendingLayoutPrefs(raw: unknown): SpendingLayoutPrefs 
     return createDefaultSpendingLayoutPrefs();
   }
   const obj = raw as Record<string, unknown>;
-  return {
+  const normalized: SpendingLayoutPrefs = {
     order: normalizeSpendingCardOrder(obj.order),
     collapsed: normalizeCollapsedMap(obj.collapsed),
   };
+  if (obj.controlsCollapsed === true) {
+    normalized.controlsCollapsed = true;
+  }
+  return normalized;
 }
 
 export function loadSpendingLayoutPrefs(): SpendingLayoutPrefs {
@@ -223,6 +228,16 @@ export function toggleSpendingCardCollapsed(
     next[cardId] = true;
   }
   return next;
+}
+
+export function toggleSpendingControlsCollapsed(prefs: SpendingLayoutPrefs): SpendingLayoutPrefs {
+  const normalized = normalizeSpendingLayoutPrefs(prefs);
+  if (normalized.controlsCollapsed) {
+    delete normalized.controlsCollapsed;
+  } else {
+    normalized.controlsCollapsed = true;
+  }
+  return normalized;
 }
 
 export function isCustomSpendingLayout(prefs: SpendingLayoutPrefs): boolean {

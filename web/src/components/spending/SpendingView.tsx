@@ -463,6 +463,22 @@ export function SpendingView({
         customizeBtnRef={layout.customizeBtnRef}
         onToggleCustomize={layout.handleToggleCustomize}
         onResetLayout={layout.handleResetLayout}
+        controlsCollapsed={layout.controlsCollapsed}
+        controlsCollapseBtnRef={layout.controlsCollapseBtnRef}
+        onToggleControlsCollapsed={layout.handleToggleControlsCollapsed}
+        collapsedSummaryHint={(() => {
+          const scopeLabel = scope === 'my_share' ? 'My Share' : 'Group';
+          const filterCount =
+            (sharedOnly ? 1 : 0) +
+            (state.effectiveInvolvedOnly ? 1 : 0) +
+            activeCategories.length +
+            (activeUntagged || activeTag ? 1 : 0) +
+            (state.selectedDay ? 1 : 0) +
+            (state.activeMerchantKey ? 1 : 0);
+          const filterPart =
+            filterCount > 0 ? ` · ${filterCount} ${filterCount === 1 ? 'filter' : 'filters'}` : '';
+          return `${state.periodLabel} · ${scopeLabel}${filterPart}`;
+        })()}
       />
 
       {error && (
