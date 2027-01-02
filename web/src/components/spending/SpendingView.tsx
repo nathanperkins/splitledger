@@ -5,6 +5,7 @@ import {
   type SpendingPeriod,
   type SpendingScope,
   resolveDisplaySpendingCategories,
+  resolveDisplaySpendingTags,
 } from '../../lib/spending';
 import type { SpendingCardId } from '../../lib/spendingLayout';
 import type { TrendWindowMonths } from '../../lib/spendingTrends';
@@ -46,11 +47,12 @@ interface SpendingViewProps {
   sharedOnly: boolean;
   onChangeSharedOnly: (next: boolean) => void;
   activeCategories: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   onChangeCategories: (categories: string[]) => void;
-  onSelectTag: (tag: string) => void;
+  onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onClearTagFilter: () => void;
   onClearFilters: () => void;
   onOpenExpense: (expenseId: string) => void;
   onOpenSettings?: () => void;
@@ -85,11 +87,12 @@ export function SpendingView({
   sharedOnly,
   onChangeSharedOnly,
   activeCategories,
-  activeTag,
+  activeTags,
   activeUntagged,
   onChangeCategories,
-  onSelectTag,
+  onChangeTags,
   onSelectUntagged,
+  onClearTagFilter,
   onClearFilters,
   onOpenExpense,
   onOpenSettings,
@@ -114,10 +117,10 @@ export function SpendingView({
     involvedOnly,
     sharedOnly,
     activeCategories,
-    activeTag,
+    activeTags,
     activeUntagged,
     onChangeCategories,
-    onSelectTag,
+    onChangeTags,
     onSelectUntagged,
     onClearFilters,
     summary,
@@ -269,7 +272,7 @@ export function SpendingView({
           sortedTags={state.sortedTags}
           maxTagNet={state.maxTagNet}
           tagCountLabel={state.tagCountLabel}
-          activeTag={activeTag}
+          activeTags={activeTags}
           activeUntagged={activeUntagged}
           onBarSelectTagItem={state.handleBarSelectTagItem}
           layoutControls={layoutControls}
@@ -435,11 +438,12 @@ export function SpendingView({
         onChangeCategories={onChangeCategories}
         showTagsFilterGroup={state.showTagsFilterGroup}
         displayedTags={state.displayedTags}
-        activeTag={activeTag}
+        activeTags={activeTags}
         activeUntagged={activeUntagged}
         showUntaggedChip={state.showUntaggedChip}
-        onSelectTag={onSelectTag}
+        onChangeTags={onChangeTags}
         onSelectUntagged={onSelectUntagged}
+        onClearTagFilter={onClearTagFilter}
         selectedDay={state.selectedDay}
         onClearDay={() => state.handleSelectDay('')}
         activeMerchantKey={state.activeMerchantKey}
@@ -472,7 +476,8 @@ export function SpendingView({
             (sharedOnly ? 1 : 0) +
             (state.effectiveInvolvedOnly ? 1 : 0) +
             activeCategories.length +
-            (activeUntagged || activeTag ? 1 : 0) +
+            activeTags.length +
+            (activeUntagged ? 1 : 0) +
             (state.selectedDay ? 1 : 0) +
             (state.activeMerchantKey ? 1 : 0);
           const filterPart =
@@ -662,11 +667,11 @@ export function SpendingView({
               summary,
               state.summaryMatchesFilters,
             )}
-            activeTag={
-              !activeUntagged && activeTag && state.summaryMatchesFilters && summary?.active_tag
-                ? summary.active_tag
-                : activeTag
-            }
+            activeTags={resolveDisplaySpendingTags(
+              activeTags,
+              summary,
+              state.summaryMatchesFilters,
+            )}
             activeUntagged={activeUntagged}
             onClose={() => state.setExportDialogFormat(null)}
             onOpenSettings={onOpenSettings}

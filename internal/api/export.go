@@ -1236,18 +1236,16 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		writeExportStatusError(w, err, "invalid shared_only parameter")
 		return
 	}
-	rawTag := qs.Get("tag")
-	if untagged && strings.TrimSpace(rawTag) != "" {
-		writeProblemError(w, http.StatusUnprocessableEntity, "tag and untagged=true cannot be combined")
-		return
-	}
-
 	filterCategories, err := validateSpendingCategoryFilters(qs["category"], "")
 	if err != nil {
 		writeExportStatusError(w, err, "invalid category filter")
 		return
 	}
-	_, filterTag := normalizeSpendingFilters("", rawTag)
+	filterTags, err := validateSpendingTagFilters(qs["tag"], "")
+	if err != nil {
+		writeExportStatusError(w, err, "invalid tag filter")
+		return
+	}
 	effectiveInvolvedOnly := involvedOnly && scope == SpendingScopeGroup
 	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly || sharedOnly
 
@@ -1312,7 +1310,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 			OwedByExp:          owedByExp,
 			Involvement:        involvement,
 			FilterCategories:   filterCategories,
-			FilterTag:          filterTag,
+			FilterTags:         filterTags,
 			FilterUntagged:     untagged,
 			ExcludePersonal:    sharedOnly,
 			IncludeItems:       true,
@@ -1352,6 +1350,7 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 				Category:     summary.ActiveCategory,
 				Categories:   summary.ActiveCategories,
 				Tag:          summary.ActiveTag,
+				Tags:         summary.ActiveTags,
 				Untagged:     summary.ActiveUntagged,
 				InvolvedOnly: summary.InvolvedOnly,
 				SharedOnly:   summary.SharedOnly,

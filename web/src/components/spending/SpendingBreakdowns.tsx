@@ -8,7 +8,7 @@ import {
   normalizeCategoryColorKey,
 } from '../../lib/categoryColors';
 import { formatMinor } from '../../lib/money';
-import { isSpendingCategorySelected } from '../../lib/spending';
+import { isSpendingCategorySelected, isSpendingTagSelected } from '../../lib/spending';
 import { type CompositionChartMode, SpendingCompositionChart } from './SpendingCompositionChart';
 
 export interface SpendingCategoryBreakdownCardProps {
@@ -182,7 +182,7 @@ export interface SpendingTagBreakdownCardProps {
   sortedTags: TagSpendingDTO[];
   maxTagNet: number;
   tagCountLabel: string;
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   onBarSelectTagItem: (item: TagSpendingDTO) => void;
   layoutControls?: ReactNode;
@@ -195,7 +195,7 @@ export function SpendingTagBreakdownCard({
   sortedTags,
   maxTagNet,
   tagCountLabel,
-  activeTag,
+  activeTags,
   activeUntagged,
   onBarSelectTagItem,
   layoutControls,
@@ -224,7 +224,7 @@ export function SpendingTagBreakdownCard({
             const isUntaggedItem = Boolean(item.untagged);
             const isSelected = isUntaggedItem
               ? activeUntagged
-              : !activeUntagged && activeTag === item.tag;
+              : isSpendingTagSelected(activeTags, item.tag);
             const rowKey = isUntaggedItem ? '__untagged__' : `tag:${item.tag}`;
             return (
               <button

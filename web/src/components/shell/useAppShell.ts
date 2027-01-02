@@ -207,7 +207,7 @@ export function useAppShell() {
     spendingInvolvedOnly: spendingNav.spendingInvolvedOnly,
     spendingSharedOnly: spendingNav.spendingSharedOnly,
     spendingCategories: spendingNav.spendingCategories,
-    spendingTag: spendingNav.spendingTag,
+    spendingTags: spendingNav.spendingTags,
     spendingUntagged: spendingNav.spendingUntagged,
     refreshTick,
     switchSeqRef,

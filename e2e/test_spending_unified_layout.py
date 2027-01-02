@@ -222,10 +222,11 @@ def run() -> None:
             expect(tag_popover).to_be_hidden()
             expect(tag_trigger).to_be_focused()
 
-            # Select #weekly -> dismiss tag chip -> dismiss category chip.
+            # Select #weekly -> close popover -> dismiss tag chip -> dismiss category chip.
             tag_trigger.click()
             expect(tag_popover).to_be_visible()
-            tag_popover.get_by_role("button", name="#weekly").click()
+            tag_popover.get_by_role("checkbox", name="#weekly").check()
+            page.keyboard.press("Escape")
             expect(tag_popover).to_be_hidden()
             expect(active_filters.get_by_role("button", name="Remove Tag #weekly filter")).to_be_visible()
             active_filters.get_by_role("button", name="Remove Tag #weekly filter").click()

@@ -4485,6 +4485,7 @@ export interface components {
             scope: string;
             shared_only: boolean;
             tag?: string;
+            tags?: string[] | null;
             to_date?: string;
             untagged: boolean;
         };
@@ -4661,6 +4662,7 @@ export interface components {
             active_categories?: string[] | null;
             active_category?: string;
             active_tag?: string;
+            active_tags?: string[] | null;
             active_untagged?: boolean;
             available_categories: string[] | null;
             available_tags: string[] | null;
@@ -4803,6 +4805,7 @@ export interface components {
             active_categories?: string[] | null;
             active_category?: string;
             active_tag?: string;
+            active_tags?: string[] | null;
             active_untagged?: boolean;
             /** Format: int64 */
             average_net_spend_minor: number;
@@ -8697,9 +8700,9 @@ export interface operations {
                 trend_months?: number;
                 /** @description Optional exact category filter (case-insensitive; repeat for multiple) */
                 category?: string[] | null;
-                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
-                tag?: string;
-                /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
+                /** @description Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true) */
+                tag?: string[] | null;
+                /** @description When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union */
                 untagged?: boolean;
                 /** @description When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
@@ -8754,9 +8757,9 @@ export interface operations {
                 scope?: string;
                 /** @description Optional exact category filter (case-insensitive) */
                 category?: string;
-                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
-                tag?: string;
-                /** @description When true, include only untagged expenses and linked refunds */
+                /** @description Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true) */
+                tag?: string[];
+                /** @description When true, include untagged expenses and linked refunds (combinable with tag via OR union) */
                 untagged?: boolean;
                 /** @description When true in group scope, include only expenses where the caller is payer or participant */
                 involved_only?: boolean;
@@ -8924,9 +8927,9 @@ export interface operations {
                 months?: number;
                 /** @description Optional exact category filter (case-insensitive; repeat for multiple) */
                 category?: string[] | null;
-                /** @description Optional exact tag filter (mutually exclusive with untagged=true) */
-                tag?: string;
-                /** @description When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag */
+                /** @description Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true) */
+                tag?: string[] | null;
+                /** @description When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union */
                 untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;

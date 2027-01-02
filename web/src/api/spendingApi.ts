@@ -39,6 +39,37 @@ export function appendCategoryQueryParams(
   }
 }
 
+export function appendTagQueryParams(
+  qs: URLSearchParams,
+  tags?: readonly string[],
+  legacyTag?: string,
+): void {
+  const seen = new Set<string>();
+  const addList = (items: readonly string[]) => {
+    for (const raw of items) {
+      const norm = raw
+        .trim()
+        .replace(/^#+/, '')
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean)
+        .join('-');
+      if (!norm || seen.has(norm)) {
+        continue;
+      }
+      seen.add(norm);
+      qs.append('tag', norm);
+    }
+  };
+  if (tags && tags.length > 0) {
+    addList(tags);
+  }
+  if (seen.size === 0 && legacyTag) {
+    addList([legacyTag]);
+  }
+}
+
 export const spendingApi = {
   getSpending: async (
     groupId: string,
@@ -52,6 +83,7 @@ export const spendingApi = {
       category?: string;
       categories?: string[];
       tag?: string;
+      tags?: string[];
       untagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
@@ -78,9 +110,8 @@ export const spendingApi = {
       qs.set('trend_months', String(params.trendMonths));
     }
     appendCategoryQueryParams(qs, params.categories, params.category);
-    if (params.tag && params.tag.trim()) {
-      qs.set('tag', params.tag.trim());
-    } else if (params.untagged) {
+    appendTagQueryParams(qs, params.tags, params.tag);
+    if (params.untagged) {
       qs.set('untagged', 'true');
     }
     if (params.scope !== 'my_share' && params.involvedOnly) {
@@ -147,6 +178,7 @@ export const spendingApi = {
       category?: string;
       categories?: string[];
       tag?: string;
+      tags?: string[];
       untagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
@@ -158,9 +190,8 @@ export const spendingApi = {
       months: String(params.months ?? 3),
     });
     appendCategoryQueryParams(qs, params.categories, params.category);
-    if (params.tag && params.tag.trim()) {
-      qs.set('tag', params.tag.trim());
-    } else if (params.untagged) {
+    appendTagQueryParams(qs, params.tags, params.tag);
+    if (params.untagged) {
       qs.set('untagged', 'true');
     }
     if (params.involvedOnly) {
@@ -194,10 +225,9 @@ export const spendingApi = {
     }
     qs.set('scope', filters.scope);
     appendCategoryQueryParams(qs, filters.categories, filters.category);
+    appendTagQueryParams(qs, filters.tags, filters.tag);
     if (filters.untagged) {
       qs.set('untagged', 'true');
-    } else if (filters.tag?.trim()) {
-      qs.set('tag', filters.tag.trim());
     }
     if (filters.scope === 'group' && filters.involvedOnly) {
       qs.set('involved_only', 'true');

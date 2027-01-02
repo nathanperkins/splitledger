@@ -265,8 +265,8 @@ func registerRawRouteOpenAPI(humaAPI huma.API) {
 			{Name: "year", In: "query", Description: "Year formatted as YYYY (used when period=year)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(4)}},
 			{Name: "scope", In: "query", Description: "Spending scope: group (default) or my_share", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(16)}},
 			{Name: "category", In: "query", Description: "Optional exact category filter (case-insensitive)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(40)}},
-			{Name: "tag", In: "query", Description: "Optional exact tag filter (mutually exclusive with untagged=true)", Schema: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(64)}},
-			{Name: "untagged", In: "query", Description: "When true, include only untagged expenses and linked refunds", Schema: &huma.Schema{Type: huma.TypeBoolean}},
+			{Name: "tag", In: "query", Description: "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)", Schema: &huma.Schema{Type: huma.TypeArray, MaxItems: ptrInt(50), Items: &huma.Schema{Type: huma.TypeString, MaxLength: ptrInt(64)}}},
+			{Name: "untagged", In: "query", Description: "When true, include untagged expenses and linked refunds (combinable with tag via OR union)", Schema: &huma.Schema{Type: huma.TypeBoolean}},
 			{Name: "involved_only", In: "query", Description: "When true in group scope, include only expenses where the caller is payer or participant", Schema: &huma.Schema{Type: huma.TypeBoolean}},
 		},
 		Responses: mergeOpenAPIResponses(

@@ -15,6 +15,7 @@ type spendingAggregator struct {
 	group             sqlc.Group
 	opts              SpendingAggregationOptions
 	filterCategories  []string
+	filterTags        []string
 	now               time.Time
 	groupCurrency     string
 	groupCatIndex     map[string]int
@@ -125,6 +126,7 @@ func newSpendingAggregator(
 		group:             group,
 		opts:              opts,
 		filterCategories:  ledger.NormalizeSpendingCategoryFilters(opts.FilterCategories, opts.FilterCategory),
+		filterTags:        ledger.NormalizeSpendingTagFilters(opts.FilterTags, opts.FilterTag),
 		now:               now,
 		groupCurrency:     groupCurrency,
 		groupCatIndex:     groupCatIndex,
@@ -158,7 +160,7 @@ func newSpendingAggregator(
 		opts.Period.Period == SpendingPeriodMonth &&
 		opts.Period.Key == now.Format("2006-01")
 	if agg.isCurrentMonth && agg.hasPriorPeriod {
-		agg.paceMonths = expandTrailingMonths(agg.priorPeriod.Key, maxPaceRollingMonths)
+		agg.paceMonths = ledger.ExpandTrailingMonths(agg.priorPeriod.Key, maxPaceRollingMonths)
 		if len(agg.paceMonths) > 0 {
 			agg.paceWindowStart = agg.paceMonths[0]
 			agg.paceWindowEnd = agg.paceMonths[len(agg.paceMonths)-1]
@@ -208,7 +210,7 @@ func (agg *spendingAggregator) canonicalCat(raw string) string {
 }
 
 func (agg *spendingAggregator) recordActiveDate(isoDate string) {
-	ym, ok := extractYearMonth(isoDate)
+	ym, ok := ledger.ExtractYearMonth(isoDate)
 	if !ok {
 		return
 	}
@@ -344,7 +346,7 @@ func (agg *spendingAggregator) ensureUntagged() *TagSpendingDTO {
 
 func (agg *spendingAggregator) matchesRowDate(isoDate string) bool {
 	if len(agg.opts.MonthSet) > 0 {
-		ym, ok := extractYearMonth(isoDate)
+		ym, ok := ledger.ExtractYearMonth(isoDate)
 		if !ok {
 			return false
 		}
@@ -524,6 +526,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 	})
 
 	activeCategories, activeCategory := ledger.ResolveActiveSpendingCategories(agg.filterCategories, agg.groupCatCanonical, agg.availCatMap)
+	activeTags, activeTag := ledger.ResolveActiveSpendingTags(agg.filterTags)
 
 	finalizeSharedPersonal(&agg.sharedPersonal)
 	finalizeFixedVariable(&agg.fixedVariable)
@@ -567,7 +570,8 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		Scope:                 string(agg.opts.Scope),
 		ActiveCategory:        activeCategory,
 		ActiveCategories:      activeCategories,
-		ActiveTag:             agg.opts.FilterTag,
+		ActiveTag:             activeTag,
+		ActiveTags:            activeTags,
 		ActiveUntagged:        agg.opts.FilterUntagged,
 		InvolvedOnly:          agg.opts.Involvement != nil && agg.opts.Scope != SpendingScopeMyShare,
 		SharedOnly:            agg.opts.ExcludePersonal,

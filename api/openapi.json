@@ -8727,6 +8727,15 @@
           "tag": {
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "to_date": {
             "type": "string"
           },
@@ -9258,6 +9267,15 @@
           "active_tag": {
             "type": "string"
           },
+          "active_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "active_untagged": {
             "type": "boolean"
           },
@@ -9704,6 +9722,15 @@
           },
           "active_tag": {
             "type": "string"
+          },
+          "active_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "active_untagged": {
             "type": "boolean"
@@ -16089,23 +16116,29 @@
             }
           },
           {
-            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
-            "explode": false,
+            "description": "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)",
+            "explode": true,
             "in": "query",
             "name": "tag",
             "schema": {
-              "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
-              "maxLength": 64,
-              "type": "string"
+              "description": "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           {
-            "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+            "description": "When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union",
             "explode": false,
             "in": "query",
             "name": "untagged",
             "schema": {
-              "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+              "description": "When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union",
               "type": "boolean"
             }
           },
@@ -16250,16 +16283,20 @@
             }
           },
           {
-            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
+            "description": "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)",
             "in": "query",
             "name": "tag",
             "schema": {
-              "maxLength": 64,
-              "type": "string"
+              "items": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
             }
           },
           {
-            "description": "When true, include only untagged expenses and linked refunds",
+            "description": "When true, include untagged expenses and linked refunds (combinable with tag via OR union)",
             "in": "query",
             "name": "untagged",
             "schema": {
@@ -16554,23 +16591,29 @@
             }
           },
           {
-            "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
-            "explode": false,
+            "description": "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)",
+            "explode": true,
             "in": "query",
             "name": "tag",
             "schema": {
-              "description": "Optional exact tag filter (mutually exclusive with untagged=true)",
-              "maxLength": 64,
-              "type": "string"
+              "description": "Optional exact tag filter (OR union; repeat for multiple; combinable with untagged=true)",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           {
-            "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+            "description": "When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union",
             "explode": false,
             "in": "query",
             "name": "untagged",
             "schema": {
-              "description": "When true, include only expenses (and their linked refunds) with no tags; mutually exclusive with tag",
+              "description": "When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union",
               "type": "boolean"
             }
           },

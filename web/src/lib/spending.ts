@@ -162,6 +162,85 @@ export function normalizeSpendingTag(raw?: string | null): string {
     .join('-');
 }
 
+export function normalizeSpendingTags(raw?: string | readonly string[] | null): string[] {
+  if (!raw) {
+    return [];
+  }
+  const list = typeof raw === 'string' ? [raw] : raw;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const cleaned = normalizeSpendingTag(item);
+    if (!cleaned || seen.has(cleaned)) {
+      continue;
+    }
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function isSpendingTagSelected(selected: readonly string[], tag: string): boolean {
+  const norm = normalizeSpendingTag(tag);
+  if (!norm) {
+    return false;
+  }
+  return selected.some((item) => normalizeSpendingTag(item) === norm);
+}
+
+export function toggleSpendingTag(current: readonly string[], tag: string): string[] {
+  const norm = normalizeSpendingTag(tag);
+  const normalized = normalizeSpendingTags(current);
+  if (!norm) {
+    return normalized;
+  }
+  if (normalized.includes(norm)) {
+    return normalized.filter((item) => item !== norm);
+  }
+  return [...normalized, norm];
+}
+
+export function areSpendingTagListsEqual(a: readonly string[], b: readonly string[]): boolean {
+  const normA = normalizeSpendingTags(a);
+  const normB = normalizeSpendingTags(b);
+  if (normA.length !== normB.length) {
+    return false;
+  }
+  const setB = new Set(normB);
+  return normA.every((item) => setB.has(item));
+}
+
+export function formatSpendingTagFilterLabel(
+  tags: readonly string[],
+  untagged: boolean,
+): string {
+  const norm = normalizeSpendingTags(tags);
+  const count = norm.length + (untagged ? 1 : 0);
+  if (count === 0) {
+    return 'All tags';
+  }
+  if (count === 1) {
+    return untagged ? 'No tag' : `#${norm[0]}`;
+  }
+  return `${count} tags`;
+}
+
+export function resolveDisplaySpendingTags(
+  activeTags: readonly string[],
+  summary: Pick<SpendingSummaryDTO, 'active_tag' | 'active_tags'> | null,
+  summaryMatchesFilters: boolean,
+): string[] {
+  if (summaryMatchesFilters && summary) {
+    if (summary.active_tags && summary.active_tags.length > 0) {
+      return normalizeSpendingTags(summary.active_tags);
+    }
+    if (activeTags.length === 1 && summary.active_tag) {
+      return normalizeSpendingTags(summary.active_tag);
+    }
+  }
+  return normalizeSpendingTags(activeTags);
+}
+
 export function doesSpendingSummaryMatchFilters(
   summary: Pick<
     SpendingSummaryDTO,
@@ -171,13 +250,14 @@ export function doesSpendingSummaryMatchFilters(
     | 'active_category'
     | 'active_categories'
     | 'active_tag'
+    | 'active_tags'
     | 'active_untagged'
     | 'involved_only'
     | 'shared_only'
   > | null,
   periodKey: string,
   categories: string | readonly string[],
-  tag: string,
+  tags: string | readonly string[],
   untagged: boolean,
   involvedOnly: boolean,
   period: SpendingPeriod = 'month',
@@ -218,7 +298,13 @@ export function doesSpendingSummaryMatchFilters(
   if (Boolean(summary.active_untagged) !== untagged) {
     return false;
   }
-  if (!untagged && normalizeSpendingTag(summary.active_tag) !== normalizeSpendingTag(tag)) {
+  const summaryTags =
+    summary.active_tags && summary.active_tags.length > 0
+      ? summary.active_tags
+      : summary.active_tag
+        ? [summary.active_tag]
+        : [];
+  if (!areSpendingTagListsEqual(summaryTags, normalizeSpendingTags(tags))) {
     return false;
   }
   return true;

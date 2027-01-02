@@ -18,7 +18,7 @@ export interface SpendingExportDialogProps {
   involvedOnly: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   onClose: () => void;
   onOpenSettings?: () => void;
@@ -55,7 +55,7 @@ export function SpendingExportDialog({
   involvedOnly,
   sharedOnly,
   activeCategories,
-  activeTag,
+  activeTags,
   activeUntagged,
   onClose,
   onOpenSettings,
@@ -79,6 +79,10 @@ export function SpendingExportDialog({
   const effectiveFormat = format ?? 'csv';
   const effectiveInvolvedOnly = scope === 'group' && involvedOnly;
   const periodSummary = formatPeriodSummary(period, periodLabel, periodSubLabel, fromDate, toDate);
+  const tagSummaryParts = [
+    ...activeTags.map((t) => `#${t}`),
+    ...(activeUntagged ? ['No tag'] : []),
+  ];
 
   const handleClose = () => {
     if (!busyRef.current) {
@@ -109,7 +113,7 @@ export function SpendingExportDialog({
         year: period === 'year' ? year : undefined,
         scope,
         categories: activeCategories.length > 0 ? activeCategories : undefined,
-        tag: activeUntagged ? undefined : activeTag || undefined,
+        tags: activeTags.length > 0 ? activeTags : undefined,
         untagged: activeUntagged || undefined,
         involvedOnly: effectiveInvolvedOnly || undefined,
         sharedOnly: sharedOnly || undefined,
@@ -167,10 +171,10 @@ export function SpendingExportDialog({
               <dd>{activeCategories.join(', ')}</dd>
             </div>
           )}
-          {(activeUntagged || activeTag) && (
+          {tagSummaryParts.length > 0 && (
             <div className="export-summary-row">
-              <dt>Tag</dt>
-              <dd>{activeUntagged ? 'No tag' : `#${activeTag}`}</dd>
+              <dt>{tagSummaryParts.length === 1 ? 'Tag' : 'Tags'}</dt>
+              <dd>{tagSummaryParts.join(', ')}</dd>
             </div>
           )}
           <div className="export-summary-row">

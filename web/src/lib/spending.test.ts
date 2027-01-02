@@ -20,9 +20,15 @@ import {
   isSpendingCategorySelected,
   normalizeSpendingCategories,
   normalizeSpendingCategory,
+  areSpendingTagListsEqual,
+  formatSpendingTagFilterLabel,
+  isSpendingTagSelected,
   normalizeSpendingTag,
+  normalizeSpendingTags,
   paginateSpendingItems,
   resolveDisplaySpendingCategories,
+  resolveDisplaySpendingTags,
+  toggleSpendingTag,
   toggleSpendingCategory,
 } from './spending.ts';
 
@@ -469,6 +475,79 @@ describe('spending helpers', () => {
         false,
       ),
       false,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        {
+          month: '2026-12',
+          active_category: '',
+          active_categories: [],
+          active_tag: '',
+          active_tags: ['weekly', 'food'],
+          active_untagged: true,
+          involved_only: false,
+        },
+        '2026-12',
+        [],
+        ['FOOD', '#weekly'],
+        true,
+        false,
+      ),
+      true,
+    );
+    assert.equal(
+      doesSpendingSummaryMatchFilters(
+        {
+          month: '2026-12',
+          active_category: '',
+          active_categories: [],
+          active_tag: '',
+          active_tags: ['weekly'],
+          active_untagged: true,
+          involved_only: false,
+        },
+        '2026-12',
+        [],
+        ['weekly', 'food'],
+        true,
+        false,
+      ),
+      false,
+    );
+  });
+
+  it('handles multi-select tag normalization, toggling, equality, labels, and display resolution', () => {
+    assert.deepEqual(normalizeSpendingTags(['#Weekly', 'Date Night', 'weekly', '  ']), [
+      'weekly',
+      'date-night',
+    ]);
+    assert.equal(isSpendingTagSelected(['weekly', 'food'], '#WEEKLY'), true);
+    assert.equal(isSpendingTagSelected(['weekly'], 'bills'), false);
+    assert.deepEqual(toggleSpendingTag(['weekly'], '#Food'), ['weekly', 'food']);
+    assert.deepEqual(toggleSpendingTag(['weekly', 'food'], 'WEEKLY'), ['food']);
+    assert.equal(areSpendingTagListsEqual(['weekly', 'food'], ['FOOD', '#weekly']), true);
+    assert.equal(areSpendingTagListsEqual(['weekly'], ['weekly', 'food']), false);
+    assert.equal(formatSpendingTagFilterLabel([], false), 'All tags');
+    assert.equal(formatSpendingTagFilterLabel(['weekly'], false), '#weekly');
+    assert.equal(formatSpendingTagFilterLabel([], true), 'No tag');
+    assert.equal(formatSpendingTagFilterLabel(['weekly'], true), '2 tags');
+    assert.equal(formatSpendingTagFilterLabel(['weekly', 'food'], false), '2 tags');
+    assert.equal(formatSpendingTagFilterLabel(['weekly', 'food'], true), '3 tags');
+    assert.deepEqual(
+      resolveDisplaySpendingTags(
+        ['weekly'],
+        { active_tag: 'weekly', active_tags: ['weekly', 'food'] },
+        true,
+      ),
+      ['weekly', 'food'],
+    );
+    assert.deepEqual(
+      resolveDisplaySpendingTags(
+        ['weekly'],
+        { active_tag: 'bills', active_tags: ['bills'] },
+        false,
+      ),
+      ['weekly'],
     );
   });
 

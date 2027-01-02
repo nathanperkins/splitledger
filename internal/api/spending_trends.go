@@ -51,7 +51,7 @@ func makeTrendBuckets(period ResolvedSpendingPeriod, trendMonths int, minYear, m
 		if count < 1 {
 			count = 3
 		}
-		monthKeys := expandTrailingMonths(period.Key, count)
+		monthKeys := ledger.ExpandTrailingMonths(period.Key, count)
 		addMonthBuckets(monthKeys, count <= 3, period.Key)
 
 	case SpendingPeriodQuarter:
@@ -124,7 +124,7 @@ func makeTrendBuckets(period ResolvedSpendingPeriod, trendMonths int, minYear, m
 }
 
 func trendBucketKeyForDate(period SpendingPeriod, isoDate string) (string, bool) {
-	ym, ok := extractYearMonth(isoDate)
+	ym, ok := ledger.ExtractYearMonth(isoDate)
 	if !ok {
 		return "", false
 	}
@@ -321,13 +321,6 @@ func buildCategoryMovers(catAgg map[string]*CategorySpendingDTO, priorCatAgg map
 	return movers
 }
 
-func extractYearMonth(isoDate string) (string, bool) {
-	if len(isoDate) < 7 || (len(isoDate) != 7 && isoDate[7] != '-') {
-		return "", false
-	}
-	return isoDate[:7], true
-}
-
 func computeSpendingTrendsFromRows(
 	group sqlc.Group,
 	exps []sqlc.Expense,
@@ -337,12 +330,12 @@ func computeSpendingTrendsFromRows(
 	endMonth string,
 	months int,
 	filterCategories []string,
-	filterTag string,
+	filterTags []string,
 	filterUntagged bool,
 	involvement *spendingInvolvementFilter,
 	sharedOnly bool,
 ) SpendingTrendsDTO {
-	monthList := expandTrailingMonths(endMonth, months)
+	monthList := ledger.ExpandTrailingMonths(endMonth, months)
 	points := make([]SpendingTrendPointDTO, len(monthList))
 	pointByMonth := make(map[string]*SpendingTrendPointDTO, len(monthList))
 	for i, ym := range monthList {
@@ -374,6 +367,7 @@ func computeSpendingTrendsFromRows(
 		}
 	}
 	normFilters := ledger.NormalizeSpendingCategoryFilters(filterCategories, "")
+	normTags := ledger.NormalizeSpendingTagFilters(filterTags, "")
 	hasCatFilter := len(normFilters) > 0
 
 	expByID := make(map[string]sqlc.Expense, len(exps))
@@ -385,7 +379,7 @@ func computeSpendingTrendsFromRows(
 		if sharedOnly && isPersonalSpendingExpense(exp, owedByExp[exp.ID]) {
 			continue
 		}
-		ym, ok := extractYearMonth(exp.ExpenseDate)
+		ym, ok := ledger.ExtractYearMonth(exp.ExpenseDate)
 		if !ok {
 			continue
 		}
@@ -397,7 +391,7 @@ func computeSpendingTrendsFromRows(
 		if hasCatFilter {
 			recordObserved(alloc)
 		}
-		if !ledger.MatchesAnySpendingCategorySlice(alloc, normFilters) || !matchesSpendingTagFilter(parseTagsJSON(exp.TagsJson), filterTag, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySlice(alloc, normFilters) || !ledger.MatchesSpendingTagFilters(parseTagsJSON(exp.TagsJson), normTags, filterUntagged) {
 			continue
 		}
 		if hasCatFilter {
@@ -411,7 +405,7 @@ func computeSpendingTrendsFromRows(
 		if r.DeletedAt.Valid {
 			continue
 		}
-		ym, ok := extractYearMonth(r.RefundDate)
+		ym, ok := ledger.ExtractYearMonth(r.RefundDate)
 		if !ok {
 			continue
 		}
@@ -444,7 +438,7 @@ func computeSpendingTrendsFromRows(
 		if hasCatFilter {
 			recordObserved(rAlloc)
 		}
-		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, normFilters) || !matchesSpendingTagFilter(tags, filterTag, filterUntagged) {
+		if !ledger.MatchesAnySpendingCategorySlice(rAlloc, normFilters) || !ledger.MatchesSpendingTagFilters(tags, normTags, filterUntagged) {
 			continue
 		}
 		matchedMinor := r.AmountMinor
@@ -459,6 +453,7 @@ func computeSpendingTrendsFromRows(
 	}
 
 	activeCategories, activeCategory := ledger.ResolveActiveSpendingCategories(normFilters, groupCatCanonical, observedCanon)
+	activeTags, activeTag := ledger.ResolveActiveSpendingTags(normTags)
 
 	sumNet := new(big.Int)
 	for i := range points {
@@ -485,7 +480,8 @@ func computeSpendingTrendsFromRows(
 		Months:               len(points),
 		ActiveCategory:       activeCategory,
 		ActiveCategories:     activeCategories,
-		ActiveTag:            filterTag,
+		ActiveTag:            activeTag,
+		ActiveTags:           activeTags,
 		ActiveUntagged:       filterUntagged,
 		InvolvedOnly:         involvement != nil,
 		SharedOnly:           sharedOnly,
@@ -508,15 +504,15 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 	if months < 1 || months > maxSpendingTrendMonths {
 		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("months must be between 1 and %d", maxSpendingTrendMonths))
 	}
-	if in.Untagged && strings.TrimSpace(in.Tag) != "" {
-		return nil, huma.Error422UnprocessableEntity("tag and untagged=true cannot be combined")
-	}
 
 	filterCategories, err := validateSpendingCategoryFilters(in.Category, "")
 	if err != nil {
 		return nil, err
 	}
-	_, filterTag := normalizeSpendingFilters("", in.Tag)
+	filterTags, err := validateSpendingTagFilters(in.Tag, "")
+	if err != nil {
+		return nil, err
+	}
 
 	var trends SpendingTrendsDTO
 	err = s.runReadTx(ctx, func(ctx context.Context, q *sqlc.Queries) error {
@@ -533,7 +529,7 @@ func (s *server) handleGetSpendingTrends(ctx context.Context, in *spendingTrends
 			month,
 			months,
 			filterCategories,
-			filterTag,
+			filterTags,
 			in.Untagged,
 			involvement,
 			in.SharedOnly,

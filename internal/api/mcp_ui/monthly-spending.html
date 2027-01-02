@@ -590,10 +590,21 @@ body { padding: 8px; }
     } else if (typeof data.active_category === 'string' && data.active_category.trim()) {
       filters.push('Category: ' + data.active_category.trim());
     }
-    if (data.active_untagged === true) {
-      filters.push('Tag: No tag');
+    var activeTagLabels = [];
+    if (Array.isArray(data.active_tags) && data.active_tags.length > 0) {
+      for (var ti = 0; ti < data.active_tags.length; ti++) {
+        if (typeof data.active_tags[ti] === 'string' && data.active_tags[ti].trim()) {
+          activeTagLabels.push('#' + data.active_tags[ti].trim());
+        }
+      }
     } else if (typeof data.active_tag === 'string' && data.active_tag.trim()) {
-      filters.push('Tag: #' + data.active_tag.trim());
+      activeTagLabels.push('#' + data.active_tag.trim());
+    }
+    if (data.active_untagged === true) {
+      activeTagLabels.push('No tag');
+    }
+    if (activeTagLabels.length > 0) {
+      filters.push('Tag: ' + activeTagLabels.join(', '));
     }
     footerEl.appendChild(el('span', 'window-badge', filters.length ? filters.join(' \u00b7 ') : 'Aggregate totals (no history limit)'));
 

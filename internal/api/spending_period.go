@@ -18,30 +18,41 @@ const (
 	maxSpendingCategoryFilters   = 50
 	maxSpendingCategoryFilterLen = 40
 	maxSpendingCategoryRawLen    = maxSpendingCategoryFilterLen * 4
+	maxSpendingTagFilters        = 50
+	maxSpendingTagFilterLen      = 64
+	maxSpendingTagRawLen         = maxSpendingTagFilterLen * 4
 )
 
-func validateSpendingCategoryFilters(categories []string, legacySingle string) ([]string, error) {
-	if len(categories) > maxSpendingCategoryFilters {
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d category filters may be specified", maxSpendingCategoryFilters))
+func validateSpendingTextFilters(kind string, maxCount, maxLen, maxRawLen int, values []string, legacySingle string, normalize func([]string, string) []string) ([]string, error) {
+	if len(values) > maxCount {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d %s filters may be specified", maxCount, kind))
 	}
-	for _, raw := range categories {
-		if len(raw) > maxSpendingCategoryRawLen {
-			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+	for _, raw := range values {
+		if len(raw) > maxRawLen {
+			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%s filter must be at most %d characters", kind, maxLen))
 		}
 	}
-	if len(legacySingle) > maxSpendingCategoryRawLen {
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+	if len(legacySingle) > maxRawLen {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%s filter must be at most %d characters", kind, maxLen))
 	}
-	normalized := ledger.NormalizeSpendingCategoryFilters(categories, legacySingle)
-	if len(normalized) > maxSpendingCategoryFilters {
-		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d category filters may be specified", maxSpendingCategoryFilters))
+	normalized := normalize(values, legacySingle)
+	if len(normalized) > maxCount {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d %s filters may be specified", maxCount, kind))
 	}
-	for _, cat := range normalized {
-		if utf8.RuneCountInString(cat) > maxSpendingCategoryFilterLen {
-			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("category filter must be at most %d characters", maxSpendingCategoryFilterLen))
+	for _, v := range normalized {
+		if utf8.RuneCountInString(v) > maxLen {
+			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%s filter must be at most %d characters", kind, maxLen))
 		}
 	}
 	return normalized, nil
+}
+
+func validateSpendingCategoryFilters(categories []string, legacySingle string) ([]string, error) {
+	return validateSpendingTextFilters("category", maxSpendingCategoryFilters, maxSpendingCategoryFilterLen, maxSpendingCategoryRawLen, categories, legacySingle, ledger.NormalizeSpendingCategoryFilters)
+}
+
+func validateSpendingTagFilters(tags []string, legacySingle string) ([]string, error) {
+	return validateSpendingTextFilters("tag", maxSpendingTagFilters, maxSpendingTagFilterLen, maxSpendingTagRawLen, tags, legacySingle, ledger.NormalizeSpendingTagFilters)
 }
 
 // SpendingPeriod identifies the calendar breakout granularity for spending analytics.
@@ -76,7 +87,7 @@ type ResolvedSpendingPeriod struct {
 
 // MatchesDate reports whether an ISO date (YYYY-MM-DD or YYYY-MM) falls within this period.
 func (p ResolvedSpendingPeriod) MatchesDate(isoDate string) bool {
-	ym, ok := extractYearMonth(isoDate)
+	ym, ok := ledger.ExtractYearMonth(isoDate)
 	if !ok {
 		return false
 	}
@@ -106,6 +117,7 @@ type SpendingAggregationOptions struct {
 	FilterCategory     string
 	FilterCategories   []string
 	FilterTag          string
+	FilterTags         []string
 	FilterUntagged     bool
 	ExcludePersonal    bool
 	IncludeItems       bool
@@ -433,6 +445,7 @@ type SpendingExportFiltersDTO struct {
 	Category     string   `json:"category,omitempty"`
 	Categories   []string `json:"categories,omitempty"`
 	Tag          string   `json:"tag,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
 	Untagged     bool     `json:"untagged"`
 	InvolvedOnly bool     `json:"involved_only"`
 	SharedOnly   bool     `json:"shared_only"`

@@ -14,7 +14,9 @@ import {
   computeSpendingItemsTotals,
   doesSpendingSummaryMatchFilters,
   isSpendingCategorySelected,
+  isSpendingTagSelected,
   toggleSpendingCategory,
+  toggleSpendingTag,
 } from '../../lib/spending';
 import type { CompositionChartMode } from './SpendingCompositionChart';
 import {
@@ -41,10 +43,10 @@ export interface UseSpendingViewStateArgs {
   involvedOnly: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
-  activeTag: string;
+  activeTags: string[];
   activeUntagged: boolean;
   onChangeCategories: (categories: string[]) => void;
-  onSelectTag: (tag: string) => void;
+  onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
   onClearFilters: () => void;
   summary: SpendingSummaryDTO | null;
@@ -66,10 +68,10 @@ export function useSpendingViewState({
   involvedOnly,
   sharedOnly,
   activeCategories,
-  activeTag,
+  activeTags,
   activeUntagged,
   onChangeCategories,
-  onSelectTag,
+  onChangeTags,
   onSelectUntagged,
   onClearFilters,
   summary,
@@ -107,6 +109,10 @@ export function useSpendingViewState({
     .map((c) => c.toLowerCase())
     .sort()
     .join('\x00');
+  const activeTagsKey = activeTags
+    .map((t) => t.toLowerCase())
+    .sort()
+    .join('\x00');
   const merchantFetchKey = JSON.stringify([
     groupId ?? '',
     period,
@@ -115,7 +121,7 @@ export function useSpendingViewState({
     effectiveInvolvedOnly,
     sharedOnly,
     activeCategoriesKey,
-    activeTag,
+    activeTagsKey,
     activeUntagged,
   ]);
 
@@ -169,7 +175,11 @@ export function useSpendingViewState({
   const maxTagNet = Math.max(1, ...sortedTags.map((t) => Math.max(0, t.net_spend_minor)));
 
   const hasBreakdownFilter = Boolean(
-    activeCategories.length > 0 || activeTag || activeUntagged || activeMerchantKey || selectedDay,
+    activeCategories.length > 0 ||
+    activeTags.length > 0 ||
+    activeUntagged ||
+    activeMerchantKey ||
+    selectedDay,
   );
   const matchingExpandResetKey = JSON.stringify([
     groupId ?? '',
@@ -197,7 +207,7 @@ export function useSpendingViewState({
 
   const hasActiveFilter = Boolean(
     activeCategories.length > 0 ||
-    activeTag ||
+    activeTags.length > 0 ||
     activeUntagged ||
     effectiveInvolvedOnly ||
     sharedOnly ||
@@ -214,10 +224,11 @@ export function useSpendingViewState({
     missingActiveCategories.length > 0
       ? [...missingActiveCategories, ...availableCategories]
       : availableCategories;
+  const missingActiveTags = activeTags.filter(
+    (tag) => !availableTags.some((avail) => avail.toLowerCase() === tag.toLowerCase()),
+  );
   const displayedTags =
-    !activeUntagged && activeTag && !availableTags.includes(activeTag)
-      ? [activeTag, ...availableTags]
-      : availableTags;
+    missingActiveTags.length > 0 ? [...missingActiveTags, ...availableTags] : availableTags;
   const showTagsFilterGroup = displayedTags.length > 0 || showUntaggedChip;
   const tagCountLabel = formatTagCountLabel(sortedTags);
 
@@ -225,7 +236,7 @@ export function useSpendingViewState({
     summary,
     activePeriodKey,
     activeCategories,
-    activeTag,
+    activeTags,
     activeUntagged,
     effectiveInvolvedOnly,
     period,
@@ -286,7 +297,7 @@ export function useSpendingViewState({
           scope,
           trendMonths: 3,
           categories: activeCategories,
-          tag: activeTag,
+          tags: activeTags,
           untagged: activeUntagged,
           involvedOnly: effectiveInvolvedOnly,
           sharedOnly,
@@ -325,7 +336,7 @@ export function useSpendingViewState({
     year,
     scope,
     activeCategories,
-    activeTag,
+    activeTags,
     activeUntagged,
     effectiveInvolvedOnly,
     sharedOnly,
@@ -394,7 +405,7 @@ export function useSpendingViewState({
   }, [
     hasBreakdownFilter,
     activeCategoriesKey,
-    activeTag,
+    activeTagsKey,
     activeUntagged,
     activeMerchantKey,
     selectedDay,
@@ -418,11 +429,11 @@ export function useSpendingViewState({
       onSelectUntagged(!activeUntagged);
       return;
     }
-    const isSelected = !activeUntagged && activeTag === item.tag;
+    const isSelected = isSpendingTagSelected(activeTags, item.tag);
     if (!isSelected) {
       pendingScrollToMatchingRef.current = true;
     }
-    onSelectTag(isSelected ? '' : item.tag);
+    onChangeTags(toggleSpendingTag(activeTags, item.tag));
   };
 
   const handleSelectMerchant = (merchantKey: string) => {
@@ -506,7 +517,7 @@ export function useSpendingViewState({
     isMyShare,
     sharedOnly,
     activeCategories,
-    activeTag,
+    activeTags,
     activeUntagged,
     effectiveInvolvedOnly,
     activeMerchantKey,

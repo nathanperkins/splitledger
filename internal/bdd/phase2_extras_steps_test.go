@@ -49,7 +49,7 @@ func registerPhase2ExtrasSteps(ctx *godog.ScenarioContext, sc *scenarioContext) 
 	ctx.Step(`^"([^"]*)" filters "([^"]*)" spending with untagged=true and include_items=true$`, sc.whenFilterSpendingUntaggedWithItems)
 	ctx.Step(`^only "([^"]*)" is returned with Net Spend "([^"]*)"$`, sc.thenOnlyExpenseReturnedWithNetSpend)
 	ctx.Step(`^"([^"]*)" filters "([^"]*)" spending with both tag "([^"]*)" and untagged=true$`, sc.whenFilterSpendingTagAndUntagged)
-	ctx.Step(`^the spending request is rejected with HTTP (\d+)$`, sc.thenSpendingRejectedHTTP)
+	ctx.Step(`^both "([^"]*)" and "([^"]*)" are returned with Net Spend "([^"]*)"$`, sc.thenBothSpendingItemsReturned)
 	ctx.Step(`^"([^"]*)" adds an equal expense "([^"]*)" in "([^"]*)" dated "([^"]*)" for "([^"]*)" with tax "([^"]*)" and items "([^"]*)" "([^"]*)" and "([^"]*)" "([^"]*)" in "([^"]*)"$`, sc.givenAddMixedCartExpense)
 	ctx.Step(`^"([^"]*)" confirms an items refund of "([^"]*)" on "([^"]*)" in "([^"]*)"$`, sc.givenConfirmItemRefundOnMixedCart)
 	ctx.Step(`^the "([^"]*)" spending category breakdown reports net "([^"]*)" for "([^"]*)" and "([^"]*)" for "([^"]*)"$`, sc.thenSpendingTwoCategoryNet)
@@ -999,17 +999,13 @@ func (sc *scenarioContext) whenFilterSpendingTagAndUntagged(actorName, month, ta
 	if err != nil {
 		return err
 	}
-	code, body, _, err := sc.do(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s&tag=%s&untagged=true", sc.activeGroup, month, tag), nil, actor.ID)
+	code, body, _, err := sc.do(http.MethodGet, fmt.Sprintf("/api/groups/%s/spending?month=%s&tag=%s&untagged=true&include_items=true", sc.activeGroup, month, tag), nil, actor.ID)
 	if err != nil {
 		return err
 	}
 	sc.lastStatus, sc.lastBody = code, body
-	return nil
-}
-
-func (sc *scenarioContext) thenSpendingRejectedHTTP(want int) error {
-	if sc.lastStatus != want {
-		return fmt.Errorf("expected HTTP %d, got %d: %s", want, sc.lastStatus, string(sc.lastBody))
+	if code == http.StatusOK {
+		_ = json.Unmarshal(body, &sc.lastSpending)
 	}
 	return nil
 }
