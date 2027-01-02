@@ -82,6 +82,13 @@ export function SpendingFilterHelp() {
                 totals ($100 on a $100 50/50 split).
               </dd>
             </div>
+            <div className="spending-help-item">
+              <dt>Exclude (−)</dt>
+              <dd>
+                Click the <strong>−</strong> button beside a category, tag, or No tag to leave it
+                out. On mixed-category receipts, only excluded slices are subtracted.
+              </dd>
+            </div>
           </dl>
         </div>
       )}

@@ -73,3 +73,38 @@ func TestResolveActiveSpendingTags(t *testing.T) {
 		t.Fatalf("multi mismatch: %v, %q", list, single)
 	}
 }
+
+func TestMatchesSpendingTagFiltersWithExcludes(t *testing.T) {
+	tests := []struct {
+		name            string
+		itemTags        []string
+		includeTags     []string
+		includeUntagged bool
+		excludeTags     []string
+		excludeUntagged bool
+		want            bool
+	}{
+		{name: "unfiltered matches tagged", itemTags: []string{"racing"}, want: true},
+		{name: "unfiltered matches untagged", itemTags: nil, want: true},
+		{name: "exclude tag drops matching item", itemTags: []string{"racing", "sim-racing"}, excludeTags: []string{"sim-racing"}, want: false},
+		{name: "exclude tag keeps non-matching item", itemTags: []string{"racing", "track-day"}, excludeTags: []string{"sim-racing"}, want: true},
+		{name: "exclude tag keeps untagged item", itemTags: nil, excludeTags: []string{"sim-racing"}, want: true},
+		{name: "include racing exclude sim-racing keeps real racing", itemTags: []string{"racing", "track-day"}, includeTags: []string{"racing"}, excludeTags: []string{"sim-racing"}, want: true},
+		{name: "include racing exclude sim-racing drops overlap", itemTags: []string{"#Racing", "#Sim Racing"}, includeTags: []string{"racing"}, excludeTags: []string{"sim-racing"}, want: false},
+		{name: "include racing exclude sim-racing drops untagged", itemTags: nil, includeTags: []string{"racing"}, excludeTags: []string{"sim-racing"}, want: false},
+		{name: "exclude untagged keeps tagged", itemTags: []string{"racing"}, excludeUntagged: true, want: true},
+		{name: "exclude untagged drops untagged", itemTags: nil, excludeUntagged: true, want: false},
+		{name: "exclude wins when untagged both included and excluded", itemTags: nil, includeUntagged: true, excludeUntagged: true, want: false},
+		{name: "include tag plus include untagged minus exclude untagged keeps tag", itemTags: []string{"racing"}, includeTags: []string{"racing"}, includeUntagged: true, excludeUntagged: true, want: true},
+		{name: "include tag plus include untagged minus exclude untagged drops untagged", itemTags: nil, includeTags: []string{"racing"}, includeUntagged: true, excludeUntagged: true, want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MatchesSpendingTagFiltersWithExcludes(tc.itemTags, tc.includeTags, tc.includeUntagged, tc.excludeTags, tc.excludeUntagged)
+			if got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

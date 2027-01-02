@@ -15,7 +15,9 @@ type spendingAggregator struct {
 	group             sqlc.Group
 	opts              SpendingAggregationOptions
 	filterCategories  []string
+	excludeCategories []string
 	filterTags        []string
+	excludeTags       []string
 	now               time.Time
 	groupCurrency     string
 	groupCatIndex     map[string]int
@@ -127,7 +129,9 @@ func newSpendingAggregator(
 		group:             group,
 		opts:              opts,
 		filterCategories:  ledger.NormalizeSpendingCategoryFilters(opts.FilterCategories, opts.FilterCategory),
+		excludeCategories: ledger.NormalizeSpendingCategoryFilters(opts.ExcludeCategories, ""),
 		filterTags:        ledger.NormalizeSpendingTagFilters(opts.FilterTags, opts.FilterTag),
+		excludeTags:       ledger.NormalizeSpendingTagFilters(opts.ExcludeTags, ""),
 		now:               now,
 		groupCurrency:     groupCurrency,
 		groupCatIndex:     groupCatIndex,
@@ -292,7 +296,7 @@ func (agg *spendingAggregator) recordTrendCatDelta(bucketKey string, alloc map[s
 		if sliceMinor == 0 {
 			continue
 		}
-		if len(agg.filterCategories) > 0 && !ledger.MatchesSpendingCategoryFilter(sliceCat, agg.filterCategories) {
+		if (len(agg.filterCategories) > 0 || len(agg.excludeCategories) > 0) && !ledger.MatchesSpendingCategoryFilterWithExcludes(sliceCat, agg.filterCategories, agg.excludeCategories) {
 			continue
 		}
 		lowKey := strings.ToLower(sliceCat)
@@ -477,7 +481,7 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 
 	var categoryMovers []SpendingCategoryMoverDTO
 	if agg.hasPriorPeriod && len(agg.filterCategories) != 1 {
-		categoryMovers = buildCategoryMovers(agg.catAgg, agg.priorCatAgg, agg.filterCategories)
+		categoryMovers = buildCategoryMovers(agg.catAgg, agg.priorCatAgg, agg.filterCategories, agg.excludeCategories)
 	}
 
 	netSpend := agg.gross - agg.confirmed
@@ -554,6 +558,8 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 
 	activeCategories, activeCategory := ledger.ResolveActiveSpendingCategories(agg.filterCategories, agg.groupCatCanonical, agg.availCatMap)
 	activeTags, activeTag := ledger.ResolveActiveSpendingTags(agg.filterTags)
+	excludedCategories, _ := ledger.ResolveActiveSpendingCategories(agg.excludeCategories, agg.groupCatCanonical, agg.availCatMap)
+	excludedTags, _ := ledger.ResolveActiveSpendingTags(agg.excludeTags)
 
 	finalizeSharedPersonal(&agg.sharedPersonal)
 	finalizeFixedVariable(&agg.fixedVariable)
@@ -601,6 +607,9 @@ func (agg *spendingAggregator) buildSummary() SpendingSummaryDTO {
 		ActiveTag:             activeTag,
 		ActiveTags:            activeTags,
 		ActiveUntagged:        agg.opts.FilterUntagged,
+		ExcludedCategories:    excludedCategories,
+		ExcludedTags:          excludedTags,
+		ExcludedUntagged:      agg.opts.ExcludeUntagged,
 		InvolvedOnly:          agg.opts.Involvement != nil && agg.opts.Scope != SpendingScopeMyShare,
 		SharedOnly:            agg.opts.ExcludePersonal,
 		AvailableCategories:   availableCategories,

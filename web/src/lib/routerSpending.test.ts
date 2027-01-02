@@ -316,4 +316,74 @@ describe('router spending period and legacy view query params', () => {
     });
     assert.equal(buildRoutePath(periods), '/groups/grp-1/spending?period=month&month=2026-11');
   });
+
+  it('parses and formats exclude_category, exclude_tag, and exclude_untagged query params', () => {
+    const excluded = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search:
+        '?period=month&month=2026-12&category=Dining&exclude_category=Groceries&exclude_category=groceries&tag=racing&exclude_tag=%23Sim%20Racing&exclude_untagged=true',
+    });
+    assert.deepEqual(excluded, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'month',
+      month: '2026-12',
+      categories: ['Dining'],
+      excludeCategories: ['Groceries'],
+      tags: ['racing'],
+      excludeTags: ['sim-racing'],
+      excludeUntagged: true,
+    });
+    assert.equal(
+      buildRoutePath(excluded),
+      '/groups/grp-1/spending?period=month&month=2026-12&category=Dining&exclude_category=Groceries&tag=racing&exclude_tag=sim-racing&exclude_untagged=true',
+    );
+
+    const legacyTagsExclude = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?view=tags&tag=racing&exclude_tag=sim-racing&exclude_untagged=1',
+    });
+    assert.deepEqual(legacyTagsExclude, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+      tags: ['racing'],
+      excludeTags: ['sim-racing'],
+      excludeUntagged: true,
+    });
+    assert.equal(
+      buildRoutePath(legacyTagsExclude),
+      '/groups/grp-1/spending?period=all_time&tag=racing&exclude_tag=sim-racing&exclude_untagged=true',
+    );
+
+    const falseExcludeUntagged = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search: '?exclude_untagged=false',
+    });
+    assert.deepEqual(falseExcludeUntagged, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+    });
+    assert.equal(buildRoutePath(falseExcludeUntagged), '/groups/grp-1/spending');
+
+    // Overlapping include + exclude strips included entry (exclude wins) and view=tags keeps categories.
+    const overlap = parseLocation({
+      pathname: '/groups/grp-1/spending',
+      search:
+        '?view=tags&category=Dining&category=Groceries&exclude_category=groceries&tag=racing&exclude_tag=racing&untagged=true&exclude_untagged=true',
+    });
+    assert.deepEqual(overlap, {
+      kind: 'tab',
+      groupId: 'grp-1',
+      tab: 'spending',
+      period: 'all_time',
+      categories: ['Dining'],
+      excludeCategories: ['groceries'],
+      excludeTags: ['racing'],
+      excludeUntagged: true,
+    });
+  });
 });

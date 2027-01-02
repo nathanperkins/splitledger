@@ -23,15 +23,25 @@ interface SpendingHeaderCardProps {
   onChangeInvolvedOnly: (next: boolean) => void;
   displayedCategories: string[];
   activeCategories: string[];
+  excludedCategories: string[];
   groupCategoryIcons?: Record<string, string>;
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
   showTagsFilterGroup: boolean;
   displayedTags: string[];
   activeTags: string[];
+  excludedTags: string[];
   activeUntagged: boolean;
+  excludedUntagged: boolean;
   showUntaggedChip: boolean;
   onChangeTags: (tags: string[]) => void;
   onSelectUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   onClearTagFilter: () => void;
   selectedDay: string;
   onClearDay: () => void;
@@ -77,15 +87,20 @@ export function SpendingHeaderCard({
   onChangeInvolvedOnly,
   displayedCategories,
   activeCategories,
+  excludedCategories,
   groupCategoryIcons,
   onChangeCategories,
+  onUpdateCategoryFilters,
   showTagsFilterGroup,
   displayedTags,
   activeTags,
+  excludedTags,
   activeUntagged,
+  excludedUntagged,
   showUntaggedChip,
   onChangeTags,
   onSelectUntagged,
+  onUpdateTagFilters,
   onClearTagFilter,
   selectedDay,
   onClearDay,
@@ -305,15 +320,20 @@ export function SpendingHeaderCard({
           onChangeInvolvedOnly={onChangeInvolvedOnly}
           displayedCategories={displayedCategories}
           activeCategories={activeCategories}
+          excludedCategories={excludedCategories}
           groupCategoryIcons={groupCategoryIcons}
           onChangeCategories={onChangeCategories}
+          onUpdateCategoryFilters={onUpdateCategoryFilters}
           showTagsFilterGroup={showTagsFilterGroup}
           displayedTags={displayedTags}
           activeTags={activeTags}
+          excludedTags={excludedTags}
           activeUntagged={activeUntagged}
+          excludedUntagged={excludedUntagged}
           showUntaggedChip={showUntaggedChip}
           onChangeTags={onChangeTags}
           onSelectUntagged={onSelectUntagged}
+          onUpdateTagFilters={onUpdateTagFilters}
           onClearTagFilter={onClearTagFilter}
           selectedDay={selectedDay}
           onClearDay={onClearDay}

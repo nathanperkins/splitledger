@@ -179,8 +179,11 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
       let nextRollingTo: string | null = null;
       let nextScope: SpendingScope | null = null;
       let nextSpendingCategories: string[] | null = null;
+      let nextSpendingExcludeCategories: string[] | null = null;
       let nextSpendingTags: string[] | null = null;
+      let nextSpendingExcludeTags: string[] | null = null;
       let nextSpendingUntagged: boolean | null = null;
+      let nextSpendingExcludeUntagged: boolean | null = null;
       let nextInvolvedOnly: boolean | null = null;
       let nextSharedOnly: boolean | null = null;
       let nextLedgerView: LedgerViewMode | null = null;
@@ -214,8 +217,11 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
             parsed.rollingTo && parsed.rollingTo < todayPlainDate() ? parsed.rollingTo : '';
           nextScope = parsed.scope === 'my_share' ? 'my_share' : 'group';
           nextSpendingCategories = parsed.categories ?? [];
+          nextSpendingExcludeCategories = parsed.excludeCategories ?? [];
           nextSpendingTags = parsed.tags ?? [];
+          nextSpendingExcludeTags = parsed.excludeTags ?? [];
           nextSpendingUntagged = Boolean(parsed.untagged);
+          nextSpendingExcludeUntagged = Boolean(parsed.excludeUntagged);
           nextInvolvedOnly = nextScope === 'group' && Boolean(parsed.involvedOnly);
           nextSharedOnly = Boolean(parsed.sharedOnly);
         } else if (parsed.tab === 'ledger') {
@@ -266,8 +272,11 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
           nextRollingDays = null;
           nextRollingTo = null;
           nextSpendingCategories = null;
+          nextSpendingExcludeCategories = null;
           nextSpendingTags = null;
+          nextSpendingExcludeTags = null;
           nextSpendingUntagged = null;
+          nextSpendingExcludeUntagged = null;
           nextInvolvedOnly = null;
           nextSharedOnly = null;
           nextLedgerView = 'grouped';
@@ -328,8 +337,11 @@ export function usePopStateSync(params: UsePopStateSyncParams) {
         rollingTo: nextRollingTo,
         scope: nextScope,
         categories: nextSpendingCategories,
+        excludeCategories: nextSpendingExcludeCategories,
         tags: nextSpendingTags,
+        excludeTags: nextSpendingExcludeTags,
         untagged: nextSpendingUntagged,
+        excludeUntagged: nextSpendingExcludeUntagged,
         involvedOnly: nextInvolvedOnly,
         sharedOnly: nextSharedOnly,
       });

@@ -178,8 +178,11 @@ export function buildActiveFilterLabel(params: {
   isMyShare: boolean;
   sharedOnly: boolean;
   activeCategories: string[];
+  excludedCategories?: string[];
   activeTags: string[];
+  excludedTags?: string[];
   activeUntagged: boolean;
+  excludedUntagged?: boolean;
   effectiveInvolvedOnly: boolean;
   activeMerchantKey: string;
   selectedMerchantName: string;
@@ -202,6 +205,9 @@ export function buildActiveFilterLabel(params: {
   if (catLabels.length > 0) {
     parts.push(...catLabels);
   }
+  for (const cat of params.excludedCategories ?? []) {
+    parts.push(`Excl. ${cat}`);
+  }
   const tagLabels = resolveDisplaySpendingTags(
     params.activeTags,
     params.summary,
@@ -212,6 +218,12 @@ export function buildActiveFilterLabel(params: {
   }
   if (params.activeUntagged) {
     parts.push('No tag');
+  }
+  for (const tag of params.excludedTags ?? []) {
+    parts.push(`Excl. #${tag}`);
+  }
+  if (params.excludedUntagged) {
+    parts.push('Excl. No tag');
   }
   if (params.effectiveInvolvedOnly) {
     parts.push('Involving you');

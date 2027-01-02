@@ -148,6 +148,15 @@ export function toggleSpendingCategory(current: readonly string[], category: str
   return [...normalized, cleaned];
 }
 
+export function removeSpendingCategory(current: readonly string[], category: string): string[] {
+  const low = normalizeSpendingCategory(category).toLowerCase();
+  const normalized = normalizeSpendingCategories(current);
+  if (!low) {
+    return normalized;
+  }
+  return normalized.filter((item) => item.toLowerCase() !== low);
+}
+
 export function areSpendingCategoryListsEqual(a: readonly string[], b: readonly string[]): boolean {
   const normA = normalizeSpendingCategories(a);
   const normB = normalizeSpendingCategories(b);
@@ -158,15 +167,22 @@ export function areSpendingCategoryListsEqual(a: readonly string[], b: readonly 
   return normA.every((item) => setB.has(item.toLowerCase()));
 }
 
-export function formatSpendingCategoryFilterLabel(categories: readonly string[]): string {
-  const norm = normalizeSpendingCategories(categories);
-  if (norm.length === 0) {
+export function formatSpendingCategoryFilterLabel(
+  categories: readonly string[],
+  excludedCategories: readonly string[] = [],
+): string {
+  const inc = normalizeSpendingCategories(categories);
+  const exc = normalizeSpendingCategories(excludedCategories);
+  if (inc.length === 0 && exc.length === 0) {
     return 'All categories';
   }
-  if (norm.length === 1) {
-    return norm[0] ?? 'All categories';
+  if (exc.length === 0) {
+    return inc.length === 1 ? (inc[0] ?? 'All categories') : `${inc.length} categories`;
   }
-  return `${norm.length} categories`;
+  if (inc.length === 0) {
+    return exc.length === 1 ? `Excl. ${exc[0]}` : `Excl. ${exc.length} categories`;
+  }
+  return `${inc.length} incl., ${exc.length} excl.`;
 }
 
 export function resolveDisplaySpendingCategories(
@@ -183,6 +199,17 @@ export function resolveDisplaySpendingCategories(
     }
   }
   return normalizeSpendingCategories(activeCategories);
+}
+
+export function resolveDisplayExcludedCategories(
+  excludedCategories: readonly string[],
+  summary: Pick<SpendingSummaryDTO, 'excluded_categories'> | null,
+  summaryMatchesFilters: boolean,
+): string[] {
+  if (summaryMatchesFilters && summary?.excluded_categories && summary.excluded_categories.length > 0) {
+    return normalizeSpendingCategories(summary.excluded_categories);
+  }
+  return normalizeSpendingCategories(excludedCategories);
 }
 
 export function normalizeSpendingTag(raw?: string | null): string {
@@ -234,6 +261,15 @@ export function toggleSpendingTag(current: readonly string[], tag: string): stri
   return [...normalized, norm];
 }
 
+export function removeSpendingTag(current: readonly string[], tag: string): string[] {
+  const norm = normalizeSpendingTag(tag);
+  const normalized = normalizeSpendingTags(current);
+  if (!norm) {
+    return normalized;
+  }
+  return normalized.filter((item) => item !== norm);
+}
+
 export function areSpendingTagListsEqual(a: readonly string[], b: readonly string[]): boolean {
   const normA = normalizeSpendingTags(a);
   const normB = normalizeSpendingTags(b);
@@ -244,16 +280,32 @@ export function areSpendingTagListsEqual(a: readonly string[], b: readonly strin
   return normA.every((item) => setB.has(item));
 }
 
-export function formatSpendingTagFilterLabel(tags: readonly string[], untagged: boolean): string {
-  const norm = normalizeSpendingTags(tags);
-  const count = norm.length + (untagged ? 1 : 0);
-  if (count === 0) {
+export function formatSpendingTagFilterLabel(
+  tags: readonly string[],
+  untagged: boolean,
+  excludedTags: readonly string[] = [],
+  excludedUntagged: boolean = false,
+): string {
+  const incTags = normalizeSpendingTags(tags);
+  const excTags = normalizeSpendingTags(excludedTags);
+  const incCount = incTags.length + (untagged ? 1 : 0);
+  const excCount = excTags.length + (excludedUntagged ? 1 : 0);
+  if (incCount === 0 && excCount === 0) {
     return 'All tags';
   }
-  if (count === 1) {
-    return untagged ? 'No tag' : `#${norm[0]}`;
+  if (excCount === 0) {
+    if (incCount === 1) {
+      return untagged ? 'No tag' : `#${incTags[0]}`;
+    }
+    return `${incCount} tags`;
   }
-  return `${count} tags`;
+  if (incCount === 0) {
+    if (excCount === 1) {
+      return excludedUntagged ? 'Excl. No tag' : `Excl. #${excTags[0]}`;
+    }
+    return `Excl. ${excCount} tags`;
+  }
+  return `${incCount} incl., ${excCount} excl.`;
 }
 
 export function resolveDisplaySpendingTags(
@@ -272,6 +324,17 @@ export function resolveDisplaySpendingTags(
   return normalizeSpendingTags(activeTags);
 }
 
+export function resolveDisplayExcludedTags(
+  excludedTags: readonly string[],
+  summary: Pick<SpendingSummaryDTO, 'excluded_tags'> | null,
+  summaryMatchesFilters: boolean,
+): string[] {
+  if (summaryMatchesFilters && summary?.excluded_tags && summary.excluded_tags.length > 0) {
+    return normalizeSpendingTags(summary.excluded_tags);
+  }
+  return normalizeSpendingTags(excludedTags);
+}
+
 export function doesSpendingSummaryMatchFilters(
   summary: Pick<
     SpendingSummaryDTO,
@@ -283,6 +346,9 @@ export function doesSpendingSummaryMatchFilters(
     | 'active_tag'
     | 'active_tags'
     | 'active_untagged'
+    | 'excluded_categories'
+    | 'excluded_tags'
+    | 'excluded_untagged'
     | 'involved_only'
     | 'shared_only'
   > | null,
@@ -294,6 +360,9 @@ export function doesSpendingSummaryMatchFilters(
   period: SpendingPeriod = 'month',
   scope: SpendingScope = 'group',
   sharedOnly: boolean = false,
+  excludeCategories: readonly string[] = [],
+  excludeTags: readonly string[] = [],
+  excludeUntagged: boolean = false,
 ): boolean {
   if (!summary) {
     return false;
@@ -326,7 +395,13 @@ export function doesSpendingSummaryMatchFilters(
   if (!areSpendingCategoryListsEqual(summaryCats, requestedCats)) {
     return false;
   }
+  if (!areSpendingCategoryListsEqual(summary.excluded_categories ?? [], excludeCategories)) {
+    return false;
+  }
   if (Boolean(summary.active_untagged) !== untagged) {
+    return false;
+  }
+  if (Boolean(summary.excluded_untagged) !== excludeUntagged) {
     return false;
   }
   const summaryTags =
@@ -336,6 +411,9 @@ export function doesSpendingSummaryMatchFilters(
         ? [summary.active_tag]
         : [];
   if (!areSpendingTagListsEqual(summaryTags, normalizeSpendingTags(tags))) {
+    return false;
+  }
+  if (!areSpendingTagListsEqual(summary.excluded_tags ?? [], excludeTags)) {
     return false;
   }
   return true;

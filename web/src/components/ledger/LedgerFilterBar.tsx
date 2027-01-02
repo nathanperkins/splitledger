@@ -15,12 +15,22 @@ interface LedgerFilterBarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   activeCategories: string[];
+  excludedCategories: string[];
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters: (next: { included: string[]; excluded: string[] }) => void;
   availableCategories: string[];
   activeTags: string[];
+  excludedTags: string[];
   onChangeTags: (tags: string[]) => void;
   activeUntagged: boolean;
+  excludedUntagged: boolean;
   onChangeUntagged: (untagged: boolean) => void;
+  onUpdateTagFilters: (next: {
+    includedTags: string[];
+    includedUntagged: boolean;
+    excludedTags: string[];
+    excludedUntagged: boolean;
+  }) => void;
   hasUntaggedItems: boolean;
   availableTags: string[];
   dateRange?: LedgerDateRange;
@@ -51,6 +61,7 @@ interface ActiveLedgerChip {
   key: string;
   label: string;
   removeLabel: string;
+  exclude?: boolean;
   onRemove: () => void;
 }
 
@@ -60,12 +71,17 @@ export function LedgerFilterBar({
   searchQuery,
   onSearchChange,
   activeCategories,
+  excludedCategories,
   onChangeCategories,
+  onUpdateCategoryFilters,
   availableCategories,
   activeTags,
+  excludedTags,
   onChangeTags,
   activeUntagged,
+  excludedUntagged,
   onChangeUntagged,
+  onUpdateTagFilters,
   hasUntaggedItems,
   availableTags,
   dateRange = ALL_LEDGER_DATE_RANGE,
@@ -92,8 +108,12 @@ export function LedgerFilterBar({
   offline,
 }: LedgerFilterBarProps) {
   const showRightSlot = showOpenSumBadge || (bulkEditEnabled && visibleSelectableCount > 0);
-  const effectiveTags = getEffectiveLedgerTags(availableTags, activeTags);
-  const showUntaggedOption = (effectiveTags.length > 0 && hasUntaggedItems) || activeUntagged;
+  const effectiveTags = getEffectiveLedgerTags(availableTags, [
+    ...activeTags,
+    ...excludedTags,
+  ]);
+  const showUntaggedOption =
+    (effectiveTags.length > 0 && hasUntaggedItems) || activeUntagged || excludedUntagged;
 
   const activeChips: ActiveLedgerChip[] = [];
   for (const cat of activeCategories) {
@@ -102,6 +122,19 @@ export function LedgerFilterBar({
       label: `Category: ${cat}`,
       removeLabel: `Remove Category ${cat} filter`,
       onRemove: () => onChangeCategories(toggleSpendingCategory(activeCategories, cat)),
+    });
+  }
+  for (const cat of excludedCategories) {
+    activeChips.push({
+      key: `exclude-category:${cat.toLowerCase()}`,
+      label: `Exclude: ${cat}`,
+      removeLabel: `Remove Exclude ${cat} filter`,
+      exclude: true,
+      onRemove: () =>
+        onUpdateCategoryFilters({
+          included: activeCategories,
+          excluded: toggleSpendingCategory(excludedCategories, cat),
+        }),
     });
   }
   for (const tag of activeTags) {
@@ -118,6 +151,36 @@ export function LedgerFilterBar({
       label: 'No tag',
       removeLabel: 'Remove No tag filter',
       onRemove: () => onChangeUntagged(false),
+    });
+  }
+  for (const tag of excludedTags) {
+    activeChips.push({
+      key: `exclude-tag:${tag}`,
+      label: `Exclude: #${tag}`,
+      removeLabel: `Remove Exclude #${tag} filter`,
+      exclude: true,
+      onRemove: () =>
+        onUpdateTagFilters({
+          includedTags: activeTags,
+          includedUntagged: activeUntagged,
+          excludedTags: toggleSpendingTag(excludedTags, tag),
+          excludedUntagged,
+        }),
+    });
+  }
+  if (excludedUntagged) {
+    activeChips.push({
+      key: 'exclude-untagged',
+      label: 'Exclude: No tag',
+      removeLabel: 'Remove Exclude No tag filter',
+      exclude: true,
+      onRemove: () =>
+        onUpdateTagFilters({
+          includedTags: activeTags,
+          includedUntagged: activeUntagged,
+          excludedTags,
+          excludedUntagged: false,
+        }),
     });
   }
 
@@ -151,14 +214,22 @@ export function LedgerFilterBar({
   });
 
   const handleClearTagFilter = () => {
-    onChangeTags([]);
-    onChangeUntagged(false);
+    onUpdateTagFilters({
+      includedTags: [],
+      includedUntagged: false,
+      excludedTags: [],
+      excludedUntagged: false,
+    });
   };
 
   const handleClearCategoryAndTagFilters = () => {
-    onChangeCategories([]);
-    onChangeTags([]);
-    onChangeUntagged(false);
+    onUpdateCategoryFilters({ included: [], excluded: [] });
+    onUpdateTagFilters({
+      includedTags: [],
+      includedUntagged: false,
+      excludedTags: [],
+      excludedUntagged: false,
+    });
   };
 
   return (
@@ -180,8 +251,10 @@ export function LedgerFilterBar({
             groupId={groupId ?? null}
             displayedCategories={availableCategories}
             activeCategories={activeCategories}
+            excludedCategories={excludedCategories}
             groupCategoryIcons={groupCategoryIcons}
             onChangeCategories={onChangeCategories}
+            onUpdateCategoryFilters={onUpdateCategoryFilters}
             controlClassName="ledger-category-control"
             triggerClassName="ledger-category-trigger"
             triggerId="ledger-category-filter"
@@ -192,9 +265,12 @@ export function LedgerFilterBar({
             displayedTags={effectiveTags}
             activeTags={activeTags}
             activeUntagged={activeUntagged}
+            excludedTags={excludedTags}
+            excludedUntagged={excludedUntagged}
             showUntaggedOption={showUntaggedOption}
             onChangeTags={onChangeTags}
             onSelectUntagged={onChangeUntagged}
+            onUpdateTagFilters={onUpdateTagFilters}
             onClearTagFilter={handleClearTagFilter}
             controlClassName=""
             triggerClassName="ledger-tag-trigger"
@@ -242,7 +318,7 @@ export function LedgerFilterBar({
                   pillRefs.current[idx] = el;
                 }}
                 type="button"
-                className="spending-active-pill"
+                className={`spending-active-pill${chip.exclude ? ' spending-active-pill-exclude' : ''}`}
                 aria-label={chip.removeLabel}
                 onClick={() => {
                   pendingFocusIndexRef.current = idx;

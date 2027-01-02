@@ -23,6 +23,9 @@ export const ledgerApi = {
       tag?: string;
       tags?: string[];
       untagged?: boolean;
+      excludeCategories?: string[];
+      excludeTags?: string[];
+      excludeUntagged?: boolean;
       dateFrom?: string;
       dateTo?: string;
       view?: 'grouped' | 'chronological';
@@ -50,6 +53,11 @@ export const ledgerApi = {
     appendTagQueryParams(qs, params.tags, legacyTag);
     if (params.untagged) {
       qs.set('untagged', 'true');
+    }
+    appendCategoryQueryParams(qs, params.excludeCategories, undefined, 'exclude_category');
+    appendTagQueryParams(qs, params.excludeTags, undefined, 'exclude_tag');
+    if (params.excludeUntagged) {
+      qs.set('exclude_untagged', 'true');
     }
     if (params.dateFrom && params.dateFrom.trim()) {
       qs.set('date_from', params.dateFrom.trim());

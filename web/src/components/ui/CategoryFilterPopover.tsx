@@ -4,6 +4,7 @@ import { shouldShowLedgerTagSearch } from '../../lib/ledgerTagFilter';
 import {
   formatSpendingCategoryFilterLabel,
   isSpendingCategorySelected,
+  removeSpendingCategory,
   toggleSpendingCategory,
 } from '../../lib/spending';
 import { useAnchoredPopover } from '../ledger/useAnchoredPopover';
@@ -15,8 +16,10 @@ export interface CategoryFilterPopoverProps {
   groupId: string | null;
   displayedCategories: string[];
   activeCategories: string[];
+  excludedCategories?: string[];
   groupCategoryIcons?: Record<string, string>;
   onChangeCategories: (categories: string[]) => void;
+  onUpdateCategoryFilters?: (next: { included: string[]; excluded: string[] }) => void;
   controlClassName?: string;
   triggerClassName?: string;
   triggerId?: string;
@@ -27,14 +30,18 @@ export function CategoryFilterPopover({
   groupId,
   displayedCategories,
   activeCategories,
+  excludedCategories = [],
   groupCategoryIcons,
   onChangeCategories,
+  onUpdateCategoryFilters,
   controlClassName = 'spending-category-control',
   triggerClassName = 'spending-category-trigger',
   triggerId,
   groupAriaLabel = 'Select categories',
 }: CategoryFilterPopoverProps) {
-  const hasActiveCategories = activeCategories.length > 0;
+  const incCount = activeCategories.length;
+  const excCount = excludedCategories.length;
+  const hasActiveCategories = incCount > 0 || excCount > 0;
   const totalOptions = displayedCategories.length;
   const showSearch = shouldShowLedgerTagSearch(totalOptions);
 
@@ -77,7 +84,7 @@ export function CategoryFilterPopover({
     onClose: handleClose,
     panelWidth: CATEGORY_PANEL_WIDTH,
     estimatedPanelHeight: CATEGORY_ESTIMATED_PANEL_HEIGHT,
-    repositionKey: `${searchQuery}|${totalOptions}|${activeCategories.length}`,
+    repositionKey: `${searchQuery}|${totalOptions}|${incCount}|${excCount}`,
     onEscape: handleEscape,
   });
 
@@ -99,16 +106,48 @@ export function CategoryFilterPopover({
         ? `No categories matching “${activeSearch}”.`
         : `${matchCount} of ${totalOptions} categories`;
 
-  const triggerLabel = formatSpendingCategoryFilterLabel(activeCategories);
+  const triggerLabel = formatSpendingCategoryFilterLabel(activeCategories, excludedCategories);
+  const headerSummary =
+    incCount > 0 && excCount > 0
+      ? `${incCount} incl. · ${excCount} excl.`
+      : incCount > 0
+        ? `${incCount} of ${totalOptions}`
+        : excCount > 0
+          ? `${excCount} excl. of ${totalOptions}`
+          : `${totalOptions}`;
 
-  const handleToggleCategory = (category: string) => {
-    onChangeCategories(toggleSpendingCategory(activeCategories, category));
+  const handleToggleInclude = (category: string) => {
+    const nextIncluded = toggleSpendingCategory(activeCategories, category);
+    const nextExcluded = isSpendingCategorySelected(nextIncluded, category)
+      ? removeSpendingCategory(excludedCategories, category)
+      : excludedCategories;
+    if (onUpdateCategoryFilters) {
+      onUpdateCategoryFilters({ included: nextIncluded, excluded: nextExcluded });
+    } else {
+      onChangeCategories(nextIncluded);
+    }
+  };
+
+  const handleToggleExclude = (category: string) => {
+    const nextExcluded = toggleSpendingCategory(excludedCategories, category);
+    const nextIncluded = isSpendingCategorySelected(nextExcluded, category)
+      ? removeSpendingCategory(activeCategories, category)
+      : activeCategories;
+    if (onUpdateCategoryFilters) {
+      onUpdateCategoryFilters({ included: nextIncluded, excluded: nextExcluded });
+    }
   };
 
   const handleClear = () => {
-    onChangeCategories([]);
+    if (onUpdateCategoryFilters) {
+      onUpdateCategoryFilters({ included: [], excluded: [] });
+    } else {
+      onChangeCategories([]);
+    }
     closePopover(true);
   };
+
+  const canExclude = Boolean(onUpdateCategoryFilters);
 
   return (
     <div className={`ledger-tag-control ${controlClassName}`.trim()}>
@@ -116,7 +155,7 @@ export function CategoryFilterPopover({
         ref={triggerRef}
         id={triggerId}
         type="button"
-        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveCategories ? ' is-active' : ''}`}
+        className={`input ledger-filter-trigger ${triggerClassName}${hasActiveCategories ? ' is-active' : ''}${excCount > 0 && incCount === 0 ? ' is-exclude-only' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
@@ -145,10 +184,7 @@ export function CategoryFilterPopover({
           style={panelStyle}
         >
           <div className="ledger-tag-popover-head">
-            <span className="ledger-date-section-label">
-              Categories ({hasActiveCategories ? `${activeCategories.length} of ` : ''}
-              {totalOptions})
-            </span>
+            <span className="ledger-date-section-label">Categories ({headerSummary})</span>
             {hasActiveCategories && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={handleClear}>
                 Clear
@@ -179,22 +215,46 @@ export function CategoryFilterPopover({
           <div className="spending-category-checklist" role="group" aria-label={groupAriaLabel}>
             {filteredCategories.map((cat) => {
               const checked = isSpendingCategorySelected(activeCategories, cat);
+              const excluded = isSpendingCategorySelected(excludedCategories, cat);
               const icon = resolveCategoryIcon(cat, groupCategoryIcons);
               return (
-                <label
+                <div
                   key={cat}
-                  className={`spending-category-option${checked ? ' is-selected' : ''}`}
+                  className={`spending-filter-row${checked ? ' is-selected' : ''}${excluded ? ' is-excluded' : ''}`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => handleToggleCategory(cat)}
-                  />
-                  <span className="spending-category-option-icon" aria-hidden="true">
-                    {icon}
-                  </span>
-                  <span className="spending-category-option-label">{cat}</span>
-                </label>
+                  <label
+                    className={`spending-category-option${checked ? ' is-selected' : ''}${excluded ? ' is-excluded' : ''}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => handleToggleInclude(cat)}
+                    />
+                    <span className="spending-category-option-icon" aria-hidden="true">
+                      {icon}
+                    </span>
+                    <span className="spending-category-option-label">{cat}</span>
+                  </label>
+                  {canExclude && (
+                    <button
+                      type="button"
+                      className={`spending-filter-exclude-btn${excluded ? ' is-active' : ''}`}
+                      aria-pressed={excluded}
+                      aria-label={excluded ? `Remove Exclude ${cat}` : `Exclude ${cat}`}
+                      title={excluded ? `Remove ${cat} exclusion` : `Exclude ${cat}`}
+                      onClick={() => handleToggleExclude(cat)}
+                    >
+                      <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden="true">
+                        <path
+                          d="M3 7h8"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

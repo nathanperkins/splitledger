@@ -33,8 +33,11 @@ export type AppRoute =
       rollingTo?: string;
       scope?: SpendingScope;
       categories?: string[];
+      excludeCategories?: string[];
       tags?: string[];
       untagged?: boolean;
+      excludeTags?: string[];
+      excludeUntagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
       ledgerView?: LedgerViewMode;
@@ -251,8 +254,18 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
         const isLegacyTagsView = params.get('view')?.trim().toLowerCase() === 'tags';
         const parsedScope = parseValidSpendingScope(params.get('scope'));
         const scope = parsedScope === 'my_share' ? 'my_share' : undefined;
-        const tags = normalizeSpendingTags(params.getAll('tag'));
-        const untagged = parseBoolQueryParam(params.get('untagged'));
+        const excludeCategories = normalizeSpendingCategories(params.getAll('exclude_category'));
+        const excludeCategoryKeys = new Set(excludeCategories.map((c) => c.toLowerCase()));
+        const categories = normalizeSpendingCategories(params.getAll('category')).filter(
+          (c) => !excludeCategoryKeys.has(c.toLowerCase()),
+        );
+        const excludeTags = normalizeSpendingTags(params.getAll('exclude_tag'));
+        const excludeTagKeys = new Set(excludeTags);
+        const tags = normalizeSpendingTags(params.getAll('tag')).filter(
+          (t) => !excludeTagKeys.has(t),
+        );
+        const excludeUntagged = parseBoolQueryParam(params.get('exclude_untagged'));
+        const untagged = !excludeUntagged && parseBoolQueryParam(params.get('untagged'));
         const sharedOnly = parseBoolQueryParam(params.get('shared_only'));
         if (isLegacyTagsView) {
           return {
@@ -261,8 +274,12 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
             tab: 'spending',
             period: 'all_time',
             ...(scope ? { scope } : {}),
+            ...(categories.length > 0 ? { categories } : {}),
+            ...(excludeCategories.length > 0 ? { excludeCategories } : {}),
             ...(tags.length > 0 ? { tags } : {}),
             ...(untagged ? { untagged: true } : {}),
+            ...(excludeTags.length > 0 ? { excludeTags } : {}),
+            ...(excludeUntagged ? { excludeUntagged: true } : {}),
             ...(sharedOnly ? { sharedOnly: true } : {}),
           };
         }
@@ -288,7 +305,6 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
             : undefined;
         const rollingTo =
           effectivePeriod === 'rolling' ? parseValidISODate(params.get('to')) : undefined;
-        const categories = normalizeSpendingCategories(params.getAll('category'));
         const involvedOnly = !scope && parseBoolQueryParam(params.get('involved_only'));
         return {
           kind: 'tab',
@@ -302,8 +318,11 @@ export function parseLocation(loc: Pick<Location, 'pathname' | 'search'>): AppRo
           ...(rollingTo ? { rollingTo } : {}),
           ...(scope ? { scope } : {}),
           ...(categories.length > 0 ? { categories } : {}),
+          ...(excludeCategories.length > 0 ? { excludeCategories } : {}),
           ...(tags.length > 0 ? { tags } : {}),
           ...(untagged ? { untagged: true } : {}),
+          ...(excludeTags.length > 0 ? { excludeTags } : {}),
+          ...(excludeUntagged ? { excludeUntagged: true } : {}),
           ...(involvedOnly ? { involvedOnly: true } : {}),
           ...(sharedOnly ? { sharedOnly: true } : {}),
         };
@@ -417,11 +436,20 @@ export function buildRoutePath(route: AppRoute): string {
         for (const category of normalizeSpendingCategories(route.categories)) {
           qs.append('category', category);
         }
+        for (const cat of normalizeSpendingCategories(route.excludeCategories)) {
+          qs.append('exclude_category', cat);
+        }
         for (const tag of normalizeSpendingTags(route.tags)) {
           qs.append('tag', tag);
         }
         if (route.untagged) {
           qs.set('untagged', 'true');
+        }
+        for (const tag of normalizeSpendingTags(route.excludeTags)) {
+          qs.append('exclude_tag', tag);
+        }
+        if (route.excludeUntagged) {
+          qs.set('exclude_untagged', 'true');
         }
         if (route.scope !== 'my_share' && route.involvedOnly) {
           qs.set('involved_only', 'true');

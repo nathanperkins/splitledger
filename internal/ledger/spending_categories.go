@@ -119,6 +119,84 @@ func MatchedSpendingCategoryDisplay(alloc map[string]int64, filters []string, fa
 	return strings.Join(matched, ", ")
 }
 
+// MatchesSpendingCategoryFilterWithExcludes reports whether category satisfies
+// the optional include list and does not match any entry in exclude (case-insensitive,
+// with blank category normalized to DefaultFallbackCategory). Exclude wins on overlap.
+func MatchesSpendingCategoryFilterWithExcludes(category string, include, exclude []string) bool {
+	if len(include) > 0 && !MatchesSpendingCategoryFilter(category, include) {
+		return false
+	}
+	if len(exclude) > 0 && MatchesSpendingCategoryFilter(category, exclude) {
+		return false
+	}
+	return true
+}
+
+// MatchesAnySpendingCategorySliceWithExcludes reports whether alloc contains at
+// least one non-zero slice matching include (if non-empty) and not excluded by
+// exclude (always true when both include and exclude are empty).
+func MatchesAnySpendingCategorySliceWithExcludes(alloc map[string]int64, include, exclude []string) bool {
+	if len(include) == 0 && len(exclude) == 0 {
+		return true
+	}
+	for cat, amt := range alloc {
+		if amt != 0 && MatchesSpendingCategoryFilterWithExcludes(cat, include, exclude) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchedSpendingCategorySliceAmountWithExcludes sums all category slices in alloc
+// matching include (if non-empty) and not excluded by exclude using exact int64 minor units.
+func MatchedSpendingCategorySliceAmountWithExcludes(alloc map[string]int64, include, exclude []string) int64 {
+	if len(include) == 0 && len(exclude) == 0 {
+		return 0
+	}
+	var total int64
+	for cat, amt := range alloc {
+		if MatchesSpendingCategoryFilterWithExcludes(cat, include, exclude) {
+			total += amt
+		}
+	}
+	return total
+}
+
+// MatchedSpendingCategoryDisplayWithExcludes returns a canonical display label for
+// the matching non-zero category slices in alloc after applying include and exclude filters.
+func MatchedSpendingCategoryDisplayWithExcludes(alloc map[string]int64, include, exclude []string, fallback string) string {
+	if len(include) == 0 && len(exclude) == 0 {
+		return fallback
+	}
+	var matched []string
+	seen := make(map[string]struct{})
+	for sliceCat, sliceMinor := range alloc {
+		if sliceMinor == 0 || !MatchesSpendingCategoryFilterWithExcludes(sliceCat, include, exclude) {
+			continue
+		}
+		label := strings.TrimSpace(sliceCat)
+		if label == "" {
+			label = DefaultFallbackCategory
+		}
+		low := strings.ToLower(label)
+		if _, exists := seen[low]; exists {
+			continue
+		}
+		seen[low] = struct{}{}
+		matched = append(matched, label)
+	}
+	if len(matched) == 0 {
+		return fallback
+	}
+	if len(matched) == 1 {
+		return matched[0]
+	}
+	slices.SortFunc(matched, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	return strings.Join(matched, ", ")
+}
+
 // ResolveActiveSpendingCategories canonicalizes normalized category filters
 // against group-defined and observed category names (preserving filter order).
 // It also returns single = resolved[0] only when len(resolved) == 1.

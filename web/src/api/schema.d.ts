@@ -4496,6 +4496,9 @@ export interface components {
         SpendingExportFiltersDTO: {
             categories?: string[] | null;
             category?: string;
+            excluded_categories?: string[] | null;
+            excluded_tags?: string[] | null;
+            excluded_untagged?: boolean;
             from_date?: string;
             involved_only: boolean;
             period: string;
@@ -4692,6 +4695,9 @@ export interface components {
             confirmed_refunds_minor: number;
             /** @description Active daily net spend points sorted ascending by date when period=month (omitted outside month and multi-month sets). Dates where expenses and confirmed refunds net to 0 stay present with item_count > 0. */
             daily_net?: components["schemas"]["SpendingDailyPointDTO"][] | null;
+            excluded_categories?: string[] | null;
+            excluded_tags?: string[] | null;
+            excluded_untagged?: boolean;
             /** @description Exact split between recurring-rule-linked (fixed) and variable spend */
             fixed_vs_variable?: components["schemas"]["SpendingFixedVariableDTO"];
             /** @description Inclusive ISO start date (YYYY-MM-DD), if bounded */
@@ -4838,6 +4844,9 @@ export interface components {
             delta_vs_prior_minor?: number;
             /** Format: double */
             delta_vs_prior_pct?: number;
+            excluded_categories?: string[] | null;
+            excluded_tags?: string[] | null;
+            excluded_untagged?: boolean;
             group_id: string;
             involved_only?: boolean;
             month: string;
@@ -7677,6 +7686,12 @@ export interface operations {
                 tag?: string[] | null;
                 /** @description When true, include items with no tags; combinable with tag via OR union */
                 untagged?: boolean;
+                /** @description Optional exact category exclusion filter (case-insensitive; repeat for multiple) */
+                exclude_category?: string[] | null;
+                /** @description Optional exact tag exclusion filter (repeat for multiple) */
+                exclude_tag?: string[] | null;
+                /** @description When true, exclude items with no tags */
+                exclude_untagged?: boolean;
                 /** @description Optional inclusive start date filter (YYYY-MM-DD) */
                 date_from?: string;
                 /** @description Optional inclusive end date filter (YYYY-MM-DD) */
@@ -8742,6 +8757,12 @@ export interface operations {
                 tag?: string[] | null;
                 /** @description When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union */
                 untagged?: boolean;
+                /** @description Optional exact category exclusion filter (case-insensitive; repeat for multiple) */
+                exclude_category?: string[] | null;
+                /** @description Optional exact tag exclusion filter (repeat for multiple) */
+                exclude_tag?: string[] | null;
+                /** @description When true, exclude expenses (and their linked refunds) with no tags */
+                exclude_untagged?: boolean;
                 /** @description When true (in group scope), include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
                 /** @description When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds */
@@ -8973,6 +8994,12 @@ export interface operations {
                 tag?: string[] | null;
                 /** @description When true, include expenses (and their linked refunds) with no tags; combinable with tag via OR union */
                 untagged?: boolean;
+                /** @description Optional exact category exclusion filter (case-insensitive; repeat for multiple) */
+                exclude_category?: string[] | null;
+                /** @description Optional exact tag exclusion filter (repeat for multiple) */
+                exclude_tag?: string[] | null;
+                /** @description When true, exclude expenses (and their linked refunds) with no tags */
+                exclude_untagged?: boolean;
                 /** @description When true, include only expenses (and their linked refunds) where the caller is the payer or a split participant */
                 involved_only?: boolean;
                 /** @description When true, exclude all personal expenses (split_mode=personal or sole-ower with non-zero owed_minor, regardless of payer, including the caller's own) and their linked refunds */

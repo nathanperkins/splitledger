@@ -15,6 +15,7 @@ export function appendCategoryQueryParams(
   qs: URLSearchParams,
   categories?: readonly string[],
   legacyCategory?: string,
+  paramName: string = 'category',
 ): void {
   const seen = new Set<string>();
   const addList = (items: readonly string[]) => {
@@ -28,7 +29,7 @@ export function appendCategoryQueryParams(
         continue;
       }
       seen.add(low);
-      qs.append('category', cleaned);
+      qs.append(paramName, cleaned);
     }
   };
   if (categories && categories.length > 0) {
@@ -43,6 +44,7 @@ export function appendTagQueryParams(
   qs: URLSearchParams,
   tags?: readonly string[],
   legacyTag?: string,
+  paramName: string = 'tag',
 ): void {
   const seen = new Set<string>();
   const addList = (items: readonly string[]) => {
@@ -59,7 +61,7 @@ export function appendTagQueryParams(
         continue;
       }
       seen.add(norm);
-      qs.append('tag', norm);
+      qs.append(paramName, norm);
     }
   };
   if (tags && tags.length > 0) {
@@ -87,6 +89,9 @@ export const spendingApi = {
       tag?: string;
       tags?: string[];
       untagged?: boolean;
+      excludeCategories?: string[];
+      excludeTags?: string[];
+      excludeUntagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
       includeItems?: boolean;
@@ -122,6 +127,11 @@ export const spendingApi = {
     appendTagQueryParams(qs, params.tags, params.tag);
     if (params.untagged) {
       qs.set('untagged', 'true');
+    }
+    appendCategoryQueryParams(qs, params.excludeCategories, undefined, 'exclude_category');
+    appendTagQueryParams(qs, params.excludeTags, undefined, 'exclude_tag');
+    if (params.excludeUntagged) {
+      qs.set('exclude_untagged', 'true');
     }
     if (params.scope !== 'my_share' && params.involvedOnly) {
       qs.set('involved_only', 'true');
@@ -189,6 +199,9 @@ export const spendingApi = {
       tag?: string;
       tags?: string[];
       untagged?: boolean;
+      excludeCategories?: string[];
+      excludeTags?: string[];
+      excludeUntagged?: boolean;
       involvedOnly?: boolean;
       sharedOnly?: boolean;
     } = {},
@@ -202,6 +215,11 @@ export const spendingApi = {
     appendTagQueryParams(qs, params.tags, params.tag);
     if (params.untagged) {
       qs.set('untagged', 'true');
+    }
+    appendCategoryQueryParams(qs, params.excludeCategories, undefined, 'exclude_category');
+    appendTagQueryParams(qs, params.excludeTags, undefined, 'exclude_tag');
+    if (params.excludeUntagged) {
+      qs.set('exclude_untagged', 'true');
     }
     if (params.involvedOnly) {
       qs.set('involved_only', 'true');
@@ -244,6 +262,11 @@ export const spendingApi = {
     appendTagQueryParams(qs, filters.tags, filters.tag);
     if (filters.untagged) {
       qs.set('untagged', 'true');
+    }
+    appendCategoryQueryParams(qs, filters.excludeCategories, undefined, 'exclude_category');
+    appendTagQueryParams(qs, filters.excludeTags, undefined, 'exclude_tag');
+    if (filters.excludeUntagged) {
+      qs.set('exclude_untagged', 'true');
     }
     if (filters.scope === 'group' && filters.involvedOnly) {
       qs.set('involved_only', 'true');

@@ -1246,6 +1246,11 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 		writeExportStatusError(w, err, "invalid tag filter")
 		return
 	}
+	exCats, exTags, exUntagged, err := parseSpendingExcludeQueryParams(qs)
+	if err != nil {
+		writeExportStatusError(w, err, "invalid exclude filter")
+		return
+	}
 	effectiveInvolvedOnly := involvedOnly && scope == SpendingScopeGroup
 	needSplits := scope == SpendingScopeMyShare || effectiveInvolvedOnly || sharedOnly
 
@@ -1312,6 +1317,9 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 			FilterCategories:   filterCategories,
 			FilterTags:         filterTags,
 			FilterUntagged:     untagged,
+			ExcludeCategories:  exCats,
+			ExcludeTags:        exTags,
+			ExcludeUntagged:    exUntagged,
 			ExcludePersonal:    sharedOnly,
 			IncludeItems:       true,
 			IncludeTrends:      false,
@@ -1342,19 +1350,22 @@ func (s *server) handleExportSpending(w http.ResponseWriter, r *http.Request) {
 			GroupName:  group.Name,
 			Currency:   groupCurr,
 			Filters: SpendingExportFiltersDTO{
-				Period:       summary.Period,
-				PeriodLabel:  summary.PeriodLabel,
-				FromDate:     summary.FromDate,
-				ToDate:       summary.ToDate,
-				RollingDays:  summary.RollingDays,
-				Scope:        summary.Scope,
-				Category:     summary.ActiveCategory,
-				Categories:   summary.ActiveCategories,
-				Tag:          summary.ActiveTag,
-				Tags:         summary.ActiveTags,
-				Untagged:     summary.ActiveUntagged,
-				InvolvedOnly: summary.InvolvedOnly,
-				SharedOnly:   summary.SharedOnly,
+				Period:             summary.Period,
+				PeriodLabel:        summary.PeriodLabel,
+				FromDate:           summary.FromDate,
+				ToDate:             summary.ToDate,
+				RollingDays:        summary.RollingDays,
+				Scope:              summary.Scope,
+				Category:           summary.ActiveCategory,
+				Categories:         summary.ActiveCategories,
+				Tag:                summary.ActiveTag,
+				Tags:               summary.ActiveTags,
+				Untagged:           summary.ActiveUntagged,
+				ExcludedCategories: summary.ExcludedCategories,
+				ExcludedTags:       summary.ExcludedTags,
+				ExcludedUntagged:   summary.ExcludedUntagged,
+				InvolvedOnly:       summary.InvolvedOnly,
+				SharedOnly:         summary.SharedOnly,
 			},
 			Summary: SpendingExportSummaryDTO{
 				GrossSpendMinor:       summary.GrossSpendMinor,

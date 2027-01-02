@@ -7,8 +7,8 @@
       "reason": "Added cohesive internal/api/mcp_preview_update_refunds.go for preview_mutations.update_refunds and extracted mcpUpdateRefundItemProperties (#570)"
     },
     "internal_api_prod_lines": {
-      "limit": 52175,
-      "reason": "Added isPersonalSpendingExpense/isPersonalExpenseSplits helpers and wired sole-ower personal classification across spending, budgets, trends, tags, exports, and MCP (#572), rebased onto #570 (base 52105)"
+      "limit": 52386,
+      "reason": "Added category, tag, and untagged exclude filters across Ledger, Spending summary/trends/exports, and MCP read tools (search_expenses, get_monthly_spending, get_spending_summary) with Section 7.6 refund privacy guards"
     },
     "internal_api_raw_sql_calls": 3,
     "internal_api_status_err_blocks": 1,

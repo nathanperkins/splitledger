@@ -47,13 +47,20 @@ export function useLedgerData({
   const { dateFrom, dateTo } = resolveLedgerDateRange(ledgerDateRange);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategories, setActiveCategories] = useState<string[]>([]);
+  const [excludedCategories, setExcludedCategories] = useState<string[]>([]);
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [activeUntagged, setActiveUntagged] = useState(false);
+  const [excludedTags, setExcludedTags] = useState<string[]>([]);
+  const [excludedUntagged, setExcludedUntagged] = useState(false);
   const [hasUntaggedItems, setHasUntaggedItems] = useState(false);
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const activeCategoriesKey = JSON.stringify(activeCategories.map((c) => c.toLowerCase()).sort());
+  const excludedCategoriesKey = JSON.stringify(
+    excludedCategories.map((c) => c.toLowerCase()).sort(),
+  );
   const activeTagsKey = JSON.stringify([...activeTags].sort());
+  const excludedTagsKey = JSON.stringify([...excludedTags].sort());
   const [chronologicalLoading, setChronologicalLoading] = useState(false);
   const [chronologicalLoadingMore, setChronologicalLoadingMore] = useState(false);
   const [chronologicalLoadMoreError, setChronologicalLoadMoreError] = useState('');
@@ -110,8 +117,11 @@ export function useLedgerData({
       activeGroupId,
       searchQuery,
       activeCategoriesKey,
+      excludedCategoriesKey,
       activeTagsKey,
+      excludedTagsKey,
       activeUntagged,
+      excludedUntagged,
       dateFrom ?? '',
       dateTo ?? '',
       ledgerView,
@@ -138,8 +148,11 @@ export function useLedgerData({
             {
               q: searchQuery,
               categories: activeCategories,
+              excludeCategories: excludedCategories,
               tags: activeTags,
               untagged: activeUntagged,
+              excludeTags: excludedTags,
+              excludeUntagged: excludedUntagged,
               dateFrom,
               dateTo,
               view: isChrono ? 'chronological' : undefined,
@@ -209,8 +222,11 @@ export function useLedgerData({
                 setLedger(snapLedger);
                 setSearchQuery('');
                 setActiveCategories([]);
+                setExcludedCategories([]);
                 setActiveTags([]);
                 setActiveUntagged(false);
+                setExcludedTags([]);
+                setExcludedUntagged(false);
                 setHasUntaggedItems(
                   snapLedger.due_recurring.some((r) => r.tags.length === 0) ||
                     snapLedger.open_expenses.some((e) => e.tags.length === 0) ||
@@ -260,9 +276,14 @@ export function useLedgerData({
     searchQuery,
     activeCategories,
     activeCategoriesKey,
+    excludedCategories,
+    excludedCategoriesKey,
     activeTags,
     activeTagsKey,
+    excludedTags,
+    excludedTagsKey,
     activeUntagged,
+    excludedUntagged,
     dateFrom,
     dateTo,
     ledgerView,
@@ -304,8 +325,11 @@ export function useLedgerData({
         {
           q: searchQuery,
           categories: activeCategories,
+          excludeCategories: excludedCategories,
           tags: activeTags,
           untagged: activeUntagged,
+          excludeTags: excludedTags,
+          excludeUntagged: excludedUntagged,
           dateFrom,
           dateTo,
           includeSettled: true,
@@ -399,8 +423,11 @@ export function useLedgerData({
     ledger,
     searchQuery,
     activeCategories,
+    excludedCategories,
     activeTags,
+    excludedTags,
     activeUntagged,
+    excludedUntagged,
     dateFrom,
     dateTo,
     settledLoadingMore,
@@ -434,8 +461,11 @@ export function useLedgerData({
         {
           q: searchQuery,
           categories: activeCategories,
+          excludeCategories: excludedCategories,
           tags: activeTags,
           untagged: activeUntagged,
+          excludeTags: excludedTags,
+          excludeUntagged: excludedUntagged,
           dateFrom,
           dateTo,
           view: 'chronological',
@@ -552,20 +582,49 @@ export function useLedgerData({
     ledger,
     searchQuery,
     activeCategories,
+    excludedCategories,
     activeTags,
+    excludedTags,
     activeUntagged,
+    excludedUntagged,
     dateFrom,
     dateTo,
     chronologicalLoadingMore,
     setLedger,
   ]);
 
+  const updateCategoryFilters = useCallback(
+    (next: { included: string[]; excluded: string[] }) => {
+      setActiveCategories(next.included);
+      setExcludedCategories(next.excluded);
+    },
+    [],
+  );
+
+  const updateTagFilters = useCallback(
+    (next: {
+      includedTags: string[];
+      includedUntagged: boolean;
+      excludedTags: string[];
+      excludedUntagged: boolean;
+    }) => {
+      setActiveTags(next.includedTags);
+      setActiveUntagged(next.includedUntagged);
+      setExcludedTags(next.excludedTags);
+      setExcludedUntagged(next.excludedUntagged);
+    },
+    [],
+  );
+
   const resetLedgerDataState = useCallback(() => {
     setSearchQuery('');
     setActiveCategories([]);
+    setExcludedCategories([]);
     setKnownCategories([]);
     setActiveTags([]);
     setActiveUntagged(false);
+    setExcludedTags([]);
+    setExcludedUntagged(false);
     setHasUntaggedItems(false);
     setKnownTags([]);
     setChronologicalLoading(false);
@@ -586,12 +645,17 @@ export function useLedgerData({
     searchQuery,
     setSearchQuery,
     activeCategories,
+    excludedCategories,
     setActiveCategories,
+    updateCategoryFilters,
     knownCategories,
     activeTags,
+    excludedTags,
     setActiveTags,
     activeUntagged,
+    excludedUntagged,
     setActiveUntagged,
+    updateTagFilters,
     hasUntaggedItems,
     knownTags,
     chronologicalLoading,
