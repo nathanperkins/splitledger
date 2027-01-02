@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { type RefObject, useId } from 'react';
 import type { SpendingSummaryDTO } from '../../api/client';
 import {
   SPENDING_PERIOD_OPTIONS,
@@ -7,6 +7,7 @@ import {
 } from '../../lib/spending';
 import { SpendingExportMenu } from './SpendingExportMenu';
 import { SpendingHeaderFilters } from './SpendingHeaderFilters';
+import { ChevronDownIcon } from './SpendingSectionCard';
 
 interface SpendingHeaderCardProps {
   headingTitle: string;
@@ -52,6 +53,10 @@ interface SpendingHeaderCardProps {
   customizeBtnRef?: RefObject<HTMLButtonElement | null>;
   onToggleCustomize?: () => void;
   onResetLayout?: () => void;
+  controlsCollapsed?: boolean;
+  controlsCollapseBtnRef?: RefObject<HTMLButtonElement | null>;
+  onToggleControlsCollapsed?: () => void;
+  collapsedSummaryHint?: string;
 }
 
 export function SpendingHeaderCard({
@@ -98,7 +103,49 @@ export function SpendingHeaderCard({
   customizeBtnRef,
   onToggleCustomize,
   onResetLayout,
+  controlsCollapsed = false,
+  controlsCollapseBtnRef,
+  onToggleControlsCollapsed,
+  collapsedSummaryHint,
 }: SpendingHeaderCardProps) {
+  const controlsBodyId = useId();
+
+  const collapseButton = onToggleControlsCollapsed ? (
+    <button
+      ref={controlsCollapseBtnRef}
+      type="button"
+      className="spending-collapse-btn"
+      data-spending-controls-collapse-btn=""
+      aria-expanded={!controlsCollapsed}
+      aria-controls={!controlsCollapsed ? controlsBodyId : undefined}
+      aria-label={controlsCollapsed ? 'Expand spending controls' : 'Collapse spending controls'}
+      title={controlsCollapsed ? 'Expand spending controls' : 'Collapse spending controls'}
+      onClick={onToggleControlsCollapsed}
+    >
+      <ChevronDownIcon />
+    </button>
+  ) : null;
+
+  if (controlsCollapsed) {
+    return (
+      <div className="card spending-header-card spending-section-collapsed spending-controls-collapsed">
+        <div className="spending-section-collapsed-leading">
+          <div className="spending-section-collapsed-text">
+            <h2 id="spending-heading" className="spending-section-collapsed-title">
+              {headingTitle}
+            </h2>
+            {collapsedSummaryHint && (
+              <span className="spending-section-collapsed-hint tabular">
+                {collapsedSummaryHint}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="spending-layout-controls">{collapseButton}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="card spending-header-card stack-sm">
       <div className="spending-header-row">
@@ -153,94 +200,97 @@ export function SpendingHeaderCard({
               </>
             )}
           </div>
+          {collapseButton}
         </div>
       </div>
 
-      <div className="spending-period-toolbar">
-        <div
-          className="spending-segmented spending-period-toggle"
-          role="group"
-          aria-label="Spending period"
-        >
-          {SPENDING_PERIOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className="spending-segmented-btn"
-              aria-pressed={period === opt.value}
-              onClick={() => onChangePeriod(opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {period === 'all_time' ? (
+      <div id={controlsBodyId} className="stack-sm">
+        <div className="spending-period-toolbar">
           <div
-            className="month-picker spending-period-static"
-            role="region"
-            aria-label="Selected period"
+            className="spending-segmented spending-period-toggle"
+            role="group"
+            aria-label="Spending period"
           >
-            <div className="month-picker-label">
-              <strong>{periodLabel}</strong>
-              <span className="mono muted">{periodSubLabel}</span>
-            </div>
+            {SPENDING_PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="spending-segmented-btn"
+                aria-pressed={period === opt.value}
+                onClick={() => onChangePeriod(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="month-picker" role="group" aria-label={`Select ${period}`}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={`Previous ${period}`}
-              onClick={onPrevPeriod}
-            >
-              ‹
-            </button>
-            <div className="month-picker-label">
-              <strong>{periodLabel}</strong>
-              <span className="mono muted">{periodSubLabel}</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={`Next ${period}`}
-              onClick={onNextPeriod}
-            >
-              ›
-            </button>
-          </div>
-        )}
-      </div>
 
-      <SpendingHeaderFilters
-        groupId={groupId}
-        scope={scope}
-        onChangeScope={onChangeScope}
-        sharedOnly={sharedOnly}
-        onChangeSharedOnly={onChangeSharedOnly}
-        involvedOnly={involvedOnly}
-        onChangeInvolvedOnly={onChangeInvolvedOnly}
-        displayedCategories={displayedCategories}
-        activeCategories={activeCategories}
-        groupCategoryIcons={groupCategoryIcons}
-        onChangeCategories={onChangeCategories}
-        showTagsFilterGroup={showTagsFilterGroup}
-        displayedTags={displayedTags}
-        activeTag={activeTag}
-        activeUntagged={activeUntagged}
-        showUntaggedChip={showUntaggedChip}
-        onSelectTag={onSelectTag}
-        onSelectUntagged={onSelectUntagged}
-        selectedDay={selectedDay}
-        onClearDay={onClearDay}
-        activeMerchantKey={activeMerchantKey}
-        selectedMerchantName={selectedMerchantName}
-        onClearMerchant={onClearMerchant}
-        hasActiveFilter={hasActiveFilter}
-        onClearAllFilters={onClearAllFilters}
-        summary={summary}
-        summaryMatchesFilters={summaryMatchesFilters}
-      />
+          {period === 'all_time' ? (
+            <div
+              className="month-picker spending-period-static"
+              role="region"
+              aria-label="Selected period"
+            >
+              <div className="month-picker-label">
+                <strong>{periodLabel}</strong>
+                <span className="mono muted">{periodSubLabel}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="month-picker" role="group" aria-label={`Select ${period}`}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`Previous ${period}`}
+                onClick={onPrevPeriod}
+              >
+                ‹
+              </button>
+              <div className="month-picker-label">
+                <strong>{periodLabel}</strong>
+                <span className="mono muted">{periodSubLabel}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={`Next ${period}`}
+                onClick={onNextPeriod}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
+
+        <SpendingHeaderFilters
+          groupId={groupId}
+          scope={scope}
+          onChangeScope={onChangeScope}
+          sharedOnly={sharedOnly}
+          onChangeSharedOnly={onChangeSharedOnly}
+          involvedOnly={involvedOnly}
+          onChangeInvolvedOnly={onChangeInvolvedOnly}
+          displayedCategories={displayedCategories}
+          activeCategories={activeCategories}
+          groupCategoryIcons={groupCategoryIcons}
+          onChangeCategories={onChangeCategories}
+          showTagsFilterGroup={showTagsFilterGroup}
+          displayedTags={displayedTags}
+          activeTag={activeTag}
+          activeUntagged={activeUntagged}
+          showUntaggedChip={showUntaggedChip}
+          onSelectTag={onSelectTag}
+          onSelectUntagged={onSelectUntagged}
+          selectedDay={selectedDay}
+          onClearDay={onClearDay}
+          activeMerchantKey={activeMerchantKey}
+          selectedMerchantName={selectedMerchantName}
+          onClearMerchant={onClearMerchant}
+          hasActiveFilter={hasActiveFilter}
+          onClearAllFilters={onClearAllFilters}
+          summary={summary}
+          summaryMatchesFilters={summaryMatchesFilters}
+        />
+      </div>
     </div>
   );
 }

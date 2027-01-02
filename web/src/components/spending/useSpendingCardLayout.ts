@@ -16,6 +16,7 @@ import {
   resetSpendingLayoutPrefs,
   saveSpendingLayoutPrefs,
   toggleSpendingCardCollapsed,
+  toggleSpendingControlsCollapsed,
 } from '../../lib/spendingLayout';
 
 function prefersReducedMotion(): boolean {
@@ -47,9 +48,11 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
   prefsRef.current = prefs;
   const listRef = useRef<HTMLDivElement | null>(null);
   const customizeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const controlsCollapseBtnRef = useRef<HTMLButtonElement | null>(null);
   const announceTimerRef = useRef<number | null>(null);
   const pendingTransitionRef = useRef<PendingMoveTransition | null>(null);
   const pendingCollapseFocusRef = useRef<SpendingCardId | null>(null);
+  const pendingControlsCollapseFocusRef = useRef(false);
   const pendingResetFocusRef = useRef(false);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const dragTokenRef = useRef(0);
@@ -116,6 +119,14 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
       btn.focus({ preventScroll: true });
     }
   }, [prefs.collapsed, options?.matchingExpanded]);
+
+  useLayoutEffect(() => {
+    if (!pendingControlsCollapseFocusRef.current) {
+      return;
+    }
+    pendingControlsCollapseFocusRef.current = false;
+    controlsCollapseBtnRef.current?.focus({ preventScroll: true });
+  }, [prefs.controlsCollapsed]);
 
   useLayoutEffect(() => {
     if (!pendingResetFocusRef.current || isCustomLayout) {
@@ -202,9 +213,22 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
     const next: SpendingLayoutPrefs = {
       order: prev.order,
       collapsed: toggleSpendingCardCollapsed(prev.collapsed, cardId),
+      ...(prev.controlsCollapsed ? { controlsCollapsed: true } : {}),
     };
     prefsRef.current = next;
     pendingCollapseFocusRef.current = cardId;
+    setPrefs(next);
+    saveSpendingLayoutPrefs(next);
+  }, []);
+
+  const handleToggleControlsCollapsed = useCallback(() => {
+    const prev = prefsRef.current;
+    const next = toggleSpendingControlsCollapsed(prev);
+    prefsRef.current = next;
+    pendingControlsCollapseFocusRef.current = true;
+    if (next.controlsCollapsed) {
+      setCustomizeMode(false);
+    }
     setPrefs(next);
     saveSpendingLayoutPrefs(next);
   }, []);
@@ -239,7 +263,10 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
         return;
       }
       const prevRects = captureItemRects();
-      const next: SpendingLayoutPrefs = { order: nextOrder, collapsed: prev.collapsed };
+      const next: SpendingLayoutPrefs = {
+        ...prev,
+        order: nextOrder,
+      };
       prefsRef.current = next;
       pendingTransitionRef.current = {
         movedCardId: cardId,
@@ -497,7 +524,10 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
         const prevRects = captureItemRects();
         cleanup(false);
 
-        const next: SpendingLayoutPrefs = { order: nextOrder, collapsed: prev.collapsed };
+        const next: SpendingLayoutPrefs = {
+          ...prev,
+          order: nextOrder,
+        };
         prefsRef.current = next;
         pendingTransitionRef.current = {
           movedCardId: cardId,
@@ -550,11 +580,14 @@ export function useSpendingCardLayout(options?: UseSpendingCardLayoutOptions) {
     prefs,
     customizeMode,
     isCustomLayout,
+    controlsCollapsed: Boolean(prefs.controlsCollapsed),
     announcement,
     listRef,
     customizeBtnRef,
+    controlsCollapseBtnRef,
     handleToggleCustomize,
     handleToggleCollapsed,
+    handleToggleControlsCollapsed,
     handleResetLayout,
     handleMoveCard,
     handleStartPointerDrag,
