@@ -91,6 +91,8 @@ func TestSpendingSlices_ConservationRecurringAndMerchants(t *testing.T) {
 		SplitMode:       "equal",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      1,
 		NextRunDate:     "2026-12-01",
 		Active:          1,

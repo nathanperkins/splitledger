@@ -119,6 +119,7 @@ func TestPhase2ExtrasFeatures(t *testing.T) {
 			registerSteps(ctx, sc)
 			registerRefundSteps(ctx, sc)
 			registerPhase2ExtrasSteps(ctx, sc)
+			registerRecurringCadenceSteps(ctx, sc)
 			registerCategorySteps(ctx, sc)
 			registerPayeeSteps(ctx, sc)
 		},

@@ -198,15 +198,15 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 		"group_id": groupID,
 		"updates": []map[string]any{
 			{
-				"rule_id":       ruleID,
-				"description":   "Gigabit fiber",
-				"icon":          "🌐",
-				"tags":          []string{"utilities", "fiber"},
-				"amount":        "80.00",
-				"paid_by":       "sam@example.com",
-				"split_mode":    "exact",
-				"splits":        []map[string]any{{"member": "Alex", "amount": "50.00"}, {"member": "Sam", "amount": "30.00"}},
-				"frequency":     "quarterly",
+				"rule_id":     ruleID,
+				"description": "Gigabit fiber",
+				"icon":        "🌐",
+				"tags":        []string{"utilities", "fiber"},
+				"amount":      "80.00",
+				"paid_by":     "sam@example.com",
+				"split_mode":  "exact",
+				"splits":      []map[string]any{{"member": "Alex", "amount": "50.00"}, {"member": "Sam", "amount": "30.00"}},
+				"frequency":   "custom", "interval_count": 3, "interval_unit": "months",
 				"day_of_month":  15,
 				"next_run_date": futureDue,
 			},
@@ -222,7 +222,7 @@ func TestMCPRecurringLifecycleAndLinking(t *testing.T) {
 	updRule := updItem["rule"].(map[string]any)
 	if updRule["description"] != "Gigabit fiber" || updRule["icon"] != "🌐" || updRule["resolved_icon"] != "🌐" ||
 		updRule["amount_minor"] != float64(8000) || updRule["paid_by_user_id"] != h.sam.ID ||
-		updRule["split_mode"] != "exact" || updRule["frequency"] != "quarterly" ||
+		updRule["split_mode"] != "exact" || updRule["frequency"] != "custom" || updRule["interval_count"] != float64(3) || updRule["interval_unit"] != "months" ||
 		updRule["day_of_month"] != float64(15) || updRule["next_run_date"] != futureDue {
 		t.Fatalf("unexpected updated rule: %+v", updRule)
 	}

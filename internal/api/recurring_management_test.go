@@ -247,7 +247,7 @@ func TestUpdateRecurringRuleNonRetroactiveAndValidation(t *testing.T) {
 		t.Fatalf("unexpected patched rule: %+v", patchRes.Rule)
 	}
 
-	// Switch back from weekly -> quarterly without day_of_month -> derives anchor day from next_run_date ("2027-01-29" -> 29).
+	// Switch back from weekly -> quarterly legacy alias without day_of_month -> custom 3 months, derives anchor day ("2027-01-29" -> 29).
 	resp, body = doRefundReq(t, ts, sessions, alex.ID, http.MethodPatch, "/api/groups/"+gA+"/recurring/"+ruleID, map[string]any{
 		"frequency":     "quarterly",
 		"next_run_date": "2027-01-29",
@@ -259,8 +259,8 @@ func TestUpdateRecurringRuleNonRetroactiveAndValidation(t *testing.T) {
 	if err := json.Unmarshal(body, &patchRes); err != nil {
 		t.Fatalf("decode patchRes 2: %v", err)
 	}
-	if patchRes.Rule.DayOfMonth != 29 || patchRes.Rule.SplitMode != "default" || patchRes.Rule.Frequency != "quarterly" {
-		t.Fatalf("expected day_of_month=29 and split_mode=default, got %+v", patchRes.Rule)
+	if patchRes.Rule.DayOfMonth != 29 || patchRes.Rule.SplitMode != "default" || patchRes.Rule.Frequency != "custom" || patchRes.Rule.IntervalCount != 3 || patchRes.Rule.IntervalUnit != "months" {
+		t.Fatalf("expected day_of_month=29 split_mode=default custom/3/months, got %+v", patchRes.Rule)
 	}
 
 	// Non-retroactive invariant: source expense remains completely unchanged.

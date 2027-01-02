@@ -2437,13 +2437,24 @@
             ]
           },
           "recurring_frequency": {
-            "description": "Recurrence cadence when repeat_monthly is true (defaults to monthly)",
+            "description": "Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with recurring_interval_count and recurring_interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "recurring_interval_count": {
+            "description": "Repeat interval count when recurring_frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recurring_interval_unit": {
+            "description": "Repeat interval unit when recurring_frequency is custom",
             "enum": [
-              "weekly",
-              "biweekly",
-              "monthly",
-              "quarterly",
-              "yearly"
+              "days",
+              "weeks",
+              "months",
+              "years"
             ],
             "type": "string"
           },
@@ -2603,7 +2614,7 @@
             "type": "string"
           },
           "day_of_month": {
-            "description": "Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date",
+            "description": "Original anchor day of month (1..31) for months/years-anchored rules; defaults to day of next_run_date",
             "format": "int64",
             "maximum": 31,
             "minimum": 0,
@@ -2623,19 +2634,30 @@
             "type": "object"
           },
           "frequency": {
-            "description": "Recurrence cadence (defaults to monthly)",
-            "enum": [
-              "weekly",
-              "biweekly",
-              "monthly",
-              "quarterly",
-              "yearly"
-            ],
+            "description": "Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with interval_count and interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals.",
+            "maxLength": 32,
             "type": "string"
           },
           "icon": {
             "description": "Optional emoji icon",
             "maxLength": 32,
+            "type": "string"
+          },
+          "interval_count": {
+            "description": "Repeat interval count when frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interval_unit": {
+            "description": "Repeat interval unit when frequency is custom",
+            "enum": [
+              "days",
+              "weeks",
+              "months",
+              "years"
+            ],
             "type": "string"
           },
           "next_run_date": {
@@ -6946,10 +6968,9 @@
           "frequency": {
             "enum": [
               "weekly",
-              "biweekly",
               "monthly",
-              "quarterly",
-              "yearly"
+              "yearly",
+              "custom"
             ],
             "type": "string"
           },
@@ -6965,6 +6986,21 @@
           "instance_count": {
             "format": "int64",
             "type": "integer"
+          },
+          "interval_count": {
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "interval_unit": {
+            "enum": [
+              "days",
+              "weeks",
+              "months",
+              "years"
+            ],
+            "type": "string"
           },
           "is_due": {
             "type": "boolean"
@@ -7023,6 +7059,8 @@
           "split_mode",
           "split_config",
           "frequency",
+          "interval_count",
+          "interval_unit",
           "day_of_month",
           "next_run_date",
           "active",
@@ -7439,7 +7477,7 @@
             "type": "integer"
           },
           "day_of_month": {
-            "description": "Optional anchor day of month (1..31) for monthly/quarterly/yearly rules",
+            "description": "Optional anchor day of month (1..31) for months/years-anchored rules",
             "format": "int64",
             "maximum": 31,
             "minimum": 0,
@@ -10649,19 +10687,30 @@
             "type": "object"
           },
           "frequency": {
-            "description": "Optional updated recurrence cadence",
-            "enum": [
-              "weekly",
-              "biweekly",
-              "monthly",
-              "quarterly",
-              "yearly"
-            ],
+            "description": "Optional updated recurrence cadence (weekly, monthly, yearly, or custom)",
+            "maxLength": 32,
             "type": "string"
           },
           "icon": {
             "description": "Optional updated emoji icon",
             "maxLength": 32,
+            "type": "string"
+          },
+          "interval_count": {
+            "description": "Optional updated repeat interval count (required when switching to custom)",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "interval_unit": {
+            "description": "Optional updated repeat interval unit (required when switching to custom)",
+            "enum": [
+              "days",
+              "weeks",
+              "months",
+              "years"
+            ],
             "type": "string"
           },
           "next_run_date": {
@@ -15004,7 +15053,7 @@
         ]
       },
       "post": {
-        "description": "Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.",
+        "description": "Creates a recurring bill schedule (weekly, monthly, yearly, or custom interval) that surfaces as a suggested bill on each due date.",
         "operationId": "create-recurring-rule",
         "parameters": [
           {

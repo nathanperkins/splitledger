@@ -16,7 +16,12 @@ import {
   updateQueuedExpense,
   type QueuedExpenseItem,
 } from '../../lib/offlineQueue';
-import type { RecurringFrequency } from '../../lib/recurring';
+import {
+  normalizeRecurringCadence,
+  validateCustomIntervalCount,
+  type RecurringFrequency,
+  type RecurringIntervalUnit,
+} from '../../lib/recurring';
 import { compileMetadataDraft, type MetadataPairRow } from './MetadataPairsEditor';
 import { compileSplitDraft, compileStoredItems, type SplitDraftState } from './SplitEditor';
 import { parseTagsText } from './TagsAutocompleteInput';
@@ -45,6 +50,13 @@ export interface UseAddExpenseSubmitParams {
   comment: string;
   repeatMonthly: boolean;
   repeatFrequency: RecurringFrequency;
+  repeatIntervalCount: string;
+  repeatIntervalUnit: RecurringIntervalUnit;
+  setRepeatIntervalError: (error: string) => void;
+  repeatIntervalCountRef: RefObject<HTMLInputElement | null>;
+  pendingInvalidTargetRef: MutableRefObject<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
+  >;
   isForeign: boolean;
   hasManualRate: boolean;
   isForeignPendingFx: boolean;
@@ -96,6 +108,11 @@ export function useAddExpenseSubmit({
   comment,
   repeatMonthly,
   repeatFrequency,
+  repeatIntervalCount,
+  repeatIntervalUnit,
+  setRepeatIntervalError,
+  repeatIntervalCountRef,
+  pendingInvalidTargetRef,
   isForeign,
   hasManualRate,
   isForeignPendingFx,
@@ -430,6 +447,42 @@ export function useAddExpenseSubmit({
           tip_minor: stored.tipMinor ?? 0,
         };
       }
+      let repeatFields: Pick<
+        CreateExpenseInput,
+        | 'repeat_monthly'
+        | 'recurring_frequency'
+        | 'recurring_interval_count'
+        | 'recurring_interval_unit'
+      > = {};
+      if (!isForeign && repeatMonthly) {
+        let resolvedCount: number | undefined;
+        if (repeatFrequency === 'custom') {
+          const check = validateCustomIntervalCount(repeatIntervalCount, repeatIntervalUnit);
+          if (check.value === null) {
+            repeatIntervalCountRef.current?.focus();
+            if (document.activeElement !== repeatIntervalCountRef.current) {
+              pendingInvalidTargetRef.current = repeatIntervalCountRef.current;
+            }
+            setMoreOptionsOpen(true);
+            setRepeatIntervalError(check.error);
+            setError(check.error);
+            return null;
+          }
+          resolvedCount = check.value;
+        }
+        setRepeatIntervalError('');
+        const cad = normalizeRecurringCadence(repeatFrequency, resolvedCount, repeatIntervalUnit);
+        repeatFields = {
+          repeat_monthly: true,
+          recurring_frequency: cad.frequency,
+          ...(cad.frequency === 'custom'
+            ? {
+                recurring_interval_count: cad.intervalCount,
+                recurring_interval_unit: cad.intervalUnit,
+              }
+            : {}),
+        };
+      }
       return {
         targetGroupId,
         body: {
@@ -446,8 +499,7 @@ export function useAddExpenseSubmit({
           paid_by_user_id: paidBy,
           ...(storedItemsPayload ?? {}),
           comment: comment.trim() || undefined,
-          repeat_monthly: !isForeign && repeatMonthly ? true : undefined,
-          recurring_frequency: !isForeign && repeatMonthly ? repeatFrequency : undefined,
+          ...repeatFields,
         },
       };
     }
@@ -463,6 +515,43 @@ export function useAddExpenseSubmit({
       setMoreOptionsOpen(true);
       setError(compiled.error ?? 'Invalid split configuration.');
       return null;
+    }
+
+    let repeatFields: Pick<
+      CreateExpenseInput,
+      | 'repeat_monthly'
+      | 'recurring_frequency'
+      | 'recurring_interval_count'
+      | 'recurring_interval_unit'
+    > = {};
+    if (!itemized && !isForeign && repeatMonthly) {
+      let resolvedCount: number | undefined;
+      if (repeatFrequency === 'custom') {
+        const check = validateCustomIntervalCount(repeatIntervalCount, repeatIntervalUnit);
+        if (check.value === null) {
+          repeatIntervalCountRef.current?.focus();
+          if (document.activeElement !== repeatIntervalCountRef.current) {
+            pendingInvalidTargetRef.current = repeatIntervalCountRef.current;
+          }
+          setMoreOptionsOpen(true);
+          setRepeatIntervalError(check.error);
+          setError(check.error);
+          return null;
+        }
+        resolvedCount = check.value;
+      }
+      setRepeatIntervalError('');
+      const cad = normalizeRecurringCadence(repeatFrequency, resolvedCount, repeatIntervalUnit);
+      repeatFields = {
+        repeat_monthly: true,
+        recurring_frequency: cad.frequency,
+        ...(cad.frequency === 'custom'
+          ? {
+              recurring_interval_count: cad.intervalCount,
+              recurring_interval_unit: cad.intervalUnit,
+            }
+          : {}),
+      };
     }
 
     return {
@@ -488,8 +577,7 @@ export function useAddExpenseSubmit({
         tax_minor: compiled.payload.tax_minor,
         tip_minor: compiled.payload.tip_minor,
         comment: comment.trim() || undefined,
-        repeat_monthly: !itemized && !isForeign && repeatMonthly ? true : undefined,
-        recurring_frequency: !itemized && !isForeign && repeatMonthly ? repeatFrequency : undefined,
+        ...repeatFields,
       },
     };
   };

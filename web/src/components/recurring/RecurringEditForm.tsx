@@ -2,14 +2,14 @@ import { useId, type FormEvent, type RefObject } from 'react';
 import type { GroupMemberDTO, RecurringRuleDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import {
-  isDayOfMonthAnchored,
-  normalizeRecurringFrequency,
-  RECURRING_FREQUENCY_OPTIONS,
+  validateCustomIntervalCount,
   type RecurringFrequency,
+  type RecurringIntervalUnit,
 } from '../../lib/recurring';
 import { SplitEditor, type SplitDraftState } from '../expenses/SplitEditor';
 import { TagsAutocompleteInput } from '../expenses/TagsAutocompleteInput';
 import { EmojiField } from '../ui/EmojiPicker';
+import { RecurringCadenceFields } from './RecurringCadenceFields';
 
 interface RecurringEditFormProps {
   rule: RecurringRuleDTO;
@@ -25,6 +25,7 @@ interface RecurringEditFormProps {
   saving: boolean;
   saveError: string;
   editPayeeRef: RefObject<HTMLInputElement | null>;
+  editIntervalCountRef: RefObject<HTMLInputElement | null>;
   editPayee: string;
   editDesc: string;
   editIcon: string;
@@ -33,6 +34,9 @@ interface RecurringEditFormProps {
   editCategory: string;
   editTags: string;
   editFrequency: RecurringFrequency;
+  editIntervalCount: string;
+  editIntervalUnit: RecurringIntervalUnit;
+  editIntervalError: string;
   editDayOfMonth: string;
   editNextRunDate: string;
   editUseDefaultSplit: boolean;
@@ -46,7 +50,10 @@ interface RecurringEditFormProps {
   onPaidByChange: (value: string) => void;
   onCategoryChange: (value: string) => void;
   onTagsChange: (value: string) => void;
-  onFrequencyChange: (nextFreq: RecurringFrequency, nextDayOfMonth?: string) => void;
+  onFrequencyChange: (nextFreq: RecurringFrequency) => void;
+  onIntervalCountChange: (value: string) => void;
+  onIntervalErrorChange: (error: string) => void;
+  onIntervalUnitChange: (unit: RecurringIntervalUnit) => void;
   onDayOfMonthChange: (value: string) => void;
   onNextRunDateChange: (value: string) => void;
   onUseDefaultSplitChange: (checked: boolean) => void;
@@ -69,6 +76,7 @@ export function RecurringEditForm({
   saving,
   saveError,
   editPayeeRef,
+  editIntervalCountRef,
   editPayee,
   editDesc,
   editIcon,
@@ -77,6 +85,9 @@ export function RecurringEditForm({
   editCategory,
   editTags,
   editFrequency,
+  editIntervalCount,
+  editIntervalUnit,
+  editIntervalError,
   editDayOfMonth,
   editNextRunDate,
   editUseDefaultSplit,
@@ -91,6 +102,9 @@ export function RecurringEditForm({
   onCategoryChange,
   onTagsChange,
   onFrequencyChange,
+  onIntervalCountChange,
+  onIntervalErrorChange,
+  onIntervalUnitChange,
   onDayOfMonthChange,
   onNextRunDateChange,
   onUseDefaultSplitChange,
@@ -232,32 +246,29 @@ export function RecurringEditForm({
       />
 
       <div className="recurring-edit-schedule-grid">
-        <div className="field">
-          <label htmlFor={freqId}>Frequency</label>
-          <select
-            id={freqId}
-            className="input"
-            value={editFrequency}
-            onChange={(e) => {
-              const nextFreq = normalizeRecurringFrequency(e.target.value);
-              const wasAnchored = isDayOfMonthAnchored(editFrequency);
-              let nextDay: string | undefined;
-              if (!wasAnchored && isDayOfMonthAnchored(nextFreq)) {
-                const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(editNextRunDate);
-                if (m) {
-                  nextDay = String(Number(m[3]));
-                }
-              }
-              onFrequencyChange(nextFreq, nextDay);
-            }}
-          >
-            {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <RecurringCadenceFields
+          frequencyId={freqId}
+          frequency={editFrequency}
+          intervalCount={editIntervalCount}
+          intervalUnit={editIntervalUnit}
+          intervalError={editIntervalError}
+          intervalCountRef={editIntervalCountRef}
+          onFrequencyChange={onFrequencyChange}
+          onIntervalCountChange={(val) => {
+            onIntervalCountChange(val);
+            if (editIntervalError) {
+              onIntervalErrorChange('');
+            }
+          }}
+          onIntervalCountBlur={() => {
+            if (editFrequency === 'custom') {
+              onIntervalErrorChange(
+                validateCustomIntervalCount(editIntervalCount, editIntervalUnit).error,
+              );
+            }
+          }}
+          onIntervalUnitChange={onIntervalUnitChange}
+        />
 
         {anchoredEdit && (
           <div className="field">

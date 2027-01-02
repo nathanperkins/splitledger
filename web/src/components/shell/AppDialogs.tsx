@@ -338,7 +338,7 @@ export function AppDialogs({
         onClose={() => setStopConfirmTarget(null)}
         title={
           stopConfirmTarget
-            ? `Stop repeating ${formatFrequencyAdjective(stopConfirmTarget.rule.frequency)} bill?`
+            ? `Stop repeating ${formatFrequencyAdjective(stopConfirmTarget.rule.frequency, stopConfirmTarget.rule.interval_count, stopConfirmTarget.rule.interval_unit)} bill?`
             : 'Stop repeating bill?'
         }
         subtitle={
@@ -357,9 +357,13 @@ export function AppDialogs({
                 )}
               </strong>{' '}
               ({formatMinor(stopConfirmTarget.rule.amount_minor, activeGroupCurrency)}/
-              {formatFrequencyPerUnit(stopConfirmTarget.rule.frequency)}) will no longer appear as a
-              suggested recurring bill. Existing linked expenses will remain attached so you can
-              view history or resume this schedule later.
+              {formatFrequencyPerUnit(
+                stopConfirmTarget.rule.frequency,
+                stopConfirmTarget.rule.interval_count,
+                stopConfirmTarget.rule.interval_unit,
+              )}
+              ) will no longer appear as a suggested recurring bill. Existing linked expenses will
+              remain attached so you can view history or resume this schedule later.
             </p>
             <div className="form-actions">
               <button

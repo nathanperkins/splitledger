@@ -179,17 +179,19 @@ func (s *server) loadMCPReconcileContextTx(
 			rrCurr = groupCurr
 		}
 		recurringRules = append(recurringRules, ledger.RecurringRuleForMatch{
-			RuleID:       rr.ID,
-			Payee:        rr.Payee,
-			Description:  rr.Description,
-			AmountMinor:  rr.AmountMinor,
-			Currency:     rrCurr,
-			Frequency:    rr.Frequency,
-			DayOfMonth:   int(rr.DayOfMonth),
-			NextRunDate:  rr.NextRunDate,
-			PaidByUserID: rr.PaidByUserID,
-			PaidByName:   members.Names[rr.PaidByUserID],
-			Active:       true,
+			RuleID:        rr.ID,
+			Payee:         rr.Payee,
+			Description:   rr.Description,
+			AmountMinor:   rr.AmountMinor,
+			Currency:      rrCurr,
+			Frequency:     rr.Frequency,
+			IntervalCount: int(rr.IntervalCount),
+			IntervalUnit:  rr.IntervalUnit,
+			DayOfMonth:    int(rr.DayOfMonth),
+			NextRunDate:   rr.NextRunDate,
+			PaidByUserID:  rr.PaidByUserID,
+			PaidByName:    members.Names[rr.PaidByUserID],
+			Active:        true,
 		})
 	}
 
@@ -261,6 +263,8 @@ func (rctx *mcpReconcileContext) evaluateDebit(
 				"currency":         h.Currency,
 				"amount_formatted": formatMCPMoney(h.AmountMinor, h.Currency),
 				"frequency":        h.Frequency,
+				"interval_count":   h.IntervalCount,
+				"interval_unit":    h.IntervalUnit,
 				"day_of_month":     h.DayOfMonth,
 				"next_run_date":    h.NextRunDate,
 				"paid_by_user_id":  h.PaidByUserID,

@@ -22,20 +22,19 @@ import {
   type SupportedCurrency,
 } from '../../lib/money';
 import {
-  formatFrequencyRepeatDetail,
-  formatFrequencyWeekdayLabel,
   isDayOfMonthAnchored,
   nextRecurringDueDate,
-  normalizeRecurringFrequency,
-  RECURRING_FREQUENCY_OPTIONS,
+  normalizeRecurringCadence,
+  validateCustomIntervalCount,
   type RecurringFrequency,
+  type RecurringIntervalUnit,
 } from '../../lib/recurring';
 import { DiscardChangesDialog } from '../ui/ConfirmDialog';
 import { EmojiField } from '../ui/EmojiPicker';
 import { ModalDialog } from '../ui/ModalDialog';
+import { RecurringCadenceFields } from './RecurringCadenceFields';
 import {
   compileSplitDraft,
-  serializeSplitDraft,
   SplitEditor,
   type SplitDraftState,
   type SplitMode,
@@ -47,7 +46,12 @@ import {
 } from '../../lib/textSuggestions';
 import { AutocompleteInput } from '../expenses/AutocompleteInput';
 import { parseTagsText, TagsAutocompleteInput } from '../expenses/TagsAutocompleteInput';
-import { buildInitialSplitState, dayFromISODate } from './createRecurringHelpers';
+import {
+  buildInitialSplitState,
+  dayFromISODate,
+  formatCreateRecurringScheduleHint,
+  serializeCreateRecurringForm,
+} from './createRecurringHelpers';
 
 export interface CreateRecurringResult {
   rule: RecurringRuleDTO;
@@ -278,6 +282,10 @@ function CreateRecurringForm({
   const [category, setCategory] = useState(canonicalSourceCategory);
   const [tagsText, setTagsText] = useState(sourceExpense ? sourceExpense.tags.join(', ') : '');
   const [frequency, setFrequency] = useState<RecurringFrequency>(initialFrequency);
+  const [intervalCount, setIntervalCount] = useState('2');
+  const [intervalUnit, setIntervalUnit] = useState<RecurringIntervalUnit>('months');
+  const [intervalError, setIntervalError] = useState('');
+  const intervalCountInputRef = useRef<HTMLInputElement>(null);
   const [nextRunDate, setNextRunDate] = useState(initialNextDate);
   const [nextDateTouched, setNextDateTouched] = useState(false);
   const [useDefaultSplit, setUseDefaultSplit] = useState(initialSplit.useDefaultSplit);
@@ -294,35 +302,6 @@ function CreateRecurringForm({
   const parsedAmountMinor = parseDecimalToMinor(amountInput, groupCurrency);
   const lockedAfterPartialCreate = createdRule !== null;
 
-  const serializeCreateRecurringForm = (vals: {
-    payee: string;
-    description: string;
-    icon: string;
-    amountInput: string;
-    paidBy: string;
-    category: string;
-    tagsText: string;
-    frequency: RecurringFrequency;
-    nextRunDate: string;
-    useDefaultSplit: boolean;
-    splitDraft: SplitDraftState;
-    linkSourceExpense: boolean;
-  }) =>
-    JSON.stringify({
-      payee: vals.payee,
-      description: vals.description,
-      icon: vals.icon,
-      amountInput: vals.amountInput,
-      paidBy: vals.paidBy,
-      category: vals.category,
-      tagsText: vals.tagsText,
-      frequency: vals.frequency,
-      nextRunDate: vals.nextRunDate,
-      useDefaultSplit: vals.useDefaultSplit,
-      split: vals.useDefaultSplit ? '' : serializeSplitDraft(vals.splitDraft),
-      linkSourceExpense: vals.linkSourceExpense,
-    });
-
   const [initialSnapshot] = useState(() =>
     serializeCreateRecurringForm({
       payee,
@@ -333,6 +312,8 @@ function CreateRecurringForm({
       category,
       tagsText,
       frequency,
+      intervalCount,
+      intervalUnit,
       nextRunDate,
       useDefaultSplit,
       splitDraft,
@@ -349,6 +330,8 @@ function CreateRecurringForm({
     category,
     tagsText,
     frequency,
+    intervalCount,
+    intervalUnit,
     nextRunDate,
     useDefaultSplit,
     splitDraft,
@@ -365,14 +348,13 @@ function CreateRecurringForm({
     }
   }, [error]);
 
-  const scheduleHint = (() => {
-    const anchored = isDayOfMonthAnchored(frequency);
-    if (anchored) {
-      return `${formatFrequencyRepeatDetail(frequency, dayFromISODate(nextRunDate), nextRunDate)} · ${formatMinor(0, groupCurrency)} balance impact until confirmed.`;
-    }
-    const weekdayLabel = formatFrequencyWeekdayLabel(frequency, nextRunDate);
-    return `${weekdayLabel || 'Repeats on schedule'} · ${formatMinor(0, groupCurrency)} balance impact until confirmed.`;
-  })();
+  const scheduleHint = formatCreateRecurringScheduleHint(
+    frequency,
+    intervalCount,
+    intervalUnit,
+    nextRunDate,
+    groupCurrency,
+  );
 
   const setSubmittingBoth = (next: boolean) => {
     submittingRef.current = next;
@@ -380,11 +362,44 @@ function CreateRecurringForm({
     onSubmittingChange(next);
   };
 
-  const handleFrequencyChange = (nextFreq: RecurringFrequency) => {
-    setFrequency(nextFreq);
-    if (sourceExpense && !nextDateTouched) {
-      setNextRunDate(nextRecurringDueDate(sourceExpense.expense_date, nextFreq));
+  const syncSourceNextDate = (
+    nextFreq: RecurringFrequency,
+    nextCountStr: string,
+    nextUnit: RecurringIntervalUnit,
+  ) => {
+    if (!sourceExpense || nextDateTouched) {
+      return;
     }
+    let validCount: number | undefined;
+    if (nextFreq === 'custom') {
+      const check = validateCustomIntervalCount(nextCountStr, nextUnit);
+      if (check.value === null) {
+        return;
+      }
+      validCount = check.value;
+    }
+    setNextRunDate(
+      nextRecurringDueDate(sourceExpense.expense_date, nextFreq, undefined, validCount, nextUnit),
+    );
+  };
+
+  const handleFrequencyChange = (nextFreq: RecurringFrequency) => {
+    let nextCountStr = intervalCount;
+    let nextUnit = intervalUnit;
+    if (nextFreq === 'custom' && frequency !== 'custom') {
+      nextCountStr = '2';
+      nextUnit = frequency === 'weekly' ? 'weeks' : 'months';
+      setIntervalCount(nextCountStr);
+      setIntervalUnit(nextUnit);
+    }
+    if (intervalError) {
+      if (error === intervalError) {
+        setError('');
+      }
+      setIntervalError('');
+    }
+    setFrequency(nextFreq);
+    syncSourceNextDate(nextFreq, nextCountStr, nextUnit);
   };
 
   const handleRetryLinkOnly = async (rule: RecurringRuleDTO) => {
@@ -419,6 +434,7 @@ function CreateRecurringForm({
 
     setError('');
     setInvalidField(null);
+    setIntervalError('');
 
     const trimmedPayee = payee.trim();
     const trimmedDesc = description.trim();
@@ -437,6 +453,18 @@ function CreateRecurringForm({
       return;
     }
 
+    let resolvedIntervalCount: number | undefined;
+    if (frequency === 'custom') {
+      const check = validateCustomIntervalCount(intervalCount, intervalUnit);
+      if (check.value === null) {
+        setIntervalError(check.error);
+        setError(check.error);
+        intervalCountInputRef.current?.focus();
+        return;
+      }
+      resolvedIntervalCount = check.value;
+    }
+
     const trimmedDate = nextRunDate.trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) {
       setInvalidField('date');
@@ -445,6 +473,7 @@ function CreateRecurringForm({
       return;
     }
 
+    const submitCadence = normalizeRecurringCadence(frequency, resolvedIntervalCount, intervalUnit);
     const body: CreateRecurringInput = {
       payee: trimmedPayee || undefined,
       description: trimmedDesc || undefined,
@@ -454,9 +483,21 @@ function CreateRecurringForm({
       amount_minor: amountMinor,
       currency: groupCurrency,
       paid_by_user_id: paidBy,
-      frequency,
+      frequency: submitCadence.frequency,
+      ...(submitCadence.frequency === 'custom'
+        ? {
+            interval_count: submitCadence.intervalCount,
+            interval_unit: submitCadence.intervalUnit,
+          }
+        : {}),
       next_run_date: trimmedDate,
-      ...(isDayOfMonthAnchored(frequency) ? { day_of_month: dayFromISODate(trimmedDate) } : {}),
+      ...(isDayOfMonthAnchored(
+        submitCadence.frequency,
+        submitCadence.intervalUnit,
+        submitCadence.intervalCount,
+      )
+        ? { day_of_month: dayFromISODate(trimmedDate) }
+        : {}),
     };
 
     if (useDefaultSplit) {
@@ -683,24 +724,42 @@ function CreateRecurringForm({
         showSuggestionsOnlyWhenFocused
       />
 
-      <div className="form-row-2">
-        <div className="field">
-          <label htmlFor={freqId}>Frequency</label>
-          <select
-            id={freqId}
-            className="input"
-            disabled={submitting || lockedAfterPartialCreate}
-            aria-describedby={scheduleHintId}
-            value={frequency}
-            onChange={(e) => handleFrequencyChange(normalizeRecurringFrequency(e.target.value))}
-          >
-            {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="form-row-2" style={{ alignItems: 'start' }}>
+        <RecurringCadenceFields
+          frequencyId={freqId}
+          frequency={frequency}
+          intervalCount={intervalCount}
+          intervalUnit={intervalUnit}
+          intervalError={intervalError}
+          disabled={submitting || lockedAfterPartialCreate}
+          describedBy={scheduleHintId}
+          intervalCountRef={intervalCountInputRef}
+          onFrequencyChange={handleFrequencyChange}
+          onIntervalCountChange={(val) => {
+            setIntervalCount(val);
+            if (intervalError) {
+              setIntervalError('');
+              setError('');
+            }
+            syncSourceNextDate(frequency, val, intervalUnit);
+          }}
+          onIntervalCountBlur={() => {
+            if (frequency === 'custom') {
+              const check = validateCustomIntervalCount(intervalCount, intervalUnit);
+              setIntervalError(check.error);
+            }
+          }}
+          onIntervalUnitChange={(nextUnit) => {
+            setIntervalUnit(nextUnit);
+            if (intervalError) {
+              if (error === intervalError) {
+                setError('');
+              }
+              setIntervalError('');
+            }
+            syncSourceNextDate(frequency, intervalCount, nextUnit);
+          }}
+        />
 
         <div className="field">
           <label htmlFor={nextRunId}>

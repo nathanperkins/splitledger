@@ -511,6 +511,8 @@ func TestMCPWriteToolsReviewRegressions(t *testing.T) {
 		SplitMode:       "default",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      1,
 		NextRunDate:     "2026-12-01",
 		Active:          0,

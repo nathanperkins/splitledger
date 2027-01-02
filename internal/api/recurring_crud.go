@@ -262,16 +262,10 @@ func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *update
 			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
 
-		existingFreq, err := ledger.ValidateRecurringFrequency(rule.Frequency)
+		existingCad := recurringRuleCadence(rule)
+		cadence, err := ledger.ResolvePatchedRecurringCadence(existingCad, in.Body.Frequency, in.Body.IntervalCount, in.Body.IntervalUnit)
 		if err != nil {
-			existingFreq = ledger.RecurringFrequencyMonthly
-		}
-		frequency := existingFreq
-		if in.Body.Frequency != nil {
-			frequency, err = ledger.ValidateRecurringFrequency(*in.Body.Frequency)
-			if err != nil {
-				return huma.Error422UnprocessableEntity(err.Error())
-			}
+			return huma.Error422UnprocessableEntity(err.Error())
 		}
 
 		nextRunDate := rule.NextRunDate
@@ -288,7 +282,7 @@ func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *update
 			if dayOfMonth < 1 || dayOfMonth > 31 {
 				return huma.Error422UnprocessableEntity("day_of_month must be between 1 and 31")
 			}
-		} else if isAnchoredRecurringFrequency(frequency) && !isAnchoredRecurringFrequency(existingFreq) {
+		} else if cadence.IsDayOfMonthAnchored() && !existingCad.IsDayOfMonthAnchored() {
 			dayOfMonth, err = dayOfMonthFromISODate(nextRunDate)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
@@ -364,7 +358,9 @@ func (s *server) updateRecurringRuleWithTagPatch(ctx context.Context, in *update
 			PaidByUserID:    paidBy,
 			SplitMode:       ruleSplitMode,
 			SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
-			Frequency:       frequency,
+			Frequency:       cadence.Frequency,
+			IntervalCount:   int64(cadence.IntervalCount),
+			IntervalUnit:    cadence.IntervalUnit,
 			DayOfMonth:      int64(dayOfMonth),
 			NextRunDate:     nextRunDate,
 			UpdatedAt:       now,
@@ -454,7 +450,7 @@ func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurri
 	if err != nil {
 		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
-	frequency, err := ledger.ValidateRecurringFrequency(in.Body.Frequency)
+	cadence, err := ledger.ResolveRecurringCadence(in.Body.Frequency, in.Body.IntervalCount, in.Body.IntervalUnit)
 	if err != nil {
 		return nil, nil, 0, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -573,7 +569,9 @@ func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurri
 			PaidByUserID:    paidBy,
 			SplitMode:       ruleSplitMode,
 			SplitConfigJson: marshalJSONString(ruleSplitCfg, "{}"),
-			Frequency:       frequency,
+			Frequency:       cadence.Frequency,
+			IntervalCount:   int64(cadence.IntervalCount),
+			IntervalUnit:    cadence.IntervalUnit,
 			DayOfMonth:      int64(dayOfMonth),
 			NextRunDate:     nextRunDate,
 			Active:          1,
@@ -592,7 +590,7 @@ func (s *server) createRecurringWithLinks(ctx context.Context, in *createRecurri
 			EntityID:    created.ID,
 			Action:      "recurring_created",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatMinorCurrency(created.AmountMinor, created.Currency), frequency),
+			Summary:     fmt.Sprintf("%s set %s (%s) to repeat %s", caller.Name, expenseDisplayTitle(created.Payee, created.Description), ledger.FormatMinorCurrency(created.AmountMinor, created.Currency), cadence.ActivityPhrase()),
 			BeforeJson:  sql.NullString{},
 			AfterJson:   sql.NullString{String: marshalJSONString(recurringRuleToDTO(created, members.Names, asOf), "{}"), Valid: true},
 			CreatedAt:   now,

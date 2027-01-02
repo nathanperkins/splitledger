@@ -951,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * Create recurring bill
-         * @description Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.
+         * @description Creates a recurring bill schedule (weekly, monthly, yearly, or custom interval) that surfaces as a suggested bill on each due date.
          */
         post: operations["create-recurring-rule"];
         delete?: never;
@@ -2476,11 +2476,18 @@ export interface components {
             receipt_uri?: string;
             /** @description Optional ordered local:// receipt attachment URIs (max 10; page 1 syncs to receipt_uri) */
             receipt_uris?: string[] | null;
+            /** @description Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with recurring_interval_count and recurring_interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals. */
+            recurring_frequency?: string;
             /**
-             * @description Recurrence cadence when repeat_monthly is true (defaults to monthly)
+             * Format: int64
+             * @description Repeat interval count when recurring_frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)
+             */
+            recurring_interval_count?: number;
+            /**
+             * @description Repeat interval unit when recurring_frequency is custom
              * @enum {string}
              */
-            recurring_frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            recurring_interval_unit?: "days" | "weeks" | "months" | "years";
             /** @description When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses) */
             repeat_monthly?: boolean;
             /** @description Positive share weights per user ID */
@@ -2550,7 +2557,7 @@ export interface components {
             currency?: string;
             /**
              * Format: int64
-             * @description Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date
+             * @description Original anchor day of month (1..31) for months/years-anchored rules; defaults to day of next_run_date
              */
             day_of_month?: number;
             /** @description Optional recurring bill description (payee or description is required) */
@@ -2559,13 +2566,20 @@ export interface components {
             exact_minor?: {
                 [key: string]: number;
             };
-            /**
-             * @description Recurrence cadence (defaults to monthly)
-             * @enum {string}
-             */
-            frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            /** @description Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with interval_count and interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals. */
+            frequency?: string;
             /** @description Optional emoji icon */
             icon?: string;
+            /**
+             * Format: int64
+             * @description Repeat interval count when frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)
+             */
+            interval_count?: number;
+            /**
+             * @description Repeat interval unit when frequency is custom
+             * @enum {string}
+             */
+            interval_unit?: "days" | "weeks" | "months" | "years";
             /** @description Next due ISO date (YYYY-MM-DD) */
             next_run_date: string;
             /** @description User ID of the usual payer */
@@ -3965,12 +3979,16 @@ export interface components {
             day_of_month: number;
             description: string;
             /** @enum {string} */
-            frequency: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            frequency: "weekly" | "monthly" | "yearly" | "custom";
             group_id: string;
             icon: string;
             id: string;
             /** Format: int64 */
             instance_count: number;
+            /** Format: int64 */
+            interval_count: number;
+            /** @enum {string} */
+            interval_unit: "days" | "weeks" | "months" | "years";
             is_due: boolean;
             next_run_date: string;
             paid_by_name: string;
@@ -4117,7 +4135,7 @@ export interface components {
             amount_minor?: number;
             /**
              * Format: int64
-             * @description Optional anchor day of month (1..31) for monthly/quarterly/yearly rules
+             * @description Optional anchor day of month (1..31) for months/years-anchored rules
              */
             day_of_month?: number;
             /** @description Optional next due ISO date (YYYY-MM-DD); defaults to next upcoming occurrence on or after today */
@@ -5155,13 +5173,20 @@ export interface components {
             exact_minor?: {
                 [key: string]: number;
             };
-            /**
-             * @description Optional updated recurrence cadence
-             * @enum {string}
-             */
-            frequency?: "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+            /** @description Optional updated recurrence cadence (weekly, monthly, yearly, or custom) */
+            frequency?: string;
             /** @description Optional updated emoji icon */
             icon?: string;
+            /**
+             * Format: int64
+             * @description Optional updated repeat interval count (required when switching to custom)
+             */
+            interval_count?: number;
+            /**
+             * @description Optional updated repeat interval unit (required when switching to custom)
+             * @enum {string}
+             */
+            interval_unit?: "days" | "weeks" | "months" | "years";
             /** @description Optional updated next due ISO date (YYYY-MM-DD) */
             next_run_date?: string;
             /** @description Optional updated usual payer user ID */

@@ -17,8 +17,10 @@ import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor, minorToInputValue, parseDecimalToMinor } from '../../lib/money';
 import {
   isDayOfMonthAnchored,
-  normalizeRecurringFrequency,
+  normalizeRecurringCadence,
+  validateCustomIntervalCount,
   type RecurringFrequency,
+  type RecurringIntervalUnit,
 } from '../../lib/recurring';
 import {
   compileSplitDraft,
@@ -77,6 +79,9 @@ export function useRecurringEditState({
   const [editCategory, setEditCategory] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editFrequency, setEditFrequency] = useState<RecurringFrequency>('monthly');
+  const [editIntervalCount, setEditIntervalCount] = useState('2');
+  const [editIntervalUnit, setEditIntervalUnit] = useState<RecurringIntervalUnit>('months');
+  const [editIntervalError, setEditIntervalError] = useState('');
   const [editDayOfMonth, setEditDayOfMonth] = useState('1');
   const [editNextRunDate, setEditNextRunDate] = useState('');
   const [editUseDefaultSplit, setEditUseDefaultSplit] = useState(true);
@@ -88,6 +93,7 @@ export function useRecurringEditState({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const editPayeeRef = useRef<HTMLInputElement>(null);
+  const editIntervalCountRef = useRef<HTMLInputElement>(null);
   const consumedInitialEditRef = useRef(false);
 
   const closeEditMode = () => {
@@ -95,12 +101,20 @@ export function useRecurringEditState({
     setEditInitialSnapshot('');
     setPendingDiscardAction(null);
     setSaveError('');
+    setEditIntervalError('');
   };
 
   const initEditForm = (rule: RecurringRuleDTO) => {
     const nextDollars = minorToInputValue(rule.amount_minor, currency);
     const nextTags = rule.tags.join(', ');
-    const nextFreq = normalizeRecurringFrequency(rule.frequency);
+    const cad = normalizeRecurringCadence(rule.frequency, rule.interval_count, rule.interval_unit);
+    const nextCount = cad.frequency === 'custom' ? String(cad.intervalCount) : '2';
+    const nextUnit: RecurringIntervalUnit =
+      cad.frequency === 'custom'
+        ? cad.intervalUnit
+        : cad.frequency === 'weekly'
+          ? 'weeks'
+          : 'months';
     const nextDay = String(rule.day_of_month || 1);
     const nextUseDefault = rule.split_mode === 'default';
     const nextSplit = createSplitDraftFromRule(rule, members, currency);
@@ -111,7 +125,10 @@ export function useRecurringEditState({
     setEditPaidBy(rule.paid_by_user_id);
     setEditCategory(rule.category);
     setEditTags(nextTags);
-    setEditFrequency(nextFreq);
+    setEditFrequency(cad.frequency);
+    setEditIntervalCount(nextCount);
+    setEditIntervalUnit(nextUnit);
+    setEditIntervalError('');
     setEditDayOfMonth(nextDay);
     setEditNextRunDate(rule.next_run_date);
     setEditUseDefaultSplit(nextUseDefault);
@@ -125,7 +142,9 @@ export function useRecurringEditState({
         paidBy: rule.paid_by_user_id,
         category: rule.category,
         tags: nextTags,
-        frequency: nextFreq,
+        frequency: cad.frequency,
+        intervalCount: nextCount,
+        intervalUnit: nextUnit,
         dayOfMonth: nextDay,
         nextRunDate: rule.next_run_date,
         useDefaultSplit: nextUseDefault,
@@ -167,6 +186,7 @@ export function useRecurringEditState({
       return;
     }
     setSaveError('');
+    setEditIntervalError('');
     clearStatus();
 
     const trimmedPayee = editPayee.trim();
@@ -183,7 +203,28 @@ export function useRecurringEditState({
       return;
     }
 
-    const anchored = isDayOfMonthAnchored(editFrequency);
+    let resolvedIntervalCount: number | undefined;
+    if (editFrequency === 'custom') {
+      const check = validateCustomIntervalCount(editIntervalCount, editIntervalUnit);
+      if (check.value === null) {
+        setEditIntervalError(check.error);
+        setSaveError(check.error);
+        editIntervalCountRef.current?.focus();
+        return;
+      }
+      resolvedIntervalCount = check.value;
+    }
+
+    const submitCadence = normalizeRecurringCadence(
+      editFrequency,
+      resolvedIntervalCount,
+      editIntervalUnit,
+    );
+    const anchored = isDayOfMonthAnchored(
+      submitCadence.frequency,
+      submitCadence.intervalUnit,
+      submitCadence.intervalCount,
+    );
     let parsedDayOfMonth: number | undefined;
     if (anchored) {
       const n = Number(editDayOfMonth);
@@ -207,7 +248,13 @@ export function useRecurringEditState({
       tags: parseTagsText(editTags),
       amount_minor: amountMinor,
       paid_by_user_id: editPaidBy,
-      frequency: editFrequency,
+      frequency: submitCadence.frequency,
+      ...(submitCadence.frequency === 'custom'
+        ? {
+            interval_count: submitCadence.intervalCount,
+            interval_unit: submitCadence.intervalUnit,
+          }
+        : {}),
       next_run_date: editNextRunDate.trim(),
       ...(parsedDayOfMonth !== undefined ? { day_of_month: parsedDayOfMonth } : {}),
     };
@@ -261,6 +308,8 @@ export function useRecurringEditState({
       category: editCategory,
       tags: editTags,
       frequency: editFrequency,
+      intervalCount: editIntervalCount,
+      intervalUnit: editIntervalUnit,
       dayOfMonth: editDayOfMonth,
       nextRunDate: editNextRunDate,
       useDefaultSplit: editUseDefaultSplit,
@@ -301,10 +350,48 @@ export function useRecurringEditState({
     setPendingDiscardAction(null);
   };
 
-  const handleFrequencyChange = (nextFreq: RecurringFrequency, nextDayOfMonth?: string) => {
+  const handleFrequencyChange = (
+    nextFreq: RecurringFrequency,
+    nextUnit?: RecurringIntervalUnit,
+  ) => {
+    const wasAnchored = isDayOfMonthAnchored(editFrequency, editIntervalUnit);
+    let resolvedUnit = nextUnit ?? editIntervalUnit;
+    if (nextFreq === 'custom' && editFrequency !== 'custom' && !nextUnit) {
+      setEditIntervalCount('2');
+      resolvedUnit = editFrequency === 'weekly' ? 'weeks' : 'months';
+      setEditIntervalUnit(resolvedUnit);
+    }
+    const willBeAnchored = isDayOfMonthAnchored(nextFreq, resolvedUnit);
     setEditFrequency(nextFreq);
-    if (nextDayOfMonth !== undefined) {
-      setEditDayOfMonth(nextDayOfMonth);
+    if (editIntervalError) {
+      if (saveError === editIntervalError) {
+        setSaveError('');
+      }
+      setEditIntervalError('');
+    }
+    if (!wasAnchored && willBeAnchored) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(editNextRunDate);
+      if (m) {
+        setEditDayOfMonth(String(Number(m[3])));
+      }
+    }
+  };
+
+  const handleIntervalUnitChange = (nextUnit: RecurringIntervalUnit) => {
+    const wasAnchored = isDayOfMonthAnchored(editFrequency, editIntervalUnit);
+    const willBeAnchored = isDayOfMonthAnchored(editFrequency, nextUnit);
+    setEditIntervalUnit(nextUnit);
+    if (editIntervalError) {
+      if (saveError === editIntervalError) {
+        setSaveError('');
+      }
+      setEditIntervalError('');
+    }
+    if (!wasAnchored && willBeAnchored) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(editNextRunDate);
+      if (m) {
+        setEditDayOfMonth(String(Number(m[3])));
+      }
     }
   };
 
@@ -314,6 +401,7 @@ export function useRecurringEditState({
     isEditingRef,
     consumedInitialEditRef,
     editPayeeRef,
+    editIntervalCountRef,
     editPayee,
     setEditPayee,
     editDesc,
@@ -329,7 +417,11 @@ export function useRecurringEditState({
     editTags,
     setEditTags,
     editFrequency,
-    handleFrequencyChange,
+    editIntervalCount,
+    setEditIntervalCount,
+    editIntervalUnit,
+    editIntervalError,
+    setEditIntervalError,
     editDayOfMonth,
     setEditDayOfMonth,
     editNextRunDate,
@@ -341,6 +433,7 @@ export function useRecurringEditState({
     pendingDiscardAction,
     saving,
     saveError,
+    setSaveError,
     initEditForm,
     handleOpenEdit,
     handleSaveEdit,
@@ -348,5 +441,7 @@ export function useRecurringEditState({
     handleRequestBack,
     handleDiscard,
     handleKeepEditing,
+    handleFrequencyChange,
+    handleIntervalUnitChange,
   };
 }

@@ -459,6 +459,8 @@ func TestForeignKeyAndCheckConstraints(t *testing.T) {
 		SplitMode:       "default",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      31,
 		NextRunDate:     "2026-12-31",
 		Active:          1,

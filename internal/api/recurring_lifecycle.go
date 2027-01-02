@@ -101,7 +101,7 @@ func (s *server) handleConfirmRecurring(ctx context.Context, in *confirmRecurrin
 			return huma.Error422UnprocessableEntity("paid_by_user_id must be a group member")
 		}
 
-		nextRunDate, err := ledger.AdvanceRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), rule.Frequency)
+		nextRunDate, err := ledger.AdvanceRecurringCadenceDate(rule.NextRunDate, int(rule.DayOfMonth), recurringRuleCadence(rule))
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
@@ -292,7 +292,7 @@ func (s *server) handleSkipRecurring(ctx context.Context, in *skipRecurringInput
 			return huma.Error409Conflict(fmt.Sprintf("recurring bill for %s was already confirmed or skipped (next due %s)", expectedRunDate, rule.NextRunDate))
 		}
 
-		nextRunDate, err := ledger.AdvanceRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), rule.Frequency)
+		nextRunDate, err := ledger.AdvanceRecurringCadenceDate(rule.NextRunDate, int(rule.DayOfMonth), recurringRuleCadence(rule))
 		if err != nil {
 			return huma.Error422UnprocessableEntity(err.Error())
 		}
@@ -406,7 +406,7 @@ func (s *server) handleStopRecurring(ctx context.Context, in *recurringPathInput
 			EntityID:    stopped.ID,
 			Action:      "recurring_stopped",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s stopped %s repeat for %s", caller.Name, updatedRule.Frequency, expenseDisplayTitle(stopped.Payee, stopped.Description)),
+			Summary:     fmt.Sprintf("%s stopped %s repeat for %s", caller.Name, recurringRuleCadence(stopped).ActivityPhrase(), expenseDisplayTitle(stopped.Payee, stopped.Description)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeRule, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,
@@ -468,14 +468,11 @@ func (s *server) handleResumeRecurring(ctx context.Context, in *resumeRecurringI
 			return huma.Error409Conflict("recurring bill is already active")
 		}
 
-		freq, err := ledger.ValidateRecurringFrequency(rule.Frequency)
-		if err != nil {
-			freq = ledger.RecurringFrequencyMonthly
-		}
+		cadence := recurringRuleCadence(rule)
 
 		nextRunDate := explicitNextRunDate
 		if nextRunDate == "" {
-			nextRunDate, err = ledger.NextUpcomingRecurringDate(rule.NextRunDate, int(rule.DayOfMonth), freq, asOf)
+			nextRunDate, err = ledger.NextUpcomingRecurringCadenceDate(rule.NextRunDate, int(rule.DayOfMonth), cadence, asOf)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
 			}
@@ -484,7 +481,7 @@ func (s *server) handleResumeRecurring(ctx context.Context, in *resumeRecurringI
 		dayOfMonth := int(rule.DayOfMonth)
 		if in.Body.DayOfMonth > 0 {
 			dayOfMonth = in.Body.DayOfMonth
-		} else if explicitNextRunDate != "" && isAnchoredRecurringFrequency(freq) {
+		} else if explicitNextRunDate != "" && cadence.IsDayOfMonthAnchored() {
 			dayOfMonth, err = dayOfMonthFromISODate(explicitNextRunDate)
 			if err != nil {
 				return huma.Error422UnprocessableEntity(err.Error())
@@ -539,7 +536,7 @@ func (s *server) handleResumeRecurring(ctx context.Context, in *resumeRecurringI
 			EntityID:    resumed.ID,
 			Action:      "recurring_resumed",
 			ActorUserID: caller.ID,
-			Summary:     fmt.Sprintf("%s resumed %s repeat for %s", caller.Name, updatedRule.Frequency, expenseDisplayTitle(resumed.Payee, resumed.Description)),
+			Summary:     fmt.Sprintf("%s resumed %s repeat for %s", caller.Name, recurringRuleCadence(resumed).ActivityPhrase(), expenseDisplayTitle(resumed.Payee, resumed.Description)),
 			BeforeJson:  sql.NullString{String: marshalJSONString(beforeRule, "{}"), Valid: true},
 			AfterJson:   sql.NullString{String: marshalJSONString(updatedRule, "{}"), Valid: true},
 			CreatedAt:   now,

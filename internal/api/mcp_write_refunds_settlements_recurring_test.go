@@ -173,6 +173,8 @@ func TestMCPConfirmRecurringBill(t *testing.T) {
 		SplitMode:       "default",
 		SplitConfigJson: "{}",
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      15,
 		NextRunDate:     "2026-12-15",
 		Active:          1,

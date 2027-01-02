@@ -67,31 +67,33 @@ type createExpenseInput struct {
 	GroupID        string `path:"groupId" doc:"Group identifier"`
 	IdempotencyKey string `header:"Idempotency-Key" doc:"Optional idempotency key (1-128 chars: letters, digits, ., _, :, -) to prevent duplicate expenses on retry"`
 	Body           struct {
-		Payee              string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
-		Description        string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
-		ExpenseDate        string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
-		Icon               string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
-		Category           string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
-		Tags               []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
-		Metadata           map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
-		AmountMinor        int64              `json:"amount_minor,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
-		Currency           *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (USD or JPY; defaults to group primary currency)"`
-		FXRate             *string            `json:"fx_rate,omitempty" maxLength:"64" doc:"Optional manual exchange rate override (1 input currency = rate group currency)"`
-		FXRateDate         *string            `json:"fx_rate_date,omitempty" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for manual FX rate"`
-		PaidByUserID       string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
-		SplitMode          string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized,personal" doc:"Split mode (omit to apply group default)"`
-		Participants       []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactMinor         map[string]int64   `json:"exact_minor,omitempty" doc:"Exact minor-unit amounts per user ID"`
-		Percents           map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
-		Shares             map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		Items              []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)"`
-		TaxMinor           int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in minor units"`
-		TipMinor           int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in minor units"`
-		ReceiptURI         string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
-		ReceiptURIs        []string           `json:"receipt_uris,omitempty" maxItems:"10" doc:"Optional ordered local:// receipt attachment URIs (max 10; page 1 syncs to receipt_uri)"`
-		Comment            string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
-		RepeatMonthly      bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
-		RecurringFrequency string             `json:"recurring_frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence when repeat_monthly is true (defaults to monthly)"`
+		Payee                  string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description            string             `json:"description,omitempty" maxLength:"200" doc:"Optional expense description (payee or description is required)"`
+		ExpenseDate            string             `json:"expense_date" maxLength:"10" doc:"ISO date (YYYY-MM-DD)"`
+		Icon                   string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon (auto-suggested if omitted)"`
+		Category               string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
+		Tags                   []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags (max 20, <= 64 bytes each)"`
+		Metadata               map[string]string  `json:"metadata,omitempty" doc:"Optional arbitrary key/value metadata (max 30 entries)"`
+		AmountMinor            int64              `json:"amount_minor,omitempty" minimum:"0" doc:"Total amount in cents (optional only for itemized mode)"`
+		Currency               *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (USD or JPY; defaults to group primary currency)"`
+		FXRate                 *string            `json:"fx_rate,omitempty" maxLength:"64" doc:"Optional manual exchange rate override (1 input currency = rate group currency)"`
+		FXRateDate             *string            `json:"fx_rate_date,omitempty" maxLength:"10" doc:"Optional ISO date (YYYY-MM-DD) for manual FX rate"`
+		PaidByUserID           string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the payer"`
+		SplitMode              string             `json:"split_mode,omitempty" enum:"equal,exact,percent,shares,itemized,personal" doc:"Split mode (omit to apply group default)"`
+		Participants           []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
+		ExactMinor             map[string]int64   `json:"exact_minor,omitempty" doc:"Exact minor-unit amounts per user ID"`
+		Percents               map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
+		Shares                 map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
+		Items                  []ExpenseItemDTO   `json:"items,omitempty" maxItems:"200" doc:"Optional line items (used for split math in itemized mode; stored for visibility and item refunds in any mode)"`
+		TaxMinor               int64              `json:"tax_minor,omitempty" minimum:"0" doc:"Optional tax amount in minor units"`
+		TipMinor               int64              `json:"tip_minor,omitempty" minimum:"0" doc:"Optional tip amount in minor units"`
+		ReceiptURI             string             `json:"receipt_uri,omitempty" maxLength:"256" doc:"Optional local:// receipt attachment URI"`
+		ReceiptURIs            []string           `json:"receipt_uris,omitempty" maxItems:"10" doc:"Optional ordered local:// receipt attachment URIs (max 10; page 1 syncs to receipt_uri)"`
+		Comment                string             `json:"comment,omitempty" maxLength:"2000" doc:"Optional initial comment"`
+		RepeatMonthly          bool               `json:"repeat_monthly,omitempty" doc:"When true, creates a recurring bill rule starting at the next cycle (unsupported for itemized expenses)"`
+		RecurringFrequency     string             `json:"recurring_frequency,omitempty" maxLength:"32" doc:"Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with recurring_interval_count and recurring_interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals."`
+		RecurringIntervalCount int                `json:"recurring_interval_count,omitempty" minimum:"0" maximum:"365" doc:"Repeat interval count when recurring_frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)"`
+		RecurringIntervalUnit  string             `json:"recurring_interval_unit,omitempty" enum:"days,weeks,months,years" doc:"Repeat interval unit when recurring_frequency is custom"`
 	}
 }
 

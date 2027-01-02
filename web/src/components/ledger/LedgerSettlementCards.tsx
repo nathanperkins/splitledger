@@ -64,7 +64,13 @@ export function RecurringSuggestionCard({
               {rule.category && <span className="badge badge-category">{rule.category}</span>}
             </div>
             <div className="card-meta">
-              {formatFrequencyRepeatDetail(rule.frequency, rule.day_of_month, rule.next_run_date)}
+              {formatFrequencyRepeatDetail(
+                rule.frequency,
+                rule.day_of_month,
+                rule.next_run_date,
+                rule.interval_count,
+                rule.interval_unit,
+              )}
             </div>
           </div>
           <div className="card-right card-right-expense">

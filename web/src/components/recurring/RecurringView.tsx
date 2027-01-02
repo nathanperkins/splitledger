@@ -5,9 +5,9 @@ import { formatDateWithYear } from '../../lib/dates';
 import { splitExpenseDisplay } from '../../lib/expenseLabel';
 import { formatMinor, normalizeCurrency } from '../../lib/money';
 import {
-  formatFrequencyWeekdayLabel,
+  formatFrequencyBadge,
+  formatRecurringListCadenceMeta,
   groupRecurringByCadence,
-  isDayOfMonthAnchored,
 } from '../../lib/recurring';
 import type { TextSuggestionsData } from '../../lib/textSuggestions';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
@@ -145,10 +145,13 @@ export function RecurringView({
                 <div className="recurring-list">
                   {cadenceGroup.items.map((rule) => {
                     const busy = busyRecurringIds.has(rule.id);
-                    const showAnchorDay = isDayOfMonthAnchored(rule.frequency);
-                    const weekdayLabel = !showAnchorDay
-                      ? formatFrequencyWeekdayLabel(rule.frequency, rule.next_run_date)
-                      : '';
+                    const cadenceMeta = formatRecurringListCadenceMeta(
+                      rule.frequency,
+                      rule.day_of_month,
+                      rule.next_run_date,
+                      rule.interval_count,
+                      rule.interval_unit,
+                    );
                     const { primary, secondary } = splitExpenseDisplay(
                       rule.payee,
                       rule.description,
@@ -185,12 +188,8 @@ export function RecurringView({
                           <div className="card-meta">
                             {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
                             {rule.paid_by_name}
-                            {showAnchorDay
-                              ? ` · Day ${rule.day_of_month}`
-                              : weekdayLabel
-                                ? ` · ${weekdayLabel}`
-                                : ''}{' '}
-                            · Next: {formatDateWithYear(rule.next_run_date)}
+                            {cadenceMeta ? ` · ${cadenceMeta}` : ''} · Next:{' '}
+                            {formatDateWithYear(rule.next_run_date)}
                           </div>
                         </button>
                         <div className="recurring-row-actions">
@@ -268,6 +267,14 @@ export function RecurringView({
                         rule.description,
                       );
                       const ruleLabel = secondary ? `${primary} — ${secondary}` : primary;
+                      const customCadenceLabel =
+                        cadenceGroup.frequency === 'custom'
+                          ? formatFrequencyBadge(
+                              rule.frequency,
+                              rule.interval_count,
+                              rule.interval_unit,
+                            )
+                          : '';
                       return (
                         <div
                           key={rule.id}
@@ -297,7 +304,8 @@ export function RecurringView({
                               )}
                             </div>
                             <div className="card-meta">
-                              {formatMinor(rule.amount_minor, groupCurrency)} · Paid by{' '}
+                              {formatMinor(rule.amount_minor, groupCurrency)}
+                              {customCadenceLabel ? ` · ${customCadenceLabel}` : ''} · Paid by{' '}
                               {rule.paid_by_name}
                             </div>
                           </button>

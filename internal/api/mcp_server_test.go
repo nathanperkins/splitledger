@@ -658,6 +658,8 @@ func TestMCPReadToolsAndVisibilityWindow(t *testing.T) {
 		SplitMode:       "equal",
 		SplitConfigJson: `{}`,
 		Frequency:       "monthly",
+		IntervalCount:   1,
+		IntervalUnit:    "months",
 		DayOfMonth:      1,
 		NextRunDate:     d(1), // due
 		Active:          1,
@@ -1468,13 +1470,25 @@ func TestMCPConnectedAppsPolish(t *testing.T) {
 		t.Fatalf("get_spending_summary.required = %#v, want [\"group_id\"]", gssSchema["required"])
 	}
 	wantRecSplitModes := []string{"default", "equal", "exact", "percent", "shares", "personal"}
-	wantRecFreqs := []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"}
+	wantRecFreqs := []string{"weekly", "monthly", "yearly", "custom"}
+	wantRecUnits := []string{"days", "weeks", "months", "years"}
 	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "currency"), "create_recurring_bills.bills[].currency", wantCurr)
 	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "currency"), "update_recurring_bills.updates[].currency", wantCurr)
 	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "split_mode"), "create_recurring_bills.bills[].split_mode", wantRecSplitModes)
 	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "split_mode"), "update_recurring_bills.updates[].split_mode", wantRecSplitModes)
 	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "frequency"), "create_recurring_bills.bills[].frequency", wantRecFreqs)
 	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "frequency"), "update_recurring_bills.updates[].frequency", wantRecFreqs)
+	assertEnum(propOf(itemPropsOf("create_recurring_bills", "bills"), "interval_unit"), "create_recurring_bills.bills[].interval_unit", wantRecUnits)
+	assertEnum(propOf(itemPropsOf("update_recurring_bills", "updates"), "interval_unit"), "update_recurring_bills.updates[].interval_unit", wantRecUnits)
+	for _, tc := range []struct{ tool, arr string }{
+		{"create_recurring_bills", "bills"},
+		{"update_recurring_bills", "updates"},
+	} {
+		cntProp := propOf(itemPropsOf(tc.tool, tc.arr), "interval_count")
+		if cntProp["minimum"] != float64(1) || cntProp["maximum"] != float64(365) {
+			t.Fatalf("%s.%s[].interval_count bounds = min:%v max:%v, want 1..365", tc.tool, tc.arr, cntProp["minimum"], cntProp["maximum"])
+		}
+	}
 	assertLimitBounds("get_group_summary")
 	assertLimitBounds("search_expenses")
 	assertLimitBounds("list_settlements")

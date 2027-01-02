@@ -83,7 +83,9 @@ export function RecurringDetailHeader({
               {rule.active ? 'Active' : 'Stopped'}
             </span>
             {rule.is_due && <span className="badge badge-accent">Due now</span>}
-            <span className="badge">{formatFrequencyBadge(rule.frequency)}</span>
+            <span className="badge">
+              {formatFrequencyBadge(rule.frequency, rule.interval_count, rule.interval_unit)}
+            </span>
             {rule.category && <span className="badge badge-category">{rule.category}</span>}
             {rule.tags.map((t) => (
               <span key={t} className="badge">
@@ -92,8 +94,14 @@ export function RecurringDetailHeader({
             ))}
           </div>
           <p className="card-meta" style={{ margin: '0.4rem 0 0' }}>
-            {formatFrequencyRepeatDetail(rule.frequency, rule.day_of_month, rule.next_run_date)} ·{' '}
-            Next due: {formatDateWithYear(rule.next_run_date)} ·{' '}
+            {formatFrequencyRepeatDetail(
+              rule.frequency,
+              rule.day_of_month,
+              rule.next_run_date,
+              rule.interval_count,
+              rule.interval_unit,
+            )}{' '}
+            · Next due: {formatDateWithYear(rule.next_run_date)} ·{' '}
             <span className="avatar-inline-meta">
               <UserAvatar
                 size="sm"

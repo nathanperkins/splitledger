@@ -399,6 +399,8 @@ type RecurringRule struct {
 	Category        string `json:"category"`
 	Payee           string `json:"payee"`
 	Frequency       string `json:"frequency"`
+	IntervalCount   int64  `json:"interval_count"`
+	IntervalUnit    string `json:"interval_unit"`
 }
 
 type Refund struct {

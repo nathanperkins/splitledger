@@ -61,7 +61,7 @@ export function ResumeRecurringDialog({
 }: ResumeRecurringDialogProps) {
   const normalizedCurrency = normalizeCurrency(currency);
   const title = rule
-    ? `Resume ${formatFrequencyAdjective(rule.frequency)} bill?`
+    ? `Resume ${formatFrequencyAdjective(rule.frequency, rule.interval_count, rule.interval_unit)} bill?`
     : 'Resume recurring bill?';
   const subtitle = rule
     ? `${formatExpenseTitle(rule.payee, rule.description)} · Was scheduled for ${formatDateWithYear(rule.next_run_date)}`
@@ -128,11 +128,19 @@ function ResumeRecurringForm({
         rule.day_of_month,
         rule.frequency,
         todayPlainDate(),
+        rule.interval_count,
+        rule.interval_unit,
       ),
-    [rule.next_run_date, rule.day_of_month, rule.frequency],
+    [
+      rule.next_run_date,
+      rule.day_of_month,
+      rule.frequency,
+      rule.interval_count,
+      rule.interval_unit,
+    ],
   );
   const isExactSplit = rule.split_mode === 'exact';
-  const anchored = isDayOfMonthAnchored(rule.frequency);
+  const anchored = isDayOfMonthAnchored(rule.frequency, rule.interval_unit, rule.interval_count);
   const symbol = currencySymbol(currency);
   const zeroStr = formatMinor(0, currency);
 
@@ -155,10 +163,15 @@ function ResumeRecurringForm({
   const rawAnchorDay =
     trimmedDateInput === defaultNextRunDate ? rule.day_of_month : dayFromISODate(trimmedDateInput);
   const effectiveAnchorDay = rawAnchorDay >= 1 && rawAnchorDay <= 31 ? rawAnchorDay : null;
-  const weekdayLabel = formatFrequencyWeekdayLabel(rule.frequency, trimmedDateInput);
+  const weekdayLabel = formatFrequencyWeekdayLabel(
+    rule.frequency,
+    trimmedDateInput,
+    rule.interval_count,
+    rule.interval_unit,
+  );
   const scheduleHint = anchored
     ? hasValidDate && effectiveAnchorDay !== null
-      ? `${formatFrequencyRepeatDetail(rule.frequency, effectiveAnchorDay, trimmedDateInput)} · ${zeroStr} balance impact until confirmed.`
+      ? `${formatFrequencyRepeatDetail(rule.frequency, effectiveAnchorDay, trimmedDateInput, rule.interval_count, rule.interval_unit)} · ${zeroStr} balance impact until confirmed.`
       : 'Choose the next due date to continue this schedule.'
     : weekdayLabel
       ? `${weekdayLabel} · ${zeroStr} balance impact until confirmed.`

@@ -11,11 +11,13 @@ import {
 import {
   formatFrequencyNextHint,
   formatFrequencyWeekdayLabel,
-  formatWeekdayFromISO,
-  RECURRING_FREQUENCY_OPTIONS,
+  normalizeRecurringCadence,
+  validateCustomIntervalCount,
   type RecurringFrequency,
+  type RecurringIntervalUnit,
 } from '../../lib/recurring';
 import { defaultSplitRatioLabel } from '../ledger/BalanceCard';
+import { RecurringCadenceFields } from '../recurring/RecurringCadenceFields';
 import { EmojiField } from '../ui/EmojiPicker';
 import { MetadataPairsEditor, type MetadataPairRow } from './MetadataPairsEditor';
 import {
@@ -63,6 +65,13 @@ export interface AddExpenseMoreOptionsProps {
   onRepeatMonthlyChange: (checked: boolean) => void;
   repeatFrequency: RecurringFrequency;
   onRepeatFrequencyChange: (next: RecurringFrequency) => void;
+  repeatIntervalCount: string;
+  onRepeatIntervalCountChange: (next: string) => void;
+  repeatIntervalUnit: RecurringIntervalUnit;
+  onRepeatIntervalUnitChange: (next: RecurringIntervalUnit) => void;
+  repeatIntervalError: string;
+  onRepeatIntervalErrorChange: (next: string) => void;
+  repeatIntervalCountRef: RefObject<HTMLInputElement | null>;
   expenseDate: string;
   submitting: boolean;
 }
@@ -103,6 +112,13 @@ export function AddExpenseMoreOptions({
   onRepeatMonthlyChange,
   repeatFrequency,
   onRepeatFrequencyChange,
+  repeatIntervalCount,
+  onRepeatIntervalCountChange,
+  repeatIntervalUnit,
+  onRepeatIntervalUnitChange,
+  repeatIntervalError,
+  onRepeatIntervalErrorChange,
+  repeatIntervalCountRef,
   expenseDate,
   submitting,
 }: AddExpenseMoreOptionsProps) {
@@ -315,34 +331,33 @@ export function AddExpenseMoreOptions({
                 <span>Repeat</span>
               </label>
               {!isItemized && !isForeign && repeatMonthly && (
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
+                <RecurringCadenceFields
+                  compact
+                  frequencyId="add-exp-repeat-frequency"
+                  frequencyName="recurring_frequency"
+                  frequency={repeatFrequency}
+                  intervalCount={repeatIntervalCount}
+                  intervalUnit={repeatIntervalUnit}
+                  intervalError={repeatIntervalError}
+                  disabled={submitting}
+                  describedBy="add-exp-repeat-hint"
+                  intervalCountRef={repeatIntervalCountRef}
+                  onFrequencyChange={onRepeatFrequencyChange}
+                  onIntervalCountChange={(val) => {
+                    onRepeatIntervalCountChange(val);
+                    if (repeatIntervalError) {
+                      onRepeatIntervalErrorChange('');
+                    }
                   }}
-                >
-                  <label
-                    htmlFor="add-exp-repeat-frequency"
-                    style={{ fontSize: '0.82rem', fontWeight: 600 }}
-                  >
-                    Frequency
-                  </label>
-                  <select
-                    id="add-exp-repeat-frequency"
-                    name="recurring_frequency"
-                    className="input input-compact"
-                    style={{ width: 'auto' }}
-                    value={repeatFrequency}
-                    onChange={(e) => onRepeatFrequencyChange(e.target.value as RecurringFrequency)}
-                  >
-                    {RECURRING_FREQUENCY_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  onIntervalCountBlur={() => {
+                    if (repeatFrequency === 'custom') {
+                      onRepeatIntervalErrorChange(
+                        validateCustomIntervalCount(repeatIntervalCount, repeatIntervalUnit).error,
+                      );
+                    }
+                  }}
+                  onIntervalUnitChange={onRepeatIntervalUnitChange}
+                />
               )}
             </div>
             <span id="add-exp-repeat-hint" className="hint">
@@ -352,13 +367,26 @@ export function AddExpenseMoreOptions({
                   ? 'Itemized receipts cannot repeat automatically.'
                   : repeatMonthly
                     ? (() => {
-                        const weekday = formatWeekdayFromISO(expenseDate);
+                        const validCount =
+                          repeatFrequency === 'custom'
+                            ? validateCustomIntervalCount(repeatIntervalCount, repeatIntervalUnit)
+                                .value
+                            : undefined;
+                        const cad = normalizeRecurringCadence(
+                          repeatFrequency,
+                          validCount ?? undefined,
+                          repeatIntervalUnit,
+                        );
                         const weekdayNote =
-                          weekday &&
-                          (repeatFrequency === 'weekly' || repeatFrequency === 'biweekly')
-                            ? ` · ${formatFrequencyWeekdayLabel(repeatFrequency, expenseDate)}`
+                          cad.intervalUnit === 'weeks' || cad.intervalUnit === 'days'
+                            ? formatFrequencyWeekdayLabel(
+                                cad.frequency,
+                                expenseDate,
+                                cad.intervalCount,
+                                cad.intervalUnit,
+                              )
                             : '';
-                        return `Surfaces as a suggested bill ${formatFrequencyNextHint(repeatFrequency)}${weekdayNote} (${formatMinor(0, groupCurrency)} balance impact until confirmed).`;
+                        return `Surfaces as a suggested bill ${formatFrequencyNextHint(cad.frequency, cad.intervalCount, cad.intervalUnit)}${weekdayNote ? ` · ${weekdayNote}` : ''} (${formatMinor(0, groupCurrency)} balance impact until confirmed).`;
                       })()
                     : 'Optional: schedule a recurring reminder card you can confirm or adjust when due.'}
             </span>

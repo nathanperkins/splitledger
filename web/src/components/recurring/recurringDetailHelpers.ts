@@ -1,7 +1,11 @@
 import type { GroupMemberDTO, LinkableExpenseDTO, RecurringRuleDTO } from '../../api/client';
 import { formatExpenseTitle } from '../../lib/expenseLabel';
 import { formatMinor, formatNum } from '../../lib/money';
-import { isDayOfMonthAnchored, type RecurringFrequency } from '../../lib/recurring';
+import {
+  isDayOfMonthAnchored,
+  type RecurringFrequency,
+  type RecurringIntervalUnit,
+} from '../../lib/recurring';
 import {
   createInitialSplitDraft,
   serializeSplitDraft,
@@ -18,6 +22,8 @@ export interface RecurringEditFormValues {
   category: string;
   tags: string;
   frequency: RecurringFrequency;
+  intervalCount: string;
+  intervalUnit: RecurringIntervalUnit;
   dayOfMonth: string;
   nextRunDate: string;
   useDefaultSplit: boolean;
@@ -140,7 +146,11 @@ export function serializeRecurringEditForm(vals: RecurringEditFormValues): strin
     category: vals.category,
     tags: vals.tags,
     frequency: vals.frequency,
-    dayOfMonth: isDayOfMonthAnchored(vals.frequency) ? vals.dayOfMonth : '',
+    intervalCount: vals.frequency === 'custom' ? vals.intervalCount : '',
+    intervalUnit: vals.frequency === 'custom' ? vals.intervalUnit : '',
+    dayOfMonth: isDayOfMonthAnchored(vals.frequency, vals.intervalUnit, Number(vals.intervalCount))
+      ? vals.dayOfMonth
+      : '',
     nextRunDate: vals.nextRunDate,
     useDefaultSplit: vals.useDefaultSplit,
     split: vals.useDefaultSplit ? '' : serializeSplitDraft(vals.splitDraft),

@@ -30,7 +30,9 @@ type RecurringRuleDTO struct {
 	PaidByName    string                  `json:"paid_by_name"`
 	SplitMode     string                  `json:"split_mode" enum:"default,equal,exact,percent,shares,personal"`
 	SplitConfig   RecurringSplitConfigDTO `json:"split_config"`
-	Frequency     string                  `json:"frequency" enum:"weekly,biweekly,monthly,quarterly,yearly"`
+	Frequency     string                  `json:"frequency" enum:"weekly,monthly,yearly,custom"`
+	IntervalCount int                     `json:"interval_count" minimum:"1" maximum:"365"`
+	IntervalUnit  string                  `json:"interval_unit" enum:"days,weeks,months,years"`
 	DayOfMonth    int                     `json:"day_of_month"`
 	NextRunDate   string                  `json:"next_run_date"`
 	Active        bool                    `json:"active"`
@@ -121,22 +123,24 @@ type updateRecurringInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
 	Body    struct {
-		Payee        *string            `json:"payee,omitempty" maxLength:"120" doc:"Optional updated payee name"`
-		Description  *string            `json:"description,omitempty" maxLength:"200" doc:"Optional updated description"`
-		Icon         *string            `json:"icon,omitempty" maxLength:"32" doc:"Optional updated emoji icon"`
-		Category     *string            `json:"category,omitempty" maxLength:"40" doc:"Optional updated exclusive category"`
-		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional replacement tags list"`
-		AmountMinor  *int64             `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in cents"`
-		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"Optional updated ISO currency code"`
-		PaidByUserID *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Optional updated usual payer user ID"`
-		SplitMode    *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Optional updated split mode"`
-		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
-		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
-		Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		Frequency    *string            `json:"frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Optional updated recurrence cadence"`
-		DayOfMonth   *int               `json:"day_of_month,omitempty" minimum:"1" maximum:"31" doc:"Optional updated anchor day of month (1..31)"`
-		NextRunDate  *string            `json:"next_run_date,omitempty" maxLength:"10" doc:"Optional updated next due ISO date (YYYY-MM-DD)"`
+		Payee         *string            `json:"payee,omitempty" maxLength:"120" doc:"Optional updated payee name"`
+		Description   *string            `json:"description,omitempty" maxLength:"200" doc:"Optional updated description"`
+		Icon          *string            `json:"icon,omitempty" maxLength:"32" doc:"Optional updated emoji icon"`
+		Category      *string            `json:"category,omitempty" maxLength:"40" doc:"Optional updated exclusive category"`
+		Tags          []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional replacement tags list"`
+		AmountMinor   *int64             `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in cents"`
+		Currency      *string            `json:"currency,omitempty" maxLength:"8" doc:"Optional updated ISO currency code"`
+		PaidByUserID  *string            `json:"paid_by_user_id,omitempty" maxLength:"128" doc:"Optional updated usual payer user ID"`
+		SplitMode     *string            `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Optional updated split mode"`
+		Participants  []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
+		ExactMinor    map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
+		Percents      map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
+		Shares        map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
+		Frequency     *string            `json:"frequency,omitempty" maxLength:"32" doc:"Optional updated recurrence cadence (weekly, monthly, yearly, or custom)"`
+		IntervalCount *int               `json:"interval_count,omitempty" minimum:"1" maximum:"365" doc:"Optional updated repeat interval count (required when switching to custom)"`
+		IntervalUnit  *string            `json:"interval_unit,omitempty" enum:"days,weeks,months,years" doc:"Optional updated repeat interval unit (required when switching to custom)"`
+		DayOfMonth    *int               `json:"day_of_month,omitempty" minimum:"1" maximum:"31" doc:"Optional updated anchor day of month (1..31)"`
+		NextRunDate   *string            `json:"next_run_date,omitempty" maxLength:"10" doc:"Optional updated next due ISO date (YYYY-MM-DD)"`
 	}
 }
 
@@ -212,22 +216,24 @@ type bulkDetachExpensesFromRecurringOutput struct {
 type createRecurringInput struct {
 	GroupID string `path:"groupId" doc:"Group identifier"`
 	Body    struct {
-		Payee        string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
-		Description  string             `json:"description,omitempty" maxLength:"200" doc:"Optional recurring bill description (payee or description is required)"`
-		Icon         string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
-		Category     string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
-		Tags         []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
-		AmountMinor  int64              `json:"amount_minor" minimum:"1" doc:"Expected bill amount in cents"`
-		Currency     *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
-		PaidByUserID string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the usual payer"`
-		SplitMode    string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Split mode (defaults to group default)"`
-		Participants []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
-		ExactMinor   map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
-		Percents     map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
-		Shares       map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
-		Frequency    string             `json:"frequency,omitempty" enum:"weekly,biweekly,monthly,quarterly,yearly" doc:"Recurrence cadence (defaults to monthly)"`
-		DayOfMonth   int                `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Original anchor day of month (1..31) for monthly/quarterly/yearly rules; defaults to day of next_run_date"`
-		NextRunDate  string             `json:"next_run_date" maxLength:"10" doc:"Next due ISO date (YYYY-MM-DD)"`
+		Payee         string             `json:"payee,omitempty" maxLength:"120" doc:"Optional payee name (payee or description is required)"`
+		Description   string             `json:"description,omitempty" maxLength:"200" doc:"Optional recurring bill description (payee or description is required)"`
+		Icon          string             `json:"icon,omitempty" maxLength:"32" doc:"Optional emoji icon"`
+		Category      string             `json:"category,omitempty" maxLength:"40" doc:"Optional exclusive category (auto-suggested if omitted)"`
+		Tags          []string           `json:"tags,omitempty" maxItems:"20" doc:"Optional freeform tags"`
+		AmountMinor   int64              `json:"amount_minor" minimum:"1" doc:"Expected bill amount in cents"`
+		Currency      *string            `json:"currency,omitempty" maxLength:"8" doc:"ISO currency code (defaults to USD)"`
+		PaidByUserID  string             `json:"paid_by_user_id" minLength:"1" maxLength:"128" doc:"User ID of the usual payer"`
+		SplitMode     string             `json:"split_mode,omitempty" enum:"default,equal,exact,percent,shares,personal" doc:"Split mode (defaults to group default)"`
+		Participants  []string           `json:"participants,omitempty" maxItems:"50" doc:"Participant IDs for equal splits"`
+		ExactMinor    map[string]int64   `json:"exact_minor,omitempty" doc:"Exact cent amounts per user ID"`
+		Percents      map[string]float64 `json:"percents,omitempty" doc:"Percentages per user ID (summing to 100)"`
+		Shares        map[string]float64 `json:"shares,omitempty" doc:"Positive share weights per user ID"`
+		Frequency     string             `json:"frequency,omitempty" maxLength:"32" doc:"Recurrence cadence preset (weekly, monthly, yearly; defaults to monthly) or custom with interval_count and interval_unit. Legacy aliases biweekly, quarterly, and semiannual normalize to custom intervals."`
+		IntervalCount int                `json:"interval_count,omitempty" minimum:"0" maximum:"365" doc:"Repeat interval count when frequency is custom (days: 1..365, weeks: 1..52, months: 1..60, years: 1..10)"`
+		IntervalUnit  string             `json:"interval_unit,omitempty" enum:"days,weeks,months,years" doc:"Repeat interval unit when frequency is custom"`
+		DayOfMonth    int                `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Original anchor day of month (1..31) for months/years-anchored rules; defaults to day of next_run_date"`
+		NextRunDate   string             `json:"next_run_date" maxLength:"10" doc:"Next due ISO date (YYYY-MM-DD)"`
 	}
 }
 
@@ -273,7 +279,7 @@ type resumeRecurringInput struct {
 	RuleID  string `path:"ruleId" doc:"Recurring rule identifier"`
 	Body    struct {
 		NextRunDate string `json:"next_run_date,omitempty" maxLength:"10" doc:"Optional next due ISO date (YYYY-MM-DD); defaults to next upcoming occurrence on or after today"`
-		DayOfMonth  int    `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Optional anchor day of month (1..31) for monthly/quarterly/yearly rules"`
+		DayOfMonth  int    `json:"day_of_month,omitempty" minimum:"0" maximum:"31" doc:"Optional anchor day of month (1..31) for months/years-anchored rules"`
 		AmountMinor *int64 `json:"amount_minor,omitempty" minimum:"1" doc:"Optional updated expected amount in minor units"`
 	}
 }
@@ -308,7 +314,7 @@ func (s *server) registerRecurringAndExportRoutes(humaAPI huma.API, r *chi.Mux) 
 		Path:          "/api/groups/{groupId}/recurring",
 		DefaultStatus: http.StatusCreated,
 		Summary:       "Create recurring bill",
-		Description:   "Creates a recurring bill schedule (weekly, biweekly, monthly, quarterly, or yearly) that surfaces as a suggested bill on each due date.",
+		Description:   "Creates a recurring bill schedule (weekly, monthly, yearly, or custom interval) that surfaces as a suggested bill on each due date.",
 		Tags:          []string{"Recurring"},
 	}, s.handleCreateRecurring)
 

@@ -322,13 +322,24 @@ func TestRunIfDevEmptyLedgerInvariants(t *testing.T) {
 		t.Fatalf("Household recurring: %v", err)
 	}
 	freqs := map[string]bool{}
+	hasBiweeklyCustom := false
+	hasQuarterlyCustom := false
 	for _, r := range recResp.Rules {
 		freqs[r.Frequency] = true
+		if r.Frequency == "custom" && r.IntervalCount == 2 && r.IntervalUnit == "weeks" {
+			hasBiweeklyCustom = true
+		}
+		if r.Frequency == "custom" && r.IntervalCount == 3 && r.IntervalUnit == "months" {
+			hasQuarterlyCustom = true
+		}
 	}
-	for _, wantFreq := range []string{"weekly", "biweekly", "monthly", "quarterly", "yearly"} {
+	for _, wantFreq := range []string{"weekly", "monthly", "yearly", "custom"} {
 		if !freqs[wantFreq] {
 			t.Errorf("Household missing recurring frequency %q (got %v)", wantFreq, freqs)
 		}
+	}
+	if !hasBiweeklyCustom || !hasQuarterlyCustom {
+		t.Errorf("Household missing custom 2-week (%v) or 3-month (%v) recurring rule", hasBiweeklyCustom, hasQuarterlyCustom)
 	}
 	for _, r := range recResp.Rules {
 		if filtered := ledger.FilterCategoryDuplicateTags(r.Tags, r.Category); !slices.Equal(filtered, r.Tags) {
