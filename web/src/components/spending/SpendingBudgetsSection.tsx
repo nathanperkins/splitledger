@@ -1,4 +1,4 @@
-import { type CSSProperties, useId } from 'react';
+import { type CSSProperties, type ReactNode, useId } from 'react';
 import type { BudgetStatusRowDTO, GroupBudgetsStatusDTO } from '../../api/client';
 import { resolveCategoryIcon } from '../../lib/categories';
 import { formatMinor } from '../../lib/money';
@@ -9,6 +9,7 @@ export interface SpendingBudgetsSectionProps {
   onEdit: () => void;
   onSelectCategory?: (category: string) => void;
   offline?: boolean;
+  layoutControls?: ReactNode;
 }
 
 const STATUS_LABELS: Record<BudgetStatusRowDTO['status'], string> = {
@@ -130,6 +131,7 @@ export function SpendingBudgetsSection({
   onEdit,
   onSelectCategory,
   offline = false,
+  layoutControls,
 }: SpendingBudgetsSectionProps) {
   if (!status.has_budgets) {
     return null;
@@ -147,16 +149,19 @@ export function SpendingBudgetsSection({
               : ''}
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          aria-haspopup="dialog"
-          disabled={offline}
-          title={offline ? 'Requires an internet connection' : undefined}
-          onClick={onEdit}
-        >
-          Edit
-        </button>
+        <div className="spending-card-head-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-haspopup="dialog"
+            disabled={offline}
+            title={offline ? 'Requires an internet connection' : undefined}
+            onClick={onEdit}
+          >
+            Edit
+          </button>
+          {layoutControls}
+        </div>
       </div>
 
       <div className="budget-list">

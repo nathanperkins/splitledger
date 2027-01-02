@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type SpendingDailyPointDTO } from '../../api/client';
 import { type CalendarHeatmapCell, buildCalendarHeatmap } from '../../lib/categoryColors';
 import { formatDateWithYear, formatYearMonth, todayPlainDate } from '../../lib/dates';
@@ -12,6 +12,7 @@ interface SpendingCalendarHeatmapProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
   todayIso?: string;
+  layoutControls?: ReactNode;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -24,6 +25,7 @@ export function SpendingCalendarHeatmap({
   selectedDate,
   onSelectDate,
   todayIso,
+  layoutControls,
 }: SpendingCalendarHeatmapProps) {
   const resolvedToday = todayIso || todayPlainDate();
   const model = useMemo(
@@ -169,11 +171,14 @@ export function SpendingCalendarHeatmap({
             </span>
           )}
         </div>
-        {selectedDate && (
-          <button type="button" className="btn btn-sm" onClick={() => onSelectDate('')}>
-            Clear day
-          </button>
-        )}
+        <div className="spending-card-head-actions">
+          {selectedDate && (
+            <button type="button" className="btn btn-sm" onClick={() => onSelectDate('')}>
+              Clear day
+            </button>
+          )}
+          {layoutControls}
+        </div>
       </div>
 
       <div

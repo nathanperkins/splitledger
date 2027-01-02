@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { SpendingSummaryDTO } from '../../api/client';
 import { formatMinor } from '../../lib/money';
 import {
@@ -5,8 +6,9 @@ import {
   type SpendingScope,
   resolveDisplaySpendingCategories,
 } from '../../lib/spending';
+import type { SpendingCardId } from '../../lib/spendingLayout';
 import type { TrendWindowMonths } from '../../lib/spendingTrends';
-import { SpendingBreakdowns } from './SpendingBreakdowns';
+import { SpendingCategoryBreakdownCard, SpendingTagBreakdownCard } from './SpendingBreakdowns';
 import { SpendingBudgetsDialog } from './SpendingBudgetsDialog';
 import { SpendingBudgetsSection } from './SpendingBudgetsSection';
 import { SpendingCalendarHeatmap } from './SpendingCalendarHeatmap';
@@ -14,10 +16,12 @@ import { SpendingExportDialog } from './SpendingExportDialog';
 import { SpendingHeaderCard } from './SpendingHeaderCard';
 import { SpendingInsightsStrip } from './SpendingInsightsStrip';
 import { SpendingMatchingSection } from './SpendingMatchingSection';
+import { SpendingSectionCard } from './SpendingSectionCard';
 import { SpendingSlicesCards } from './SpendingSlicesCards';
-import { SpendingTrendsCard } from './SpendingTrendsCard';
+import { SpendingTrendsCard, shouldShowSpendingTrendsCard } from './SpendingTrendsCard';
 import { SpendingWrappedCard } from './SpendingWrappedCard';
 import { PERIOD_TITLES, getEmptyPeriodMessage, getPeriodSubtitle } from './spendingViewHelpers';
+import { useSpendingCardLayout } from './useSpendingCardLayout';
 import { useSpendingViewState } from './useSpendingViewState';
 
 interface SpendingViewProps {
@@ -122,14 +126,301 @@ export function SpendingView({
     refreshTick,
   });
 
+  const layout = useSpendingCardLayout({
+    onResetLayout: state.handleCollapseMatching,
+  });
+
   const headingTitle = PERIOD_TITLES[period];
   const headingSubtitle = getPeriodSubtitle(period, scope, sharedOnly);
 
   const staleClass = `spending-stale-region${state.isStaleSummary ? ' is-loading' : ''}`;
   const staleBusy = state.isStaleSummary ? true : undefined;
 
+  interface SpendingCardEntry {
+    title: string;
+    summaryHint?: string;
+    showCollapseToggle?: boolean;
+    staleClass?: string;
+    staleBusy?: boolean;
+    renderContent: (layoutControls: ReactNode) => ReactNode;
+  }
+
+  const cardEntries: Partial<Record<SpendingCardId, SpendingCardEntry>> = {};
+  if (
+    period === 'month' &&
+    state.budgetsStatus &&
+    state.budgetsStatus.group_id === groupId &&
+    state.budgetsStatus.month === month &&
+    state.budgetsStatus.has_budgets
+  ) {
+    const budgetsStatus = state.budgetsStatus;
+    cardEntries.budgets = {
+      title: 'Monthly Budgets',
+      summaryHint: budgetsStatus.is_current_month
+        ? `Day ${budgetsStatus.elapsed_days} of ${budgetsStatus.days_in_month}`
+        : 'Shared net spend',
+      renderContent: (layoutControls) => (
+        <SpendingBudgetsSection
+          status={budgetsStatus}
+          groupCategoryIcons={groupCategoryIcons}
+          onEdit={() => state.setBudgetsDialogOpen(true)}
+          onSelectCategory={state.handleBarSelectCategory}
+          offline={offline}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (state.showSummarySections && summary && state.summaryMatchesFilters && summary.insights) {
+    const moversCount = summary.insights.category_movers?.length ?? 0;
+    const hasPace = Boolean(summary.insights.pace);
+    if (moversCount > 0 || hasPace) {
+      const insights = summary.insights;
+      cardEntries.insights = {
+        title: 'Pace & Movers',
+        summaryHint:
+          hasPace && moversCount > 0
+            ? `Monthly pace & ${moversCount} movers`
+            : hasPace
+              ? 'Monthly pace'
+              : `${moversCount} ${moversCount === 1 ? 'mover' : 'movers'}`,
+        renderContent: (layoutControls) => (
+          <SpendingInsightsStrip
+            insights={insights}
+            netSpendMinor={summary.net_spend_minor}
+            groupCurrency={groupCurrency}
+            groupCategoryIcons={groupCategoryIcons}
+            onSelectCategory={state.handleBarSelectCategory}
+            layoutControls={layoutControls}
+          />
+        ),
+      };
+    }
+  }
+
+  if (
+    state.showSummarySections &&
+    summary &&
+    state.summaryMatchesPeriod &&
+    (period === 'quarter' || period === 'year' || period === 'all_time') &&
+    summary.wrapped
+  ) {
+    const wrapped = summary.wrapped;
+    cardEntries.wrapped = {
+      title: 'Highlights',
+      summaryHint: state.periodLabel,
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingWrappedCard
+          wrapped={wrapped}
+          contextLabel={state.periodLabel}
+          groupCurrency={groupCurrency}
+          groupCategoryIcons={groupCategoryIcons}
+          currentUserId={currentUserId}
+          isMyShare={state.isMyShare}
+          showByMember={true}
+          onOpenExpense={onOpenExpense}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (state.showSummarySections && summary && !state.isEmptyPeriod) {
+    cardEntries.category_breakdown = {
+      title: 'Category Breakdown',
+      summaryHint: `${state.sortedCategories.length} ${state.sortedCategories.length === 1 ? 'category' : 'categories'}`,
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingCategoryBreakdownCard
+          summary={summary}
+          summaryMatchesPeriod={state.summaryMatchesPeriod}
+          summaryMatchesFilters={state.summaryMatchesFilters}
+          periodLabel={state.periodLabel}
+          groupCurrency={groupCurrency}
+          groupCategoryIcons={groupCategoryIcons}
+          isMyShare={state.isMyShare}
+          sortedCategories={state.sortedCategories}
+          catColorInfo={state.catColorInfo}
+          maxCatNet={state.maxCatNet}
+          activeCategories={activeCategories}
+          compositionMode={state.compositionMode}
+          onCompositionModeChange={state.setCompositionMode}
+          onBarSelectCategory={state.handleBarSelectCategory}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+
+    cardEntries.tag_breakdown = {
+      title: 'Tag Breakdown',
+      summaryHint: state.tagCountLabel,
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingTagBreakdownCard
+          periodLabel={state.periodLabel}
+          groupCurrency={groupCurrency}
+          isMyShare={state.isMyShare}
+          sortedTags={state.sortedTags}
+          maxTagNet={state.maxTagNet}
+          tagCountLabel={state.tagCountLabel}
+          activeTag={activeTag}
+          activeUntagged={activeUntagged}
+          onBarSelectTagItem={state.handleBarSelectTagItem}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (
+    shouldShowSpendingTrendsCard({
+      groupId,
+      period,
+      summary,
+      summaryMatchesFilters: state.summaryMatchesFilters,
+      loading,
+      error,
+      trendMonths,
+    })
+  ) {
+    cardEntries.trends = {
+      title: 'Spending Trends',
+      summaryHint: period === 'month' ? `${trendMonths}-month trend` : state.periodLabel,
+      renderContent: (layoutControls) => (
+        <SpendingTrendsCard
+          groupId={groupId}
+          groupCurrency={groupCurrency}
+          groupCategoryIcons={groupCategoryIcons}
+          period={period}
+          activePeriodKey={state.activePeriodKey}
+          periodLabel={state.periodLabel}
+          isMyShare={state.isMyShare}
+          summary={summary}
+          summaryMatchesFilters={state.summaryMatchesFilters}
+          loading={loading}
+          error={error}
+          trendMonths={trendMonths}
+          onChangeTrendMonths={onChangeTrendMonths}
+          trendChartMode={state.trendChartMode}
+          onChangeTrendChartMode={state.setTrendChartMode}
+          onChangeMonth={onChangeMonth}
+          onDrillDownMonth={onDrillDownMonth}
+          onDrillDownYear={onDrillDownYear}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (
+    state.showSummarySections &&
+    summary &&
+    !state.isEmptyPeriod &&
+    state.summaryMatchesFilters &&
+    (Boolean(summary.shared_vs_personal) ||
+      Boolean(summary.fixed_vs_variable) ||
+      (summary.top_merchants?.length ?? 0) > 0)
+  ) {
+    cardEntries.slices = {
+      title: 'Spending Slices',
+      summaryHint:
+        (summary.top_merchants?.length ?? 0) > 0 ? 'Splits & top merchants' : 'Spending splits',
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingSlicesCards
+          sharedVsPersonal={summary.shared_vs_personal}
+          fixedVsVariable={summary.fixed_vs_variable}
+          topMerchants={summary.top_merchants}
+          groupCurrency={groupCurrency}
+          isMyShare={state.isMyShare}
+          periodLabel={state.periodLabel}
+          activeMerchantKey={state.activeMerchantKey}
+          onSelectMerchant={state.handleSelectMerchant}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (state.showSummarySections && summary && state.summaryMatchesPeriod && period === 'month') {
+    cardEntries.calendar = {
+      title: 'Daily Activity',
+      summaryHint: state.periodLabel,
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingCalendarHeatmap
+          month={month}
+          dailyNet={summary.daily_net}
+          groupCurrency={groupCurrency}
+          isMyShare={state.isMyShare}
+          selectedDate={state.selectedDay}
+          onSelectDate={state.handleSelectDay}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  if (
+    state.showSummarySections &&
+    summary &&
+    !state.isEmptyPeriod &&
+    !state.hasBreakdownFilter &&
+    state.summaryMatchesFilters
+  ) {
+    cardEntries.matching = {
+      title: 'Matching Expenses & Refunds',
+      showCollapseToggle: false,
+      staleClass,
+      staleBusy,
+      renderContent: (layoutControls) => (
+        <SpendingMatchingSection
+          sectionRef={state.matchingSectionRef}
+          activeFilterLabel={state.unfilteredMatchingLabel}
+          periodLabel={state.periodLabel}
+          selectedDay={state.selectedDay}
+          activeMerchantKey={state.activeMerchantKey}
+          matchingItems={state.matchingItems}
+          matchingNetMinor={state.matchingNetMinor}
+          groupCurrency={groupCurrency}
+          groupCategoryIcons={groupCategoryIcons}
+          currentUserId={currentUserId}
+          isMyShare={state.isMyShare}
+          period={period}
+          summary={summary}
+          loading={loading}
+          merchantItemsLoading={state.merchantItemsLoading}
+          merchantItemsError={state.merchantItemsError}
+          error={error}
+          collapsible={true}
+          expanded={state.manualMatchingExpanded}
+          onToggleExpanded={state.handleToggleMatchingExpanded}
+          paginationResetKey={state.paginationResetKey}
+          onClearDay={() => state.handleSelectDay('')}
+          onClearMerchant={() => state.handleSelectMerchant('')}
+          onRetryMerchantItems={state.handleRetryMerchantItems}
+          onOpenExpense={onOpenExpense}
+          layoutControls={layoutControls}
+        />
+      ),
+    };
+  }
+
+  const orderedVisibleCardIds = layout.prefs.order.filter((id) => Boolean(cardEntries[id]));
+
   return (
     <section className="stack-md" aria-labelledby="spending-heading">
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {layout.announcement}
+      </div>
+
       <SpendingHeaderCard
         headingTitle={headingTitle}
         headingSubtitle={headingSubtitle}
@@ -169,6 +460,11 @@ export function SpendingView({
         onOpenBudgets={() => state.setBudgetsDialogOpen(true)}
         onOpenExport={(format) => state.setExportDialogFormat(format)}
         offline={offline}
+        customizeMode={layout.customizeMode}
+        isCustomLayout={layout.isCustomLayout}
+        customizeBtnRef={layout.customizeBtnRef}
+        onToggleCustomize={layout.handleToggleCustomize}
+        onResetLayout={layout.handleResetLayout}
       />
 
       {error && (
@@ -280,163 +576,40 @@ export function SpendingView({
         </div>
       )}
 
-      {period === 'month' &&
-        state.budgetsStatus &&
-        state.budgetsStatus.group_id === groupId &&
-        state.budgetsStatus.month === month &&
-        state.budgetsStatus.has_budgets && (
-          <SpendingBudgetsSection
-            status={state.budgetsStatus}
-            groupCategoryIcons={groupCategoryIcons}
-            onEdit={() => state.setBudgetsDialogOpen(true)}
-            onSelectCategory={state.handleBarSelectCategory}
-            offline={offline}
-          />
-        )}
-
-      {state.showSummarySections && summary && state.summaryMatchesFilters && summary.insights && (
-        <SpendingInsightsStrip
-          insights={summary.insights}
-          netSpendMinor={summary.net_spend_minor}
-          groupCurrency={groupCurrency}
-          groupCategoryIcons={groupCategoryIcons}
-          onSelectCategory={state.handleBarSelectCategory}
-        />
-      )}
-
-      {state.showSummarySections &&
-        summary &&
-        state.summaryMatchesPeriod &&
-        (period === 'quarter' || period === 'year' || period === 'all_time') &&
-        summary.wrapped && (
-          <div className={staleClass} aria-busy={staleBusy}>
-            <SpendingWrappedCard
-              wrapped={summary.wrapped}
-              contextLabel={state.periodLabel}
-              groupCurrency={groupCurrency}
-              groupCategoryIcons={groupCategoryIcons}
-              currentUserId={currentUserId}
-              isMyShare={state.isMyShare}
-              showByMember={true}
-              onOpenExpense={onOpenExpense}
+      <div
+        ref={layout.listRef}
+        className={`stack-md spending-customizable-list${layout.customizeMode ? ' is-customizing' : ''}`}
+      >
+        {orderedVisibleCardIds.map((cardId, idx) => {
+          const entry = cardEntries[cardId];
+          if (!entry) {
+            return null;
+          }
+          return (
+            <SpendingSectionCard
+              key={cardId}
+              cardId={cardId}
+              title={entry.title}
+              summaryHint={entry.summaryHint}
+              collapsed={Boolean(layout.prefs.collapsed[cardId])}
+              customizing={layout.customizeMode}
+              canMoveUp={idx > 0}
+              canMoveDown={idx < orderedVisibleCardIds.length - 1}
+              showCollapseToggle={entry.showCollapseToggle}
+              staleClass={entry.staleClass}
+              staleBusy={entry.staleBusy}
+              onToggleCollapsed={layout.handleToggleCollapsed}
+              onMove={(id, dir) =>
+                layout.handleMoveCard(id, dir, orderedVisibleCardIds, entry.title)
+              }
+              onStartPointerDrag={(id, handleEl, ev) =>
+                layout.handleStartPointerDrag(id, handleEl, ev, orderedVisibleCardIds, entry.title)
+              }
+              renderContent={entry.renderContent}
             />
-          </div>
-        )}
-
-      {state.showSummarySections && summary && !state.isEmptyPeriod && (
-        <div className={`stack-md ${staleClass}`} aria-busy={staleBusy}>
-          <SpendingBreakdowns
-            summary={summary}
-            summaryMatchesPeriod={state.summaryMatchesPeriod}
-            summaryMatchesFilters={state.summaryMatchesFilters}
-            periodLabel={state.periodLabel}
-            groupCurrency={groupCurrency}
-            groupCategoryIcons={groupCategoryIcons}
-            isMyShare={state.isMyShare}
-            sortedCategories={state.sortedCategories}
-            catColorInfo={state.catColorInfo}
-            maxCatNet={state.maxCatNet}
-            activeCategories={activeCategories}
-            compositionMode={state.compositionMode}
-            onCompositionModeChange={state.setCompositionMode}
-            onBarSelectCategory={state.handleBarSelectCategory}
-            sortedTags={state.sortedTags}
-            maxTagNet={state.maxTagNet}
-            tagCountLabel={state.tagCountLabel}
-            activeTag={activeTag}
-            activeUntagged={activeUntagged}
-            onBarSelectTagItem={state.handleBarSelectTagItem}
-          />
-        </div>
-      )}
-
-      <SpendingTrendsCard
-        groupId={groupId}
-        groupCurrency={groupCurrency}
-        groupCategoryIcons={groupCategoryIcons}
-        period={period}
-        activePeriodKey={state.activePeriodKey}
-        periodLabel={state.periodLabel}
-        isMyShare={state.isMyShare}
-        summary={summary}
-        summaryMatchesFilters={state.summaryMatchesFilters}
-        loading={loading}
-        error={error}
-        trendMonths={trendMonths}
-        onChangeTrendMonths={onChangeTrendMonths}
-        trendChartMode={state.trendChartMode}
-        onChangeTrendChartMode={state.setTrendChartMode}
-        onChangeMonth={onChangeMonth}
-        onDrillDownMonth={onDrillDownMonth}
-        onDrillDownYear={onDrillDownYear}
-      />
-
-      {state.showSummarySections &&
-        summary &&
-        !state.isEmptyPeriod &&
-        state.summaryMatchesFilters && (
-          <div className={staleClass} aria-busy={staleBusy}>
-            <SpendingSlicesCards
-              sharedVsPersonal={summary.shared_vs_personal}
-              fixedVsVariable={summary.fixed_vs_variable}
-              topMerchants={summary.top_merchants}
-              groupCurrency={groupCurrency}
-              isMyShare={state.isMyShare}
-              periodLabel={state.periodLabel}
-              activeMerchantKey={state.activeMerchantKey}
-              onSelectMerchant={state.handleSelectMerchant}
-            />
-          </div>
-        )}
-
-      {state.showSummarySections && summary && state.summaryMatchesPeriod && period === 'month' && (
-        <div className={staleClass} aria-busy={staleBusy}>
-          <SpendingCalendarHeatmap
-            month={month}
-            dailyNet={summary.daily_net}
-            groupCurrency={groupCurrency}
-            isMyShare={state.isMyShare}
-            selectedDate={state.selectedDay}
-            onSelectDate={state.handleSelectDay}
-          />
-        </div>
-      )}
-
-      {state.showSummarySections &&
-        summary &&
-        !state.isEmptyPeriod &&
-        !state.hasBreakdownFilter &&
-        state.summaryMatchesFilters && (
-          <div className={staleClass} aria-busy={staleBusy}>
-            <SpendingMatchingSection
-              sectionRef={state.matchingSectionRef}
-              activeFilterLabel={state.unfilteredMatchingLabel}
-              periodLabel={state.periodLabel}
-              selectedDay={state.selectedDay}
-              activeMerchantKey={state.activeMerchantKey}
-              matchingItems={state.matchingItems}
-              matchingNetMinor={state.matchingNetMinor}
-              groupCurrency={groupCurrency}
-              groupCategoryIcons={groupCategoryIcons}
-              currentUserId={currentUserId}
-              isMyShare={state.isMyShare}
-              period={period}
-              summary={summary}
-              loading={loading}
-              merchantItemsLoading={state.merchantItemsLoading}
-              merchantItemsError={state.merchantItemsError}
-              error={error}
-              collapsible={true}
-              expanded={state.manualMatchingExpanded}
-              onToggleExpanded={state.handleToggleMatchingExpanded}
-              paginationResetKey={state.paginationResetKey}
-              onClearDay={() => state.handleSelectDay('')}
-              onClearMerchant={() => state.handleSelectMerchant('')}
-              onRetryMerchantItems={state.handleRetryMerchantItems}
-              onOpenExpense={onOpenExpense}
-            />
-          </div>
-        )}
+          );
+        })}
+      </div>
 
       {groupId && (
         <>
